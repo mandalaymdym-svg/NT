@@ -1,0 +1,6 @@
+{
+  "name": "NT Recap Studio",
+  "description": "9:16 Burmese video recap, live subtitle and frosted blur studio, natural female voiceover, full-length MP4 exporter, thumbnail generator, and TikTok hashtags assistant.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
