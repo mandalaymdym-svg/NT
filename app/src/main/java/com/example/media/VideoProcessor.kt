@@ -264,8 +264,8 @@ object VideoProcessor {
 
     /**
      * Builds a full-duration 44100 Hz mono PCM array matching the exact [durationMs] of the video.
-     * Places each Burmese voiceover segment at its exact original [startMs], fitting cleanly into
-     * available time before the next segment so audio never drifts and spans full seconds.
+     * Original video audio is completely muted; only the Burmese voiceover segments are placed
+     * at their exact original [startMs] timestamps across the full video duration.
      */
     suspend fun buildFullTimelineAudioPcm(
         context: Context,
@@ -276,16 +276,6 @@ object VideoProcessor {
         val sampleRate = 44100
         val totalSamples = max(sampleRate, ((durationMs * sampleRate) / 1000L).toInt())
         val timeline = ShortArray(totalSamples)
-
-        // Decode original background audio subtly (ducked at 10% during narration, 18% otherwise)
-        val origPcm = decodeAudioTrackToMonoPcm(
-            context = context,
-            uri = sourceVideoUri,
-            filePath = null,
-            targetSampleRate = sampleRate
-        )
-
-        val voiceMask = BooleanArray(totalSamples)
         val voiceTimeline = IntArray(totalSamples)
 
         for (i in segments.indices) {
@@ -324,15 +314,11 @@ object VideoProcessor {
                 val dst = startSample + k
                 if (dst >= totalSamples) break
                 voiceTimeline[dst] += fitted[k].toInt()
-                voiceMask[dst] = true
             }
         }
 
         for (i in 0 until totalSamples) {
-            val origSample = if (origPcm != null && i < origPcm.size) origPcm[i].toInt() else 0
-            val duckFactor = if (voiceMask[i]) 0.08f else 0.20f
-            val mixed = (origSample * duckFactor + voiceTimeline[i]).roundToInt()
-            timeline[i] = mixed.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+            timeline[i] = voiceTimeline[i].coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
         }
 
         timeline

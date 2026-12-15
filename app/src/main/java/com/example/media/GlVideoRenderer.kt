@@ -9,8 +9,8 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.RectF
-import android.graphics.SurfaceTexture
 import android.graphics.Typeface
+import android.media.Image
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaExtractor
@@ -23,11 +23,8 @@ import android.opengl.EGLContext
 import android.opengl.EGLDisplay
 import android.opengl.EGLExt
 import android.opengl.EGLSurface
-import android.opengl.GLES11Ext
 import android.opengl.GLES20
 import android.opengl.GLUtils
-import android.os.Handler
-import android.os.HandlerThread
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
@@ -75,12 +72,10 @@ object GlVideoRenderer {
         val tempVideoMp4 = File(cacheDir, "tmp_video_${System.currentTimeMillis()}.mp4")
 
         try {
-            // 1. Encode full-duration AAC audio track (0 -> durationMs)
             onProgress(0.05f)
             encodePcmToM4a(timelinePcm, tempAudioM4a)
             onProgress(0.14f)
 
-            // 2. Render & encode full-duration 9:16 H.264 video with frosted blur, logo, watermark, subtitles
             encodeVideoWithOverlays(
                 context = context,
                 videoMeta = videoMeta,
@@ -94,7 +89,6 @@ object GlVideoRenderer {
                 onProgress(0.14f + videoProgress * 0.78f)
             }
 
-            // 3. Mux full-duration video + full-duration AAC audio into final MP4
             onProgress(0.94f)
             muxVideoAndAudio(tempVideoMp4, tempAudioM4a, outMp4File)
             onProgress(1.0f)
@@ -229,26 +223,15 @@ object GlVideoRenderer {
         // Setup EGL on encoder input surface
         val eglHelper = EglSurfaceContext(encoderInputSurface)
         eglHelper.makeCurrent()
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1)
 
-        val oesTexId = createOesTexture()
-        val overlayTexId = create2dTexture()
+        val yTexId = create2dLuminanceTexture()
+        val uTexId = create2dLuminanceTexture()
+        val vTexId = create2dLuminanceTexture()
+        val rgbaFallbackTexId = create2dRgbaTexture()
+        val overlayTexId = create2dRgbaTexture()
 
-        val frameThread = HandlerThread("GlDecoderFrameThread").apply { start() }
-        val frameHandler = Handler(frameThread.looper)
-        val frameLock = Object()
-        var frameAvailable = false
-
-        val surfaceTexture = SurfaceTexture(oesTexId).apply {
-            setOnFrameAvailableListener({
-                synchronized(frameLock) {
-                    frameAvailable = true
-                    frameLock.notifyAll()
-                }
-            }, frameHandler)
-        }
-        val decoderSurface = Surface(surfaceTexture)
-
-        // Setup Video Extractor & Decoder
+        // Setup Video Extractor & YUV420Flexible Decoder (NO SurfaceTexture/OES driver quirks!)
         val extractor = MediaExtractor()
         extractor.setDataSource(context, videoMeta.uri, null)
         var srcVideoTrack = -1
@@ -264,19 +247,24 @@ object GlVideoRenderer {
         require(srcVideoTrack >= 0 && srcFormat != null) { "No video track found in selected file" }
         extractor.selectTrack(srcVideoTrack)
 
+        val containerRotation = if (srcFormat.containsKey(MediaFormat.KEY_ROTATION)) {
+            srcFormat.getInteger(MediaFormat.KEY_ROTATION)
+        } else videoMeta.rotation
+
+        srcFormat.setInteger(
+            MediaFormat.KEY_COLOR_FORMAT,
+            MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible
+        )
         val decoder = MediaCodec.createDecoderByType(srcFormat.getString(MediaFormat.KEY_MIME)!!)
-        decoder.configure(srcFormat, decoderSurface, null, 0)
+        decoder.configure(srcFormat, null, null, 0)
         decoder.start()
 
         // Compute effective display aspect ratio
-        val effectiveW = if (videoMeta.rotation == 90 || videoMeta.rotation == 270) videoMeta.height else videoMeta.width
-        val effectiveH = if (videoMeta.rotation == 90 || videoMeta.rotation == 270) videoMeta.width else videoMeta.height
+        val effectiveW = if (containerRotation == 90 || containerRotation == 270) videoMeta.height else videoMeta.width
+        val effectiveH = if (containerRotation == 90 || containerRotation == 270) videoMeta.width else videoMeta.height
         val srcAspect = effectiveW.toFloat() / max(1, effectiveH).toFloat()
 
-        // Prepare GL Shader Program
-        val glProgram = RecapGlProgram()
-        val stMatrix = FloatArray(16)
-        android.opengl.Matrix.setIdentityM(stMatrix, 0)
+        val glProgram = YuvRecapGlProgram()
 
         // Prepare CPU Overlay Bitmap (Circular Logo + Watermark + Active Subtitle)
         val logoBitmap = loadLogoBitmap(context, logoConfig.imageUri)
@@ -292,6 +280,13 @@ object GlVideoRenderer {
         var decInputDone = false
         var decOutputDone = false
         var lastDecodedPtsUs = -1L
+        var uploadedFirstFrame = false
+        var useRgbaFallback = false
+        var nullImageCount = 0
+        var fallbackRetriever: android.media.MediaMetadataRetriever? = null
+        var lastFallbackSampleMs = -1000L
+
+        var yuvBufferHolder = YuvPlaneBuffers(0, 0)
 
         try {
             for (frameIdx in 0 until totalFrames) {
@@ -299,56 +294,99 @@ object GlVideoRenderer {
                 val targetPtsNs = targetPtsUs * 1000L
                 val currentMs = targetPtsUs / 1000L
 
-                // Advance decoder until it reaches or passes targetPtsUs (or finishes EOS)
-                var decTryAgainCount = 0
-                while (!decOutputDone && lastDecodedPtsUs < targetPtsUs) {
-                    if (!decInputDone) {
-                        val inIdx = decoder.dequeueInputBuffer(5_000)
-                        if (inIdx >= 0) {
-                            val inBuf = decoder.getInputBuffer(inIdx)!!
-                            val sampleSize = extractor.readSampleData(inBuf, 0)
-                            if (sampleSize < 0) {
-                                decoder.queueInputBuffer(
-                                    inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM
-                                )
-                                decInputDone = true
-                            } else {
-                                decoder.queueInputBuffer(
-                                    inIdx, 0, sampleSize, extractor.sampleTime, 0
-                                )
-                                extractor.advance()
+                if (!useRgbaFallback) {
+                    // Decode frames sequentially until we reach targetPtsUs (or hit EOS)
+                    var decTryAgainCount = 0
+                    while (!decOutputDone && (!uploadedFirstFrame || lastDecodedPtsUs < targetPtsUs)) {
+                        if (!decInputDone) {
+                            val inIdx = decoder.dequeueInputBuffer(5_000)
+                            if (inIdx >= 0) {
+                                val inBuf = decoder.getInputBuffer(inIdx)!!
+                                val sampleSize = extractor.readSampleData(inBuf, 0)
+                                if (sampleSize < 0) {
+                                    decoder.queueInputBuffer(
+                                        inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM
+                                    )
+                                    decInputDone = true
+                                } else {
+                                    decoder.queueInputBuffer(
+                                        inIdx, 0, sampleSize, extractor.sampleTime, 0
+                                    )
+                                    extractor.advance()
+                                }
+                            }
+                        }
+
+                        val outIdx = decoder.dequeueOutputBuffer(decInfo, 10_000)
+                        when {
+                            outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                                decTryAgainCount = 0
+                            }
+                            outIdx >= 0 -> {
+                                decTryAgainCount = 0
+                                if (decInfo.size > 0) {
+                                    val img = runCatching { decoder.getOutputImage(outIdx) }.getOrNull()
+                                    if (img != null && img.planes.size >= 3) {
+                                        yuvBufferHolder = extractYuvPlanes(img, yuvBufferHolder)
+                                        img.close()
+                                        uploadYuvTextures(yuvBufferHolder, yTexId, uTexId, vTexId)
+                                        uploadedFirstFrame = true
+                                        lastDecodedPtsUs = decInfo.presentationTimeUs
+                                        nullImageCount = 0
+                                    } else {
+                                        img?.close()
+                                        nullImageCount++
+                                        if (!uploadedFirstFrame && nullImageCount >= 4) {
+                                            useRgbaFallback = true
+                                            decoder.releaseOutputBuffer(outIdx, false)
+                                            break
+                                        }
+                                    }
+                                }
+                                decoder.releaseOutputBuffer(outIdx, false)
+                                if ((decInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                                    decOutputDone = true
+                                    if (!uploadedFirstFrame) {
+                                        useRgbaFallback = true
+                                    }
+                                }
+                            }
+                            outIdx == MediaCodec.INFO_TRY_AGAIN_LATER && decInputDone -> {
+                                decTryAgainCount++
+                                if (decTryAgainCount > 25) {
+                                    decOutputDone = true
+                                    if (!uploadedFirstFrame) {
+                                        useRgbaFallback = true
+                                    }
+                                    break
+                                }
                             }
                         }
                     }
+                }
 
-                    val outIdx = decoder.dequeueOutputBuffer(decInfo, 10_000)
-                    if (outIdx >= 0) {
-                        decTryAgainCount = 0
-                        val doRender = decInfo.size > 0
-                        if (doRender) {
-                            synchronized(frameLock) {
-                                frameAvailable = false
-                            }
+                if (useRgbaFallback) {
+                    if (fallbackRetriever == null) {
+                        fallbackRetriever = android.media.MediaMetadataRetriever().apply {
+                            setDataSource(context, videoMeta.uri)
                         }
-                        decoder.releaseOutputBuffer(outIdx, doRender)
-                        if (doRender) {
-                            synchronized(frameLock) {
-                                if (!frameAvailable) {
-                                    frameLock.wait(120)
-                                }
-                            }
-                            surfaceTexture.updateTexImage()
-                            surfaceTexture.getTransformMatrix(stMatrix)
-                            lastDecodedPtsUs = decInfo.presentationTimeUs
-                        }
-                        if ((decInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                            decOutputDone = true
-                        }
-                    } else if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER && decInputDone) {
-                        decTryAgainCount++
-                        if (decTryAgainCount > 15) {
-                            decOutputDone = true
-                            break
+                    }
+                    // Sample via retriever (~10 fps keyframes/interpolated) if device MediaCodec getOutputImage was unavailable
+                    if (!uploadedFirstFrame || currentMs - lastFallbackSampleMs >= 100L) {
+                        val rawFrame = fallbackRetriever?.getFrameAtTime(
+                            targetPtsUs,
+                            android.media.MediaMetadataRetriever.OPTION_CLOSEST
+                        ) ?: fallbackRetriever?.getFrameAtTime(
+                            targetPtsUs,
+                            android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+                        )
+                        if (rawFrame != null) {
+                            GLES20.glActiveTexture(GLES20.GL_TEXTURE4)
+                            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, rgbaFallbackTexId)
+                            GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, rawFrame, 0)
+                            rawFrame.recycle()
+                            uploadedFirstFrame = true
+                            lastFallbackSampleMs = currentMs
                         }
                     }
                 }
@@ -365,26 +403,30 @@ object GlVideoRenderer {
                         subtitleConfig = subtitleConfig,
                         myanmarTypeface = myanmarTypeface
                     )
+                    GLES20.glActiveTexture(GLES20.GL_TEXTURE3)
                     GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, overlayTexId)
                     GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, overlayBitmap, 0)
                     lastRenderedSub = activeSub
                 }
 
-                // Draw GL Frame (Video + Frosted Blur + Overlay Texture)
+                // Draw GL Frame (Y/U/V Video + Rotation + Frosted Blur + Overlay Texture)
                 GLES20.glViewport(0, 0, OUT_WIDTH, OUT_HEIGHT)
                 glProgram.drawFrame(
-                    oesTexId = oesTexId,
+                    yTexId = yTexId,
+                    uTexId = uTexId,
+                    vTexId = vTexId,
                     overlayTexId = overlayTexId,
-                    stMatrix = stMatrix,
+                    rgbaFallbackTexId = rgbaFallbackTexId,
+                    useRgbaFallback = useRgbaFallback,
                     srcAspect = srcAspect,
+                    rotationDeg = if (useRgbaFallback) 0 else containerRotation,
                     blurConfig = blurConfig
                 )
 
-                // CRITICAL: Set exact presentation timestamp so output video has full duration!
+                // Exact presentation timestamp for full duration MP4
                 eglHelper.setPresentationTime(targetPtsNs)
                 eglHelper.swapBuffers()
 
-                // Drain available encoded H.264 packets
                 drainEncoder(
                     encoder = encoder,
                     bufferInfo = encInfo,
@@ -427,15 +469,13 @@ object GlVideoRenderer {
                 }
             )
         } finally {
+            runCatching { fallbackRetriever?.release() }
             runCatching { logoBitmap?.recycle() }
             runCatching { overlayBitmap.recycle() }
             runCatching { glProgram.release() }
             runCatching { decoder.stop() }
             runCatching { decoder.release() }
             runCatching { extractor.release() }
-            runCatching { surfaceTexture.release() }
-            runCatching { decoderSurface.release() }
-            runCatching { frameThread.quitSafely() }
             runCatching { eglHelper.release() }
             runCatching { encoder.stop() }
             runCatching { encoder.release() }
@@ -443,6 +483,134 @@ object GlVideoRenderer {
             if (muxerStarted) runCatching { muxer.stop() }
             runCatching { muxer.release() }
         }
+    }
+
+    private fun extractYuvPlanes(image: Image, prev: YuvPlaneBuffers): YuvPlaneBuffers {
+        val crop = image.cropRect
+        val w = crop.width()
+        val h = crop.height()
+        val cw = (w + 1) / 2
+        val ch = (h + 1) / 2
+
+        val holder = if (prev.width == w && prev.height == h) prev else YuvPlaneBuffers(w, h)
+
+        // Plane 0: Y
+        copyPlane(
+            plane = image.planes[0],
+            cropLeft = crop.left,
+            cropTop = crop.top,
+            width = w,
+            height = h,
+            dest = holder.yBytes
+        )
+        // Plane 1: U (Cb)
+        copyPlane(
+            plane = image.planes[1],
+            cropLeft = crop.left / 2,
+            cropTop = crop.top / 2,
+            width = cw,
+            height = ch,
+            dest = holder.uBytes
+        )
+        // Plane 2: V (Cr)
+        copyPlane(
+            plane = image.planes[2],
+            cropLeft = crop.left / 2,
+            cropTop = crop.top / 2,
+            width = cw,
+            height = ch,
+            dest = holder.vBytes
+        )
+
+        holder.yBuf.clear()
+        holder.yBuf.put(holder.yBytes)
+        holder.yBuf.position(0)
+
+        holder.uBuf.clear()
+        holder.uBuf.put(holder.uBytes)
+        holder.uBuf.position(0)
+
+        holder.vBuf.clear()
+        holder.vBuf.put(holder.vBytes)
+        holder.vBuf.position(0)
+
+        return holder
+    }
+
+    private fun copyPlane(
+        plane: Image.Plane,
+        cropLeft: Int,
+        cropTop: Int,
+        width: Int,
+        height: Int,
+        dest: ByteArray
+    ) {
+        val buffer = plane.buffer.duplicate()
+        val rowStride = plane.rowStride
+        val pixelStride = plane.pixelStride
+
+        if (pixelStride == 1 && cropLeft == 0 && cropTop == 0 && rowStride == width && buffer.remaining() >= width * height) {
+            buffer.position(0)
+            buffer.get(dest, 0, width * height)
+            return
+        }
+
+        val rowData = ByteArray(max(rowStride, width * pixelStride))
+        var dstPos = 0
+        for (row in 0 until height) {
+            val rowOffset = (cropTop + row) * rowStride + cropLeft * pixelStride
+            if (rowOffset >= buffer.limit()) break
+            buffer.position(rowOffset)
+            if (pixelStride == 1) {
+                val toRead = min(width, buffer.remaining())
+                if (toRead > 0) {
+                    buffer.get(dest, dstPos, toRead)
+                }
+                dstPos += width
+            } else {
+                val maxNeed = (width - 1) * pixelStride + 1
+                val readLen = min(buffer.remaining(), min(rowStride - cropLeft * pixelStride, maxNeed)).coerceAtLeast(0)
+                if (readLen > 0) {
+                    buffer.get(rowData, 0, readLen)
+                }
+                var colIdx = 0
+                for (col in 0 until width) {
+                    dest[dstPos++] = if (colIdx < readLen) rowData[colIdx] else 128.toByte()
+                    colIdx += pixelStride
+                }
+            }
+        }
+    }
+
+    private fun uploadYuvTextures(
+        yuv: YuvPlaneBuffers,
+        yTexId: Int,
+        uTexId: Int,
+        vTexId: Int
+    ) {
+        val cw = (yuv.width + 1) / 2
+        val ch = (yuv.height + 1) / 2
+
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, yTexId)
+        GLES20.glTexImage2D(
+            GLES20.GL_TEXTURE_2D, 0, GLES20.GL_LUMINANCE,
+            yuv.width, yuv.height, 0, GLES20.GL_LUMINANCE, GLES20.GL_UNSIGNED_BYTE, yuv.yBuf
+        )
+
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, uTexId)
+        GLES20.glTexImage2D(
+            GLES20.GL_TEXTURE_2D, 0, GLES20.GL_LUMINANCE,
+            cw, ch, 0, GLES20.GL_LUMINANCE, GLES20.GL_UNSIGNED_BYTE, yuv.uBuf
+        )
+
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, vTexId)
+        GLES20.glTexImage2D(
+            GLES20.GL_TEXTURE_2D, 0, GLES20.GL_LUMINANCE,
+            cw, ch, 0, GLES20.GL_LUMINANCE, GLES20.GL_UNSIGNED_BYTE, yuv.vBuf
+        )
     }
 
     private fun drainEncoder(
@@ -612,7 +780,7 @@ object GlVideoRenderer {
             canvas.drawText(watermarkConfig.text, wx, wy, wmPaint)
         }
 
-        // 3. Timed Burmese Subtitle with Text Color, Outline Color, Bold Font & Y Position
+        // 3. Timed Burmese Subtitle
         if (subtitleText.isNotBlank()) {
             val scaleFactor = OUT_WIDTH / 360f
             val weightStyle = if (subtitleConfig.isBold) Typeface.BOLD else Typeface.NORMAL
@@ -655,18 +823,7 @@ object GlVideoRenderer {
         }
     }
 
-    private fun createOesTexture(): Int {
-        val ids = IntArray(1)
-        GLES20.glGenTextures(1, ids, 0)
-        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, ids[0])
-        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
-        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
-        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
-        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
-        return ids[0]
-    }
-
-    private fun create2dTexture(): Int {
+    private fun create2dLuminanceTexture(): Int {
         val ids = IntArray(1)
         GLES20.glGenTextures(1, ids, 0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, ids[0])
@@ -676,6 +833,19 @@ object GlVideoRenderer {
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
         return ids[0]
     }
+
+    private fun create2dRgbaTexture(): Int = create2dLuminanceTexture()
+}
+
+private class YuvPlaneBuffers(val width: Int, val height: Int) {
+    private val cw = (width + 1) / 2
+    private val ch = (height + 1) / 2
+    val yBytes = ByteArray(width * height)
+    val uBytes = ByteArray(cw * ch)
+    val vBytes = ByteArray(cw * ch)
+    val yBuf: ByteBuffer = ByteBuffer.allocateDirect(max(1, yBytes.size))
+    val uBuf: ByteBuffer = ByteBuffer.allocateDirect(max(1, uBytes.size))
+    val vBuf: ByteBuffer = ByteBuffer.allocateDirect(max(1, vBytes.size))
 }
 
 private class EglSurfaceContext(surface: Surface) {
@@ -735,7 +905,7 @@ private class EglSurfaceContext(surface: Surface) {
     }
 }
 
-private class RecapGlProgram {
+private class YuvRecapGlProgram {
     private val quadCoords = floatArrayOf(
         -1f, -1f, 0f, 0f,
          1f, -1f, 1f, 0f,
@@ -751,10 +921,14 @@ private class RecapGlProgram {
     private val programId: Int
     private val aPos: Int
     private val aUv: Int
-    private val uStMatrix: Int
-    private val uVideoTex: Int
+    private val uYTex: Int
+    private val uUTex: Int
+    private val uVTex: Int
     private val uOverlayTex: Int
+    private val uRgbaFallbackTex: Int
+    private val uUseRgbaFallback: Int
     private val uSrcAspect: Int
+    private val uRotation: Int
     private val uBlurEnabled: Int
     private val uBlurRect: Int
     private val uFrostIntensity: Int
@@ -770,54 +944,83 @@ private class RecapGlProgram {
             }
         """.trimIndent()
 
+        // Pure standard GLSL ES 1.00 using GL_TEXTURE_2D Y/U/V planes (plus RGBA fallback) — zero OES quirks!
         val fs = """
-            #extension GL_OES_EGL_image_external : require
             precision mediump float;
             varying vec2 vScreenUv;
-            uniform mat4 uStMatrix;
-            uniform samplerExternalOES uVideoTex;
+            uniform sampler2D uYTex;
+            uniform sampler2D uUTex;
+            uniform sampler2D uVTex;
             uniform sampler2D uOverlayTex;
+            uniform sampler2D uRgbaFallbackTex;
+            uniform float uUseRgbaFallback;
             uniform float uSrcAspect;
+            uniform float uRotation;
             uniform float uBlurEnabled;
             uniform vec4 uBlurRect;
             uniform float uFrostIntensity;
 
-            vec2 computeVideoUv(vec2 sUv, float tAspect, float sAspect) {
+            vec2 mapDisplayToRawUv(vec2 uiUv, float tAspect, float sAspect, float rot) {
+                vec2 dispUv = uiUv;
                 if (sAspect > tAspect * 1.15) {
                     float fgH = tAspect / sAspect;
                     float yMin = 0.5 - fgH * 0.5;
                     float yMax = 0.5 + fgH * 0.5;
-                    if (sUv.y >= yMin && sUv.y <= yMax) {
-                        return vec2(sUv.x, (sUv.y - yMin) / fgH);
+                    if (uiUv.y >= yMin && uiUv.y <= yMax) {
+                        dispUv = vec2(uiUv.x, (uiUv.y - yMin) / fgH);
                     } else {
                         float scale = tAspect / sAspect;
-                        return vec2((sUv.x - 0.5) * scale + 0.5, sUv.y);
+                        dispUv = vec2((uiUv.x - 0.5) * scale + 0.5, uiUv.y);
                     }
                 } else if (sAspect > tAspect) {
                     float scale = tAspect / sAspect;
-                    return vec2((sUv.x - 0.5) * scale + 0.5, sUv.y);
+                    dispUv = vec2((uiUv.x - 0.5) * scale + 0.5, uiUv.y);
                 } else {
                     float scale = sAspect / tAspect;
-                    return vec2(sUv.x, (sUv.y - 0.5) * scale + 0.5);
+                    dispUv = vec2(uiUv.x, (uiUv.y - 0.5) * scale + 0.5);
                 }
+
+                vec2 d = clamp(dispUv, 0.0, 1.0);
+                if (rot > 260.0) {
+                    return vec2(1.0 - d.y, d.x);
+                } else if (rot > 170.0) {
+                    return vec2(1.0 - d.x, 1.0 - d.y);
+                } else if (rot > 80.0) {
+                    return vec2(d.y, 1.0 - d.x);
+                } else {
+                    return d;
+                }
+            }
+
+            vec3 sampleVideoRgb(vec2 rawUv) {
+                if (uUseRgbaFallback > 0.5) {
+                    return texture2D(uRgbaFallbackTex, rawUv).rgb;
+                }
+                float y = max(0.0, (texture2D(uYTex, rawUv).r - 0.0627) * 1.1643);
+                float u = texture2D(uUTex, rawUv).r - 0.5;
+                float v = texture2D(uVTex, rawUv).r - 0.5;
+                float r = y + 1.5960 * v;
+                float g = y - 0.3918 * u - 0.8130 * v;
+                float b = y + 2.0172 * u;
+                return clamp(vec3(r, g, b), 0.0, 1.0);
             }
 
             void main() {
                 float targetAspect = 0.5625;
-                vec2 vUv = computeVideoUv(vScreenUv, targetAspect, uSrcAspect);
-                vec2 tUv = (uStMatrix * vec4(clamp(vUv, 0.0, 1.0), 0.0, 1.0)).xy;
-                vec3 baseColor = texture2D(uVideoTex, tUv).rgb;
+                // uiUv: (0,0) = top-left, (1,1) = bottom-right
+                vec2 uiUv = vec2(vScreenUv.x, 1.0 - vScreenUv.y);
+                vec2 rawUv = mapDisplayToRawUv(uiUv, targetAspect, uSrcAspect, uRotation);
+                vec3 baseColor = sampleVideoRgb(rawUv);
 
                 if (uSrcAspect > targetAspect * 1.15) {
                     float fgH = targetAspect / uSrcAspect;
                     float yMin = 0.5 - fgH * 0.5;
                     float yMax = 0.5 + fgH * 0.5;
-                    if (vScreenUv.y < yMin || vScreenUv.y > yMax) {
+                    if (uiUv.y < yMin || uiUv.y > yMax) {
                         baseColor = baseColor * 0.36;
                     }
                 }
 
-                vec2 uiUv = vec2(vScreenUv.x, 1.0 - vScreenUv.y);
                 if (uBlurEnabled > 0.5) {
                     if (uiUv.x >= uBlurRect.x && uiUv.x <= uBlurRect.z &&
                         uiUv.y >= uBlurRect.y && uiUv.y <= uBlurRect.w) {
@@ -826,10 +1029,9 @@ private class RecapGlProgram {
                         vec3 blurSum = vec3(0.0);
                         for (int ix = -1; ix <= 1; ix++) {
                             for (int iy = -1; iy <= 1; iy++) {
-                                vec2 sOff = clamp(vScreenUv + vec2(float(ix) * stepX, float(iy) * stepY), 0.0, 1.0);
-                                vec2 bUv = computeVideoUv(sOff, targetAspect, uSrcAspect);
-                                vec2 btUv = (uStMatrix * vec4(clamp(bUv, 0.0, 1.0), 0.0, 1.0)).xy;
-                                blurSum += texture2D(uVideoTex, btUv).rgb;
+                                vec2 offUi = clamp(uiUv + vec2(float(ix) * stepX, float(iy) * stepY), 0.0, 1.0);
+                                vec2 bRaw = mapDisplayToRawUv(offUi, targetAspect, uSrcAspect, uRotation);
+                                blurSum += sampleVideoRgb(bRaw);
                             }
                         }
                         vec3 blurred = blurSum / 9.0;
@@ -845,7 +1047,8 @@ private class RecapGlProgram {
                 }
 
                 vec4 ov = texture2D(uOverlayTex, uiUv);
-                gl_FragColor = vec4(mix(baseColor, ov.rgb, ov.a), 1.0);
+                vec3 composited = baseColor * (1.0 - ov.a) + ov.rgb;
+                gl_FragColor = vec4(clamp(composited, 0.0, 1.0), 1.0);
             }
         """.trimIndent()
 
@@ -865,20 +1068,28 @@ private class RecapGlProgram {
         }
         aPos = GLES20.glGetAttribLocation(programId, "aPos")
         aUv = GLES20.glGetAttribLocation(programId, "aUv")
-        uStMatrix = GLES20.glGetUniformLocation(programId, "uStMatrix")
-        uVideoTex = GLES20.glGetUniformLocation(programId, "uVideoTex")
+        uYTex = GLES20.glGetUniformLocation(programId, "uYTex")
+        uUTex = GLES20.glGetUniformLocation(programId, "uUTex")
+        uVTex = GLES20.glGetUniformLocation(programId, "uVTex")
         uOverlayTex = GLES20.glGetUniformLocation(programId, "uOverlayTex")
+        uRgbaFallbackTex = GLES20.glGetUniformLocation(programId, "uRgbaFallbackTex")
+        uUseRgbaFallback = GLES20.glGetUniformLocation(programId, "uUseRgbaFallback")
         uSrcAspect = GLES20.glGetUniformLocation(programId, "uSrcAspect")
+        uRotation = GLES20.glGetUniformLocation(programId, "uRotation")
         uBlurEnabled = GLES20.glGetUniformLocation(programId, "uBlurEnabled")
         uBlurRect = GLES20.glGetUniformLocation(programId, "uBlurRect")
         uFrostIntensity = GLES20.glGetUniformLocation(programId, "uFrostIntensity")
     }
 
     fun drawFrame(
-        oesTexId: Int,
+        yTexId: Int,
+        uTexId: Int,
+        vTexId: Int,
         overlayTexId: Int,
-        stMatrix: FloatArray,
+        rgbaFallbackTexId: Int,
+        useRgbaFallback: Boolean,
         srcAspect: Float,
+        rotationDeg: Int,
         blurConfig: BlurOverlayConfig
     ) {
         GLES20.glClearColor(0.04f, 0.05f, 0.07f, 1f)
@@ -893,8 +1104,9 @@ private class RecapGlProgram {
         GLES20.glEnableVertexAttribArray(aUv)
         GLES20.glVertexAttribPointer(aUv, 2, GLES20.GL_FLOAT, false, 16, vertexBuf)
 
-        GLES20.glUniformMatrix4fv(uStMatrix, 1, false, stMatrix, 0)
+        GLES20.glUniform1f(uUseRgbaFallback, if (useRgbaFallback) 1f else 0f)
         GLES20.glUniform1f(uSrcAspect, srcAspect)
+        GLES20.glUniform1f(uRotation, rotationDeg.toFloat())
         GLES20.glUniform1f(uBlurEnabled, if (blurConfig.enabled) 1f else 0f)
 
         val minX = (blurConfig.centerX - blurConfig.widthFraction / 2f).coerceIn(0f, 1f)
@@ -905,12 +1117,24 @@ private class RecapGlProgram {
         GLES20.glUniform1f(uFrostIntensity, blurConfig.frostIntensity)
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTexId)
-        GLES20.glUniform1i(uVideoTex, 0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, yTexId)
+        GLES20.glUniform1i(uYTex, 0)
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, uTexId)
+        GLES20.glUniform1i(uUTex, 1)
+
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, vTexId)
+        GLES20.glUniform1i(uVTex, 2)
+
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE3)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, overlayTexId)
-        GLES20.glUniform1i(uOverlayTex, 1)
+        GLES20.glUniform1i(uOverlayTex, 3)
+
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE4)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, rgbaFallbackTexId)
+        GLES20.glUniform1i(uRgbaFallbackTex, 4)
 
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 

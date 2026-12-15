@@ -554,8 +554,8 @@ class RecapApiClient {
             Video total duration: ${String.format(Locale.US, "%.1f", durationMs / 1000.0)} seconds.
 
             Task:
-            1. Translate each segment's meaning into natural, everyday spoken Burmese (နေ့စဉ်သုံး မြန်မာစကား) — NOT robotic literal translation, NOT formal literary prose. Use conversational female recap storytelling style (e.g. ending naturally with တယ်/ပါတယ်/လေ/နော် where natural).
-            2. Match the pacing/length of each Burmese line to the segment's duration_sec so a 25-year-old female narrator can speak it comfortably within those exact seconds.
+            1. Translate ONLY the characters' actual spoken dialogue in each segment into natural, everyday spoken Burmese (နေ့စဉ်သုံး မြန်မာစကား). Ignore background song lyrics, sound effects ([Music], [Laughter], [Applause]), and narrator/subtitle tags — if a segment has no character spoken dialogue, set "burmese" to "".
+            2. Match the pacing/length of each Burmese dialogue line to the segment's duration_sec so a 25-year-old female voiceover speaker can deliver it smoothly within those exact seconds.
             3. Write a curiosity-inducing, viral Burmese thumbnail_headline (5 to 9 Burmese words) summarizing the dramatic core event of the story for the top-center of a 9:16 TikTok cover.
             4. Write an engaging Burmese tiktok_caption (2-3 catchy lines) that boosts watch time and comments.
             5. Provide 10 relevant TikTok hashtags (mix of story-specific and Burmese/recap TikTok view-boosting tags, each starting with #).
@@ -604,13 +604,16 @@ class RecapApiClient {
             val item = segArr.getJSONObject(i)
             val idx = item.optInt("index", i)
             val mm = item.optString("burmese", "").trim()
-            if (mm.isNotEmpty()) {
-                translatedMap[idx] = mm
-            }
+            translatedMap[idx] = mm
         }
 
-        val merged = originalSegments.map { seg ->
-            seg.copy(burmeseText = translatedMap[seg.index] ?: seg.originalText)
+        val merged = originalSegments.mapNotNull { seg ->
+            val translated = if (translatedMap.containsKey(seg.index)) {
+                translatedMap[seg.index].orEmpty()
+            } else {
+                seg.originalText
+            }
+            if (translated.isBlank()) null else seg.copy(burmeseText = translated)
         }
 
         val headline = json.optString("thumbnail_headline", "")
@@ -651,7 +654,7 @@ class RecapApiClient {
     }
 
     // -------------------------------------------------------------------------
-    // 4. Voiceover Synthesis: ElevenLabs (Mature 25yo Female Voice - Sarah)
+    // 4. Voiceover Synthesis: ElevenLabs (eleven_v3 Burmese, Mature 25yo Female)
     // -------------------------------------------------------------------------
     suspend fun synthesizeElevenLabsVoiceover(
         text: String,
@@ -660,36 +663,65 @@ class RecapApiClient {
     ) = withContext(Dispatchers.IO) {
         // Mature 25-year-old warm female voice profile ("Sarah")
         val matureFemaleVoiceId = "EXAVITQu4vr4xnSDxMaL"
-        val payload = JSONObject().apply {
-            put("text", text)
-            put("model_id", "eleven_multilingual_v2")
-            put("voice_settings", JSONObject().apply {
-                put("stability", 0.50)
-                put("similarity_boost", 0.78)
-                put("style", 0.25)
-                put("use_speaker_boost", true)
-            })
-        }
+        val key = apiKey.trim()
 
-        val req = Request.Builder()
-            .url("https://api.elevenlabs.io/v1/text-to-speech/$matureFemaleVoiceId")
-            .header("xi-api-key", apiKey.trim())
-            .header("Accept", "audio/mpeg")
-            .post(payload.toString().toRequestBody("application/json".toMediaType()))
-            .build()
+        // Try eleven_v3 with explicit Burmese language_code ("my"); eleven_multilingual_v2 does NOT support Burmese!
+        val candidatePayloads = listOf(
+            JSONObject().apply {
+                put("text", text)
+                put("model_id", "eleven_v3")
+                put("language_code", "my")
+                put("voice_settings", JSONObject().apply {
+                    put("stability", 0.5)
+                    put("similarity_boost", 0.78)
+                    put("style", 0.2)
+                    put("use_speaker_boost", true)
+                })
+            },
+            JSONObject().apply {
+                put("text", text)
+                put("model_id", "eleven_v3")
+                put("language_code", "my")
+                put("voice_settings", JSONObject().apply {
+                    put("stability", 0.5)
+                    put("similarity_boost", 0.75)
+                })
+            },
+            JSONObject().apply {
+                put("text", text)
+                put("model_id", "eleven_v3")
+                put("language_code", "my")
+            }
+        )
 
-        client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) {
+        var lastError: Exception? = null
+        for (payload in candidatePayloads) {
+            val req = Request.Builder()
+                .url("https://api.elevenlabs.io/v1/text-to-speech/$matureFemaleVoiceId")
+                .header("xi-api-key", key)
+                .header("Accept", "audio/mpeg")
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+
+            client.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val bytes = resp.body?.bytes()
+                        ?: throw IllegalStateException("ElevenLabs returned empty audio")
+                    if (bytes.isEmpty()) {
+                        throw IllegalStateException("ElevenLabs returned 0 bytes")
+                    }
+                    FileOutputStream(outputMp3File).use { it.write(bytes) }
+                    return@withContext
+                }
                 val errBody = resp.body?.string().orEmpty()
-                throw IllegalStateException("ElevenLabs TTS error (${resp.code}): ${extractErrorMsg(errBody)}")
+                lastError = IllegalStateException("ElevenLabs TTS error (${resp.code}): ${extractErrorMsg(errBody)}")
+                // Auth / quota errors should immediately trigger key #2 or Edge TTS fallback
+                if (resp.code == 401 || resp.code == 429) {
+                    throw lastError!!
+                }
             }
-            val bytes = resp.body?.bytes()
-                ?: throw IllegalStateException("ElevenLabs returned empty audio")
-            if (bytes.isEmpty()) {
-                throw IllegalStateException("ElevenLabs returned 0 bytes")
-            }
-            FileOutputStream(outputMp3File).use { it.write(bytes) }
         }
+        throw lastError ?: IllegalStateException("ElevenLabs eleven_v3 Burmese TTS failed")
     }
 
     // -------------------------------------------------------------------------

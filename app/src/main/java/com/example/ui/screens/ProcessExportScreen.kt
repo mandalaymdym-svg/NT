@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.SurfaceTexture
+import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.view.Surface
 import android.view.TextureView
@@ -33,6 +34,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -58,6 +61,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -66,6 +71,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -77,6 +83,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
@@ -90,6 +97,7 @@ import com.example.ui.theme.ErrorCrimson
 import com.example.ui.theme.MyanmarFont
 import com.example.viewmodel.StudioUiState
 import com.example.viewmodel.formatMs
+import kotlinx.coroutines.delay
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -277,7 +285,10 @@ fun ProcessExportScreen(
                             Icon(Icons.Rounded.CheckCircle, contentDescription = "Ready", tint = EmeraldSuccess)
                         }
 
-                        ExportedVideoPreviewPlayer(videoPath = result.outputVideoPath)
+                        ExportedVideoPreviewPlayer(
+                            videoPath = result.outputVideoPath,
+                            durationMs = result.durationMs
+                        )
 
                         Button(
                             onClick = onDownloadVideo,
@@ -570,9 +581,21 @@ private fun PipelineStepCard(step: PipelineStepUi) {
 }
 
 @Composable
-private fun ExportedVideoPreviewPlayer(videoPath: String) {
-    var isPlaying by remember(videoPath) { mutableStateOf(false) }
-    val playerRef = remember { mutableStateOf<MediaPlayer?>(null) }
+private fun ExportedVideoPreviewPlayer(
+    videoPath: String,
+    durationMs: Long
+) {
+    var isPlaying by remember(videoPath) { mutableStateOf(true) }
+    var isMuted by remember(videoPath) { mutableStateOf(false) }
+    var isPrepared by remember(videoPath) { mutableStateOf(false) }
+    var firstFrameRendered by remember(videoPath) { mutableStateOf(false) }
+    var playbackError by remember(videoPath) { mutableStateOf<String?>(null) }
+    var currentPosMs by remember(videoPath) { mutableLongStateOf(0L) }
+    var totalDurationMs by remember(videoPath, durationMs) { mutableLongStateOf(durationMs.coerceAtLeast(1000L)) }
+
+    val playerRef = remember(videoPath) { mutableStateOf<MediaPlayer?>(null) }
+    val surfaceRef = remember(videoPath) { mutableStateOf<Surface?>(null) }
+
     val posterBitmap = remember(videoPath) {
         runCatching {
             val retriever = android.media.MediaMetadataRetriever()
@@ -586,6 +609,25 @@ private fun ExportedVideoPreviewPlayer(videoPath: String) {
         }.getOrNull()
     }
 
+    LaunchedEffect(isPlaying, isPrepared, videoPath) {
+        while (isPlaying && isPrepared) {
+            val mp = playerRef.value
+            if (mp != null) {
+                runCatching {
+                    if (mp.isPlaying) {
+                        currentPosMs = mp.currentPosition.toLong()
+                    }
+                }
+            }
+            delay(180L)
+        }
+    }
+
+    LaunchedEffect(isMuted, isPrepared) {
+        val vol = if (isMuted) 0f else 1f
+        runCatching { playerRef.value?.setVolume(vol, vol) }
+    }
+
     DisposableEffect(videoPath) {
         onDispose {
             runCatching {
@@ -593,86 +635,220 @@ private fun ExportedVideoPreviewPlayer(videoPath: String) {
                 playerRef.value?.release()
             }
             playerRef.value = null
+            runCatching { surfaceRef.value?.release() }
+            surfaceRef.value = null
             posterBitmap?.recycle()
         }
     }
 
-    LaunchedEffect(isPlaying) {
+    LaunchedEffect(isPlaying, isPrepared) {
         val mp = playerRef.value ?: return@LaunchedEffect
+        if (!isPrepared) return@LaunchedEffect
         runCatching {
             if (isPlaying) mp.start() else mp.pause()
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth(0.56f)
-            .aspectRatio(9f / 16f)
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color.Black),
-        contentAlignment = Alignment.Center
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        AndroidView(
-            factory = { ctx ->
-                TextureView(ctx).apply {
-                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                        override fun onSurfaceTextureAvailable(
-                            surfaceTex: SurfaceTexture,
-                            width: Int,
-                            height: Int
-                        ) {
-                            runCatching {
-                                val mp = MediaPlayer().apply {
-                                    setDataSource(videoPath)
-                                    setSurface(Surface(surfaceTex))
-                                    isLooping = true
-                                    setOnPreparedListener {
-                                        if (isPlaying) it.start()
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.58f)
+                .aspectRatio(9f / 16f)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0xFF0A0C12))
+                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            AndroidView(
+                factory = { ctx ->
+                    TextureView(ctx).apply {
+                        surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                            override fun onSurfaceTextureAvailable(
+                                surfaceTex: SurfaceTexture,
+                                width: Int,
+                                height: Int
+                            ) {
+                                runCatching {
+                                    playerRef.value?.release()
+                                    surfaceRef.value?.release()
+                                    val surface = Surface(surfaceTex)
+                                    surfaceRef.value = surface
+                                    val mp = MediaPlayer().apply {
+                                        setAudioAttributes(
+                                            AudioAttributes.Builder()
+                                                .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                                .build()
+                                        )
+                                        setDataSource(videoPath)
+                                        setSurface(surface)
+                                        isLooping = true
+                                        setOnInfoListener { _, what, _ ->
+                                            if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
+                                                firstFrameRendered = true
+                                            }
+                                            false
+                                        }
+                                        setOnErrorListener { _, what, extra ->
+                                            playbackError = "Playback error ($what/$extra)"
+                                            true
+                                        }
+                                        setOnPreparedListener { prepared ->
+                                            isPrepared = true
+                                            playbackError = null
+                                            if (prepared.duration > 0) {
+                                                totalDurationMs = prepared.duration.toLong()
+                                            }
+                                            val vol = if (isMuted) 0f else 1f
+                                            prepared.setVolume(vol, vol)
+                                            if (isPlaying) {
+                                                prepared.start()
+                                            } else {
+                                                runCatching { prepared.seekTo(1) }
+                                            }
+                                        }
+                                        prepareAsync()
                                     }
-                                    prepareAsync()
+                                    playerRef.value = mp
+                                }.onFailure { err ->
+                                    playbackError = err.message ?: "Unable to preview rendered video"
                                 }
-                                playerRef.value = mp
+                            }
+
+                            override fun onSurfaceTextureSizeChanged(s: SurfaceTexture, w: Int, h: Int) = Unit
+                            override fun onSurfaceTextureDestroyed(s: SurfaceTexture): Boolean {
+                                isPrepared = false
+                                firstFrameRendered = false
+                                runCatching {
+                                    playerRef.value?.stop()
+                                    playerRef.value?.release()
+                                }
+                                playerRef.value = null
+                                runCatching { surfaceRef.value?.release() }
+                                surfaceRef.value = null
+                                return true
+                            }
+
+                            override fun onSurfaceTextureUpdated(s: SurfaceTexture) {
+                                if (!firstFrameRendered) {
+                                    firstFrameRendered = true
+                                }
                             }
                         }
-
-                        override fun onSurfaceTextureSizeChanged(s: SurfaceTexture, w: Int, h: Int) = Unit
-                        override fun onSurfaceTextureDestroyed(s: SurfaceTexture): Boolean {
-                            runCatching {
-                                playerRef.value?.stop()
-                                playerRef.value?.release()
-                            }
-                            playerRef.value = null
-                            return true
-                        }
-
-                        override fun onSurfaceTextureUpdated(s: SurfaceTexture) = Unit
                     }
-                }
-            },
-            modifier = Modifier.fillMaxSize()
-        )
-
-        if (!isPlaying && posterBitmap != null) {
-            AsyncImage(
-                model = posterBitmap,
-                contentDescription = "Exported video preview frame",
-                contentScale = ContentScale.Crop,
+                },
                 modifier = Modifier.fillMaxSize()
             )
+
+            if (!firstFrameRendered && posterBitmap != null) {
+                AsyncImage(
+                    model = posterBitmap,
+                    contentDescription = "Exported video preview frame",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            if (playbackError != null) {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.72f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.padding(12.dp)
+                ) {
+                    Text(
+                        text = playbackError!!,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ErrorCrimson,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+
+            Surface(
+                onClick = { isPlaying = !isPlaying },
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.56f),
+                modifier = Modifier
+                    .size(44.dp)
+                    .testTag("export_preview_play_pause")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isPlaying) "Pause preview" else "Play preview",
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
         }
 
+        // Compact playback scrubber & mute bar for exported video
         Surface(
-            onClick = { isPlaying = !isPlaying },
-            shape = CircleShape,
-            color = Color.Black.copy(alpha = 0.58f),
-            modifier = Modifier.size(46.dp)
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = if (isPlaying) "Pause preview" else "Play preview",
-                    tint = Color.White,
-                    modifier = Modifier.size(26.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    IconButton(
+                        onClick = { isPlaying = !isPlaying },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (isPlaying) "Pause" else "Play",
+                            tint = EmeraldSuccess,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Text(
+                        text = "${formatMs(currentPosMs)} / ${formatMs(totalDurationMs)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    IconButton(
+                        onClick = { isMuted = !isMuted },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                            contentDescription = if (isMuted) "Unmute" else "Mute",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                }
+                Slider(
+                    value = if (totalDurationMs > 0L) {
+                        (currentPosMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
+                    } else 0f,
+                    onValueChange = { frac ->
+                        val target = (frac * totalDurationMs).toInt()
+                        currentPosMs = target.toLong()
+                        runCatching { playerRef.value?.seekTo(target) }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(26.dp),
+                    colors = SliderDefaults.colors(
+                        thumbColor = EmeraldSuccess,
+                        activeTrackColor = EmeraldSuccess
+                    )
                 )
             }
         }
