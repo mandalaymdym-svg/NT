@@ -48,6 +48,9 @@ class RecapApiClient {
         .callTimeout(90, TimeUnit.SECONDS)
         .build()
 
+    @Volatile
+    private var edgeClockSkewSec: Long = 0L
+
     private val wsClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
@@ -731,18 +734,62 @@ class RecapApiClient {
         text: String,
         outputMp3File: File
     ) = withContext(Dispatchers.IO) {
+        val cleanText = text.trim()
+        if (cleanText.isEmpty()) {
+            throw IllegalStateException("Empty subtitle segment for Edge TTS")
+        }
+
+        val edgeVersions = listOf(
+            "143" to "143.0.3650.75",
+            "140" to "140.0.3485.54",
+            "134" to "134.0.3124.66"
+        )
+
+        var lastError: Exception? = null
+        for ((major, fullVersion) in edgeVersions) {
+            // Try up to 2 attempts per version (2nd attempt applies clock-skew parsed from server Date header on 403)
+            for (attempt in 0 until 2) {
+                try {
+                    val bytes = synthesizeEdgeTtsSingleAttempt(
+                        text = cleanText,
+                        edgeMajorVersion = major,
+                        chromiumFullVersion = fullVersion
+                    )
+                    FileOutputStream(outputMp3File).use { it.write(bytes) }
+                    return@withContext
+                } catch (err: EdgeTtsClockSkewException) {
+                    lastError = err
+                    // Clock skew updated; retry immediately with synced Sec-MS-GEC
+                    continue
+                } catch (err: Exception) {
+                    lastError = err
+                    break
+                }
+            }
+        }
+        throw lastError ?: IllegalStateException("Edge TTS connection failed (403 Forbidden)")
+    }
+
+    private class EdgeTtsClockSkewException(message: String) : IllegalStateException(message)
+
+    private suspend fun synthesizeEdgeTtsSingleAttempt(
+        text: String,
+        edgeMajorVersion: String,
+        chromiumFullVersion: String
+    ): ByteArray {
         val trustedToken = "6A5AA1D4EAFF4E9FB37E23D68491D6F4"
         val connectionId = UUID.randomUUID().toString().replace("-", "")
-        val secMsGec = generateEdgeSecMsGec(trustedToken)
+        val muid = UUID.randomUUID().toString().replace("-", "").uppercase(Locale.US)
+        val secMsGec = generateEdgeSecMsGec(trustedToken, edgeClockSkewSec)
         val url = "wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1" +
             "?TrustedClientToken=$trustedToken" +
             "&Sec-MS-GEC=$secMsGec" +
-            "&Sec-MS-GEC-Version=1-130.0.2849.68" +
+            "&Sec-MS-GEC-Version=1-$chromiumFullVersion" +
             "&ConnectionId=$connectionId"
 
         val audioBuffer = ByteArrayOutputStream()
         val requestId = UUID.randomUUID().toString().replace("-", "")
-        val timestamp = edgeIsoTimestamp()
+        val timestamp = edgeIsoTimestamp(edgeClockSkewSec)
         val escapedText = escapeXml(text)
 
         val configMsg = "X-Timestamp:$timestamp\r\n" +
@@ -752,21 +799,25 @@ class RecapApiClient {
 
         val ssmlMsg = "X-RequestId:$requestId\r\n" +
             "Content-Type:application/ssml+xml\r\n" +
-            "X-Timestamp:${timestamp}Z\r\n" +
+            "X-Timestamp:$timestamp\r\n" +
             "Path:ssml\r\n\r\n" +
             "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='my-MM'>" +
             "<voice name='my-MM-NilarNeural'>" +
             "<prosody pitch='+0Hz' rate='+4%' volume='+0%'>$escapedText</prosody>" +
             "</voice></speak>"
 
-        withTimeout(35_000L) {
+        withTimeout(30_000L) {
             suspendCancellableCoroutine<Unit> { cont ->
                 val req = Request.Builder()
                     .url(url)
+                    .header("Pragma", "no-cache")
+                    .header("Cache-Control", "no-cache")
                     .header("Origin", "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold")
+                    .header("Accept-Language", "en-US,en;q=0.9")
+                    .header("Cookie", "muid=$muid;")
                     .header(
                         "User-Agent",
-                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0"
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$edgeMajorVersion.0.0.0 Safari/537.36 Edg/$edgeMajorVersion.0.0.0"
                     )
                     .build()
 
@@ -791,29 +842,44 @@ class RecapApiClient {
                         if (audioStart < data.size) {
                             val headerText = String(data, 2, headerLen, Charsets.UTF_8)
                             if (headerText.contains("Path:audio")) {
-                                audioBuffer.write(data, audioStart, data.size - audioStart)
+                                synchronized(audioBuffer) {
+                                    audioBuffer.write(data, audioStart, data.size - audioStart)
+                                }
                             }
                         }
                     }
 
                     override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                         webSocket.close(code, reason)
+                        val hasAudio = synchronized(audioBuffer) { audioBuffer.size() > 0 }
                         if (cont.isActive) {
-                            if (audioBuffer.size() > 0) cont.resume(Unit)
+                            if (hasAudio) cont.resume(Unit)
                             else cont.resumeWithException(IllegalStateException("Edge TTS closed ($code): $reason"))
                         }
                     }
 
                     override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                        val hasAudio = synchronized(audioBuffer) { audioBuffer.size() > 0 }
                         if (cont.isActive) {
-                            if (audioBuffer.size() > 0) cont.resume(Unit)
+                            if (hasAudio) cont.resume(Unit)
                             else cont.resumeWithException(IllegalStateException("Edge TTS closed ($code): $reason"))
                         }
                     }
 
                     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                        Log.e("EdgeTTS", "WebSocket error: ${t.message}", t)
+                        Log.e("EdgeTTS", "WebSocket error (${response?.code}): ${t.message}", t)
                         if (cont.isActive) {
+                            if (response?.code == 403) {
+                                val dateHeader = response.header("Date")
+                                val parsedSkew = parseServerClockSkewSec(dateHeader)
+                                if (parsedSkew != null && kotlin.math.abs(parsedSkew - edgeClockSkewSec) > 5L) {
+                                    edgeClockSkewSec = parsedSkew
+                                    cont.resumeWithException(
+                                        EdgeTtsClockSkewException("Edge TTS clock synced (${parsedSkew}s), retrying...")
+                                    )
+                                    return
+                                }
+                            }
                             cont.resumeWithException(
                                 IllegalStateException("Edge TTS connection failed: ${t.message}")
                             )
@@ -827,15 +893,26 @@ class RecapApiClient {
             }
         }
 
-        val outBytes = audioBuffer.toByteArray()
+        val outBytes = synchronized(audioBuffer) { audioBuffer.toByteArray() }
         if (outBytes.isEmpty()) {
             throw IllegalStateException("Edge TTS Universal returned empty audio")
         }
-        FileOutputStream(outputMp3File).use { it.write(outBytes) }
+        return outBytes
     }
 
-    private fun generateEdgeSecMsGec(trustedToken: String): String {
-        val unixSec = System.currentTimeMillis() / 1000L
+    private fun parseServerClockSkewSec(httpDateHeader: String?): Long? {
+        if (httpDateHeader.isNullOrBlank()) return null
+        return runCatching {
+            val fmt = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("GMT")
+            }
+            val serverMs = fmt.parse(httpDateHeader)?.time ?: return@runCatching null
+            (serverMs - System.currentTimeMillis()) / 1000L
+        }.getOrNull()
+    }
+
+    private fun generateEdgeSecMsGec(trustedToken: String, skewSec: Long): String {
+        val unixSec = (System.currentTimeMillis() / 1000L) + skewSec
         var ticks = unixSec + 11644473600L
         ticks -= (ticks % 300L)
         ticks *= 10_000_000L
@@ -844,10 +921,10 @@ class RecapApiClient {
         return digest.joinToString("") { "%02X".format(it) }
     }
 
-    private fun edgeIsoTimestamp(): String {
+    private fun edgeIsoTimestamp(skewSec: Long): String {
         val sdf = SimpleDateFormat("EEE MMM dd yyyy HH:mm:ss 'GMT+0000 (Coordinated Universal Time)'", Locale.US)
         sdf.timeZone = TimeZone.getTimeZone("UTC")
-        return sdf.format(Date())
+        return sdf.format(Date(System.currentTimeMillis() + skewSec * 1000L))
     }
 
     private fun escapeXml(input: String): String {

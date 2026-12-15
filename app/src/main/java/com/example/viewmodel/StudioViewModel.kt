@@ -480,8 +480,19 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             } catch (edgeErr: Exception) {
                 val elevenKey = settings.activeElevenLabsKey()
                 if (elevenKey.isNotBlank()) {
-                    apiClient.synthesizeElevenLabsVoiceover(text, elevenKey, outMp3)
-                    return
+                    try {
+                        apiClient.synthesizeElevenLabsVoiceover(text, elevenKey, outMp3)
+                        return
+                    } catch (elevenErr: Exception) {
+                        val backupKey = settings.backupElevenLabsKey()
+                        if (backupKey != null) {
+                            apiClient.synthesizeElevenLabsVoiceover(text, backupKey, outMp3)
+                            return
+                        }
+                        throw IllegalStateException(
+                            "Edge TTS failed (${edgeErr.message}); ElevenLabs backup failed (${elevenErr.message})"
+                        )
+                    }
                 }
                 throw edgeErr
             }
@@ -501,18 +512,25 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             apiClient.synthesizeElevenLabsVoiceover(text, primaryKey, outMp3)
         } catch (primaryErr: Exception) {
             val backupKey = settings.backupElevenLabsKey()
+            var latestElevenErr = primaryErr
             if (backupKey != null) {
                 try {
                     apiClient.synthesizeElevenLabsVoiceover(text, backupKey, outMp3)
                     return
-                } catch (_: Exception) {
-                    // Fall through to Edge TTS if enabled
+                } catch (backupErr: Exception) {
+                    latestElevenErr = backupErr
                 }
             }
             if (settings.edgeTtsUniversalEnabled) {
-                apiClient.synthesizeEdgeTtsUniversal(text, outMp3)
+                try {
+                    apiClient.synthesizeEdgeTtsUniversal(text, outMp3)
+                } catch (edgeErr: Exception) {
+                    throw IllegalStateException(
+                        "ElevenLabs failed (${latestElevenErr.message}); Edge TTS fallback failed (${edgeErr.message})"
+                    )
+                }
             } else {
-                throw primaryErr
+                throw latestElevenErr
             }
         }
     }
