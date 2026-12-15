@@ -657,7 +657,7 @@ class RecapApiClient {
     }
 
     // -------------------------------------------------------------------------
-    // 4. Voiceover Synthesis: ElevenLabs (eleven_v3 Burmese, Mature 25yo Female)
+    // 4. Voiceover Synthesis: ElevenLabs (eleven_v3 Burmese Auto-Detect, Mature 25yo Female)
     // -------------------------------------------------------------------------
     suspend fun synthesizeElevenLabsVoiceover(
         text: String,
@@ -667,33 +667,21 @@ class RecapApiClient {
         // Mature 25-year-old warm female voice profile ("Sarah")
         val matureFemaleVoiceId = "EXAVITQu4vr4xnSDxMaL"
         val key = apiKey.trim()
+        val cleanText = text.trim()
 
-        // Try eleven_v3 with explicit Burmese language_code ("my"); eleven_multilingual_v2 does NOT support Burmese!
+        // eleven_v3 natively auto-detects Burmese from Unicode script and rejects explicit language_code='my'
         val candidatePayloads = listOf(
             JSONObject().apply {
-                put("text", text)
+                put("text", cleanText)
                 put("model_id", "eleven_v3")
-                put("language_code", "my")
-                put("voice_settings", JSONObject().apply {
-                    put("stability", 0.5)
-                    put("similarity_boost", 0.78)
-                    put("style", 0.2)
-                    put("use_speaker_boost", true)
-                })
-            },
-            JSONObject().apply {
-                put("text", text)
-                put("model_id", "eleven_v3")
-                put("language_code", "my")
                 put("voice_settings", JSONObject().apply {
                     put("stability", 0.5)
                     put("similarity_boost", 0.75)
                 })
             },
             JSONObject().apply {
-                put("text", text)
+                put("text", cleanText)
                 put("model_id", "eleven_v3")
-                put("language_code", "my")
             }
         )
 
