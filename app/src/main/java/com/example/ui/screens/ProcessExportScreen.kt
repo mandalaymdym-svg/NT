@@ -573,6 +573,18 @@ private fun PipelineStepCard(step: PipelineStepUi) {
 private fun ExportedVideoPreviewPlayer(videoPath: String) {
     var isPlaying by remember(videoPath) { mutableStateOf(false) }
     val playerRef = remember { mutableStateOf<MediaPlayer?>(null) }
+    val posterBitmap = remember(videoPath) {
+        runCatching {
+            val retriever = android.media.MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(videoPath)
+                retriever.getFrameAtTime(500_000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: retriever.getFrameAtTime(0L)
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }.getOrNull()
+    }
 
     DisposableEffect(videoPath) {
         onDispose {
@@ -581,6 +593,7 @@ private fun ExportedVideoPreviewPlayer(videoPath: String) {
                 playerRef.value?.release()
             }
             playerRef.value = null
+            posterBitmap?.recycle()
         }
     }
 
@@ -593,9 +606,9 @@ private fun ExportedVideoPreviewPlayer(videoPath: String) {
 
     Box(
         modifier = Modifier
-            .fillMaxWidth(0.65f)
+            .fillMaxWidth(0.56f)
             .aspectRatio(9f / 16f)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(Color.Black),
         contentAlignment = Alignment.Center
     ) {
@@ -614,7 +627,7 @@ private fun ExportedVideoPreviewPlayer(videoPath: String) {
                                     setSurface(Surface(surfaceTex))
                                     isLooping = true
                                     setOnPreparedListener {
-                                        it.seekTo(1)
+                                        if (isPlaying) it.start()
                                     }
                                     prepareAsync()
                                 }
@@ -639,18 +652,27 @@ private fun ExportedVideoPreviewPlayer(videoPath: String) {
             modifier = Modifier.fillMaxSize()
         )
 
+        if (!isPlaying && posterBitmap != null) {
+            AsyncImage(
+                model = posterBitmap,
+                contentDescription = "Exported video preview frame",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
         Surface(
             onClick = { isPlaying = !isPlaying },
             shape = CircleShape,
             color = Color.Black.copy(alpha = 0.58f),
-            modifier = Modifier.size(54.dp)
+            modifier = Modifier.size(46.dp)
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                     contentDescription = if (isPlaying) "Pause preview" else "Play preview",
                     tint = Color.White,
-                    modifier = Modifier.size(30.dp)
+                    modifier = Modifier.size(26.dp)
                 )
             }
         }

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -38,13 +40,12 @@ import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Subtitles
-import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -56,8 +57,6 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,7 +81,6 @@ import com.example.ui.theme.MyanmarFont
 import com.example.viewmodel.StudioUiState
 import com.example.viewmodel.formatMs
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StudioHomeScreen(
     uiState: StudioUiState,
@@ -115,16 +113,26 @@ fun StudioHomeScreen(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            TopAppBar(
-                title = {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 2.dp
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .size(28.dp)
+                                .clip(RoundedCornerShape(8.dp))
                                 .background(
                                     Brush.linearGradient(listOf(CoralAccent, CyanSecondary))
                                 ),
@@ -134,13 +142,13 @@ fun StudioHomeScreen(
                                 imageVector = Icons.Rounded.PlayArrow,
                                 contentDescription = null,
                                 tint = Color.White,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                         Column {
                             Text(
                                 text = "NT Recap Studio",
-                                style = MaterialTheme.typography.titleLarge,
+                                style = MaterialTheme.typography.titleMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -151,59 +159,53 @@ fun StudioHomeScreen(
                             )
                         }
                     }
-                },
-                actions = {
+
                     IconButton(
                         onClick = onOpenSettings,
-                        modifier = Modifier.testTag("open_settings_button")
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("open_settings_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Settings,
-                            contentDescription = "Open API Settings"
+                            contentDescription = "Open API Settings",
+                            modifier = Modifier.size(20.dp)
                         )
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                )
-            )
+                }
+            }
         },
         bottomBar = {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 10.dp
+                tonalElevation = 8.dp
             ) {
-                Column(
+                Button(
+                    onClick = onStartPipeline,
+                    enabled = uiState.videoMeta != null,
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .height(46.dp)
+                        .testTag("start_recap_button"),
+                    shape = RoundedCornerShape(13.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                    )
                 ) {
-                    Button(
-                        onClick = onStartPipeline,
-                        enabled = uiState.videoMeta != null,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp)
-                            .testTag("start_recap_button"),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest
-                        )
-                    ) {
-                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (uiState.videoMeta == null) {
-                                "Upload a Video to Start"
-                            } else {
-                                "Start (${formatMs(uiState.videoMeta.durationMs)} Full Export)"
-                            },
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (uiState.videoMeta == null) {
+                            "Upload a Video to Start"
+                        } else {
+                            "Start (${formatMs(uiState.videoMeta.durationMs)} Full Export)"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
@@ -212,159 +214,127 @@ fun StudioHomeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Top Video Action Pill
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = uiState.videoMeta?.displayName ?: "No video selected",
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = if (uiState.videoMeta != null) {
-                            "${uiState.videoMeta.width}x${uiState.videoMeta.height} • Full ${formatMs(uiState.videoMeta.durationMs)}"
-                        } else {
-                            "Select video for live 9:16 preview"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = CyanSecondary
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                OutlinedButton(
-                    onClick = launchVideoPick,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.testTag("change_video_button")
-                ) {
-                    Icon(
-                        Icons.Rounded.UploadFile,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (uiState.videoMeta == null) "Upload Video" else "Change Video")
-                }
-            }
-
-            // 9:16 Live Preview Stage
+            // PINNED / STICKY 9:16 Video Preview at Top — never scrolls off screen!
             LivePreviewStage(
                 videoMeta = uiState.videoMeta,
-                activeToolTab = uiState.activeToolTab,
                 subtitleConfig = uiState.subtitleConfig,
                 blurConfig = uiState.blurConfig,
                 logoConfig = uiState.logoConfig,
                 watermarkConfig = uiState.watermarkConfig,
                 sampleSubtitleText = "ဒီဇာတ်လမ်းလေးရဲ့ အဖြစ်အပျက်က တကယ်ကို စိတ်ဝင်စားစရာပါ...",
                 onUploadClick = launchVideoPick,
-                onBlurDragged = { y -> onUpdateBlur { it.copy(centerY = y) } },
                 onLogoDragged = { x, y -> onUpdateLogo { it.copy(xFraction = x, yFraction = y) } },
                 onWatermarkDragged = { x, y -> onUpdateWatermark { it.copy(xFraction = x, yFraction = y) } }
             )
 
-            // 4 Interactive Tool Tiles below Preview (2x2 Deck)
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    StudioToolTile(
-                        title = StudioToolTab.SUBTITLE.titleMm,
-                        subtitle = "Color, Outline & Pos",
-                        icon = Icons.Rounded.Subtitles,
-                        selected = uiState.activeToolTab == StudioToolTab.SUBTITLE,
-                        accentColor = CoralAccent,
-                        onClick = { onSelectTab(StudioToolTab.SUBTITLE) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("tile_subtitles")
-                    )
-                    StudioToolTile(
-                        title = StudioToolTab.BLUR.titleMm,
-                        subtitle = "Frosted Translucent",
-                        icon = Icons.Rounded.BlurOn,
-                        selected = uiState.activeToolTab == StudioToolTab.BLUR,
-                        accentColor = CyanSecondary,
-                        onClick = { onSelectTab(StudioToolTab.BLUR) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("tile_blur")
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    StudioToolTile(
-                        title = StudioToolTab.KEY_SWITCH.titleMm,
-                        subtitle = "${apiSettings.sttEngine.label} • ${if (apiSettings.voiceEngine == VoiceEngine.ELEVENLABS) "11Labs #${apiSettings.activeElevenLabsIndex}" else "EdgeTTS"}",
-                        icon = Icons.Rounded.Key,
-                        selected = uiState.activeToolTab == StudioToolTab.KEY_SWITCH,
-                        accentColor = AmberGold,
-                        onClick = { onSelectTab(StudioToolTab.KEY_SWITCH) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("tile_key_switch")
-                    )
-                    StudioToolTile(
-                        title = StudioToolTab.LOGO_WATERMARK.titleMm,
-                        subtitle = "Drag on 9:16 Preview",
-                        icon = Icons.Rounded.Image,
-                        selected = uiState.activeToolTab == StudioToolTab.LOGO_WATERMARK,
-                        accentColor = Color(0xFFA78BFA),
-                        onClick = { onSelectTab(StudioToolTab.LOGO_WATERMARK) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("tile_logo_watermark")
-                    )
-                }
-            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 
-            // Expanded Live Customization Panel for the Selected Tile
-            AnimatedVisibility(visible = uiState.activeToolTab != null) {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    when (uiState.activeToolTab) {
-                        StudioToolTab.SUBTITLE -> SubtitleControlsPanel(
-                            config = uiState.subtitleConfig,
-                            onUpdate = onUpdateSubtitle
+            // SCROLLABLE Tools & Controls Deck below the Sticky Preview
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // 4 Compact Interactive Tool Tiles (2x2 Grid)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        StudioToolTile(
+                            title = StudioToolTab.SUBTITLE.titleMm,
+                            subtitle = "Color, Outline & Pos",
+                            icon = Icons.Rounded.Subtitles,
+                            selected = uiState.activeToolTab == StudioToolTab.SUBTITLE,
+                            accentColor = CoralAccent,
+                            onClick = { onSelectTab(StudioToolTab.SUBTITLE) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("tile_subtitles")
                         )
-                        StudioToolTab.BLUR -> BlurControlsPanel(
-                            config = uiState.blurConfig,
-                            onUpdate = onUpdateBlur
+                        StudioToolTile(
+                            title = StudioToolTab.BLUR.titleMm,
+                            subtitle = "Frosted Translucent",
+                            icon = Icons.Rounded.BlurOn,
+                            selected = uiState.activeToolTab == StudioToolTab.BLUR,
+                            accentColor = CyanSecondary,
+                            onClick = { onSelectTab(StudioToolTab.BLUR) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("tile_blur")
                         )
-                        StudioToolTab.KEY_SWITCH -> KeySwitchControlsPanel(
-                            apiSettings = apiSettings,
-                            onQuickSwitch = onQuickSwitchApi,
-                            onOpenSettings = onOpenSettings
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        StudioToolTile(
+                            title = StudioToolTab.KEY_SWITCH.titleMm,
+                            subtitle = "${apiSettings.sttEngine.label} • ${if (apiSettings.voiceEngine == VoiceEngine.ELEVENLABS) "11Labs #${apiSettings.activeElevenLabsIndex}" else "EdgeTTS"}",
+                            icon = Icons.Rounded.Key,
+                            selected = uiState.activeToolTab == StudioToolTab.KEY_SWITCH,
+                            accentColor = AmberGold,
+                            onClick = { onSelectTab(StudioToolTab.KEY_SWITCH) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("tile_key_switch")
                         )
-                        StudioToolTab.LOGO_WATERMARK -> LogoWatermarkControlsPanel(
-                            logoConfig = uiState.logoConfig,
-                            watermarkConfig = uiState.watermarkConfig,
-                            onPickLogo = {
-                                logoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                            },
-                            onUpdateLogo = onUpdateLogo,
-                            onUpdateWatermark = onUpdateWatermark
+                        StudioToolTile(
+                            title = StudioToolTab.LOGO_WATERMARK.titleMm,
+                            subtitle = "Drag on 9:16 Preview",
+                            icon = Icons.Rounded.Image,
+                            selected = uiState.activeToolTab == StudioToolTab.LOGO_WATERMARK,
+                            accentColor = Color(0xFFA78BFA),
+                            onClick = { onSelectTab(StudioToolTab.LOGO_WATERMARK) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("tile_logo_watermark")
                         )
-                        null -> Unit
                     }
                 }
-            }
 
-            Spacer(Modifier.height(8.dp))
+                // Expanded Live Customization Panel
+                AnimatedVisibility(visible = uiState.activeToolTab != null) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        when (uiState.activeToolTab) {
+                            StudioToolTab.SUBTITLE -> SubtitleControlsPanel(
+                                config = uiState.subtitleConfig,
+                                onUpdate = onUpdateSubtitle
+                            )
+                            StudioToolTab.BLUR -> BlurControlsPanel(
+                                config = uiState.blurConfig,
+                                onUpdate = onUpdateBlur
+                            )
+                            StudioToolTab.KEY_SWITCH -> KeySwitchControlsPanel(
+                                apiSettings = apiSettings,
+                                onQuickSwitch = onQuickSwitchApi,
+                                onOpenSettings = onOpenSettings
+                            )
+                            StudioToolTab.LOGO_WATERMARK -> LogoWatermarkControlsPanel(
+                                logoConfig = uiState.logoConfig,
+                                watermarkConfig = uiState.watermarkConfig,
+                                onPickLogo = {
+                                    logoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                },
+                                onUpdateLogo = onUpdateLogo,
+                                onUpdateWatermark = onUpdateWatermark
+                            )
+                            null -> Unit
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(4.dp))
+            }
         }
     }
 }
@@ -381,8 +351,8 @@ private fun StudioToolTile(
 ) {
     Surface(
         onClick = onClick,
-        modifier = modifier.height(74.dp),
-        shape = RoundedCornerShape(16.dp),
+        modifier = modifier.height(58.dp),
+        shape = RoundedCornerShape(13.dp),
         color = if (selected) accentColor.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             width = if (selected) 1.5.dp else 1.dp,
@@ -392,18 +362,18 @@ private fun StudioToolTile(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(8.dp))
                     .background(accentColor.copy(alpha = 0.18f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, contentDescription = null, tint = accentColor, modifier = Modifier.size(20.dp))
+                Icon(icon, contentDescription = null, tint = accentColor, modifier = Modifier.size(16.dp))
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -431,30 +401,30 @@ private fun SubtitleControlsPanel(
     onUpdate: ((com.example.model.SubtitleConfig) -> com.example.model.SubtitleConfig) -> Unit
 ) {
     val textColors = listOf(
-        0xFFFFFFFF.toInt(), // White
-        0xFFFFE066.toInt(), // Gold Yellow
-        0xFF00E5FF.toInt(), // Cyan
-        0xFFFF4D6D.toInt(), // Coral
-        0xFF4ADE80.toInt(), // Mint
-        0xFFF472B6.toInt()  // Pink
+        0xFFFFFFFF.toInt(),
+        0xFFFFE066.toInt(),
+        0xFF00E5FF.toInt(),
+        0xFFFF4D6D.toInt(),
+        0xFF4ADE80.toInt(),
+        0xFFF472B6.toInt()
     )
     val outlineColors = listOf(
-        0xFF000000.toInt(), // Black
-        0xFF0F172A.toInt(), // Deep Navy
-        0xFF991B1B.toInt(), // Dark Crimson
-        0xFF4C1D95.toInt(), // Royal Purple
-        0xFFFFFFFF.toInt(), // White
-        0x00000000          // None
+        0xFF000000.toInt(),
+        0xFF0F172A.toInt(),
+        0xFF991B1B.toInt(),
+        0xFF4C1D95.toInt(),
+        0xFFFFFFFF.toInt(),
+        0x00000000
     )
 
     Column(
-        modifier = Modifier.padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = Modifier.padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text("စာတန်းထိုးအရောင် & စတိုင် (Live Preview)", style = MaterialTheme.typography.titleSmall)
+        Text("စာတန်းထိုးအရောင် & စတိုင် (Live)", style = MaterialTheme.typography.titleSmall)
 
-        Text("Text Color (စာသားအရောင်)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Text Color (စာသားအရောင်)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             textColors.forEach { argb ->
                 ColorSwatchCircle(
                     colorArgb = argb,
@@ -464,8 +434,8 @@ private fun SubtitleControlsPanel(
             }
         }
 
-        Text("Outline Color (အနားကွပ်အရောင်)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Outline Color (အနားကွပ်အရောင်)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             outlineColors.forEach { argb ->
                 ColorSwatchCircle(
                     colorArgb = argb,
@@ -516,8 +486,8 @@ private fun BlurControlsPanel(
     onUpdate: ((com.example.model.BlurOverlayConfig) -> com.example.model.BlurOverlayConfig) -> Unit
 ) {
     Column(
-        modifier = Modifier.padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = Modifier.padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -527,7 +497,7 @@ private fun BlurControlsPanel(
             Column(modifier = Modifier.weight(1f)) {
                 Text("မူရင်းစာတန်းဝါး (Frosted Blur)", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "Translucent frosted glass blur — never solid black",
+                    "Translucent frosted glass blur — not solid black",
                     style = MaterialTheme.typography.labelSmall,
                     color = CyanSecondary
                 )
@@ -553,7 +523,7 @@ private fun BlurControlsPanel(
         )
 
         LabeledSlider(
-            label = "Height (အထူ/အသေးအကျယ်): ${(config.heightFraction * 100).toInt()}%",
+            label = "Height (အသေး/အကျယ်): ${(config.heightFraction * 100).toInt()}%",
             value = config.heightFraction,
             range = 0.04f..0.35f,
             onValueChange = { h -> onUpdate { it.copy(heightFraction = h) } }
@@ -576,8 +546,8 @@ private fun KeySwitchControlsPanel(
     onOpenSettings: () -> Unit
 ) {
     Column(
-        modifier = Modifier.padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = Modifier.padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -587,87 +557,87 @@ private fun KeySwitchControlsPanel(
             Text("Quick Key & Engine Switch", style = MaterialTheme.typography.titleSmall)
             OutlinedButton(
                 onClick = onOpenSettings,
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.height(38.dp)
+                shape = RoundedCornerShape(9.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier.height(32.dp)
             ) {
-                Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+                Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Edit Keys", style = MaterialTheme.typography.labelMedium)
+                Text("Edit Keys", style = MaterialTheme.typography.labelSmall)
             }
         }
 
-        // Fixed 25yo Mature Female Voice Indicator
         Surface(
             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(10.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
-                modifier = Modifier.padding(10.dp),
+                modifier = Modifier.padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, tint = CoralAccent, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, tint = CoralAccent, modifier = Modifier.size(15.dp))
                 Text(
                     text = "Voiceover Locked: Mature Female (Age 25)",
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onPrimaryContainer
                 )
             }
         }
 
-        Text("Groq Active Key (2 Keys)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Groq Active Key (2 Keys)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterChip(
                 selected = apiSettings.activeGroqIndex == 1,
                 onClick = { onQuickSwitch { it.copy(activeGroqIndex = 1) } },
-                label = { Text(if (apiSettings.groqKey1.isNotBlank()) "Groq #1 (Ready)" else "Groq #1 (Empty)") }
+                label = { Text(if (apiSettings.groqKey1.isNotBlank()) "Groq #1 (Ready)" else "Groq #1 (Empty)", style = MaterialTheme.typography.labelSmall) }
             )
             FilterChip(
                 selected = apiSettings.activeGroqIndex == 2,
                 onClick = { onQuickSwitch { it.copy(activeGroqIndex = 2) } },
-                label = { Text(if (apiSettings.groqKey2.isNotBlank()) "Groq #2 (Ready)" else "Groq #2 (Empty)") }
+                label = { Text(if (apiSettings.groqKey2.isNotBlank()) "Groq #2 (Ready)" else "Groq #2 (Empty)", style = MaterialTheme.typography.labelSmall) }
             )
         }
 
-        Text("Speech-to-Text", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Speech-to-Text", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             SttEngine.entries.forEach { engine ->
                 FilterChip(
                     selected = apiSettings.sttEngine == engine,
                     onClick = { onQuickSwitch { it.copy(sttEngine = engine) } },
-                    label = { Text(engine.label) }
+                    label = { Text(engine.label, style = MaterialTheme.typography.labelSmall) }
                 )
             }
         }
 
-        Text("Translation & Hashtags AI", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Translation & Hashtags AI", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             LlmEngine.entries.forEach { engine ->
                 FilterChip(
                     selected = apiSettings.llmEngine == engine,
                     onClick = { onQuickSwitch { it.copy(llmEngine = engine) } },
-                    label = { Text(engine.label) }
+                    label = { Text(engine.label, style = MaterialTheme.typography.labelSmall) }
                 )
             }
         }
 
-        Text("Voiceover Key / Engine", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Voiceover Key / Engine", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterChip(
                 selected = apiSettings.voiceEngine == VoiceEngine.ELEVENLABS && apiSettings.activeElevenLabsIndex == 1,
                 onClick = { onQuickSwitch { it.copy(voiceEngine = VoiceEngine.ELEVENLABS, activeElevenLabsIndex = 1) } },
-                label = { Text("ElevenLabs #1") }
+                label = { Text("ElevenLabs #1", style = MaterialTheme.typography.labelSmall) }
             )
             FilterChip(
                 selected = apiSettings.voiceEngine == VoiceEngine.ELEVENLABS && apiSettings.activeElevenLabsIndex == 2,
                 onClick = { onQuickSwitch { it.copy(voiceEngine = VoiceEngine.ELEVENLABS, activeElevenLabsIndex = 2) } },
-                label = { Text("ElevenLabs #2") }
+                label = { Text("ElevenLabs #2", style = MaterialTheme.typography.labelSmall) }
             )
             FilterChip(
                 selected = apiSettings.voiceEngine == VoiceEngine.EDGE_TTS_UNIVERSAL,
                 onClick = { onQuickSwitch { it.copy(voiceEngine = VoiceEngine.EDGE_TTS_UNIVERSAL, edgeTtsUniversalEnabled = true) } },
-                label = { Text("Edge TTS Universal") }
+                label = { Text("Edge TTS Universal", style = MaterialTheme.typography.labelSmall) }
             )
         }
     }
@@ -690,8 +660,8 @@ private fun LogoWatermarkControlsPanel(
     )
 
     Column(
-        modifier = Modifier.padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = Modifier.padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -701,7 +671,7 @@ private fun LogoWatermarkControlsPanel(
             Column {
                 Text("Circular Logo & Watermark", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "Tip: Drag logo & watermark directly on 9:16 preview",
+                    "Drag logo & watermark directly on top preview",
                     style = MaterialTheme.typography.labelSmall,
                     color = CyanSecondary
                 )
@@ -710,31 +680,39 @@ private fun LogoWatermarkControlsPanel(
                 onClick = {
                     onUpdateLogo { it.copy(xFraction = 0.14f, yFraction = 0.10f) }
                     onUpdateWatermark { it.copy(xFraction = 0.78f, yFraction = 0.10f) }
-                }
+                },
+                modifier = Modifier.size(34.dp)
             ) {
-                Icon(Icons.Rounded.RestartAlt, contentDescription = "Reset positions")
+                Icon(Icons.Rounded.RestartAlt, contentDescription = "Reset positions", modifier = Modifier.size(18.dp))
             }
         }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Button(
                 onClick = onPickLogo,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.weight(1f)
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(38.dp)
             ) {
-                Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(if (logoConfig.imageUri == null) "Pick Circular Logo" else "Change Logo")
+                Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    if (logoConfig.imageUri == null) "Pick Circular Logo" else "Change Logo",
+                    style = MaterialTheme.typography.labelMedium
+                )
             }
             if (logoConfig.imageUri != null) {
                 OutlinedButton(
                     onClick = { onUpdateLogo { it.copy(imageUri = null) } },
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.height(38.dp)
                 ) {
-                    Text("Clear")
+                    Text("Clear", style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
@@ -751,13 +729,13 @@ private fun LogoWatermarkControlsPanel(
             onValueChange = { txt -> onUpdateWatermark { it.copy(text = txt) } },
             label = { Text("Watermark Name (နာမည်ပြင်ရန်)") },
             singleLine = true,
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(10.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("watermark_name_input")
         )
 
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             wmColors.forEach { argb ->
                 ColorSwatchCircle(
                     colorArgb = argb,
@@ -792,11 +770,11 @@ private fun ColorSwatchCircle(
     val isTransparent = android.graphics.Color.alpha(colorArgb) == 0
     Box(
         modifier = Modifier
-            .size(38.dp)
+            .size(30.dp)
             .clip(CircleShape)
             .background(if (isTransparent) MaterialTheme.colorScheme.surfaceContainerHighest else Color(colorArgb))
             .border(
-                width = if (selected) 3.dp else 1.dp,
+                width = if (selected) 2.5.dp else 1.dp,
                 color = if (selected) CoralAccent else MaterialTheme.colorScheme.outline,
                 shape = CircleShape
             )
@@ -819,13 +797,14 @@ private fun LabeledSlider(
     Column {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Slider(
             value = value.coerceIn(range.start, range.endInclusive),
             onValueChange = onValueChange,
             valueRange = range,
+            modifier = Modifier.height(28.dp),
             colors = SliderDefaults.colors(
                 thumbColor = MaterialTheme.colorScheme.primary,
                 activeTrackColor = MaterialTheme.colorScheme.primary

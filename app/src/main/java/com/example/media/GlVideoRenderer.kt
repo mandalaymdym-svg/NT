@@ -689,6 +689,7 @@ private class EglSurfaceContext(surface: Surface) {
         EGL14.eglInitialize(eglDisplay, version, 0, version, 1)
 
         val attribList = intArrayOf(
+            EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT,
             EGL14.EGL_RED_SIZE, 8,
             EGL14.EGL_GREEN_SIZE, 8,
             EGL14.EGL_BLUE_SIZE, 8,
@@ -700,6 +701,7 @@ private class EglSurfaceContext(surface: Surface) {
         val configs = arrayOfNulls<EGLConfig>(1)
         val numConfigs = IntArray(1)
         EGL14.eglChooseConfig(eglDisplay, attribList, 0, configs, 0, 1, numConfigs, 0)
+        require(numConfigs[0] > 0 && configs[0] != null) { "No matching EGLConfig found for video encoder" }
 
         val ctxAttribs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE)
         eglContext = EGL14.eglCreateContext(eglDisplay, configs[0], EGL14.EGL_NO_CONTEXT, ctxAttribs, 0)
@@ -776,89 +778,74 @@ private class RecapGlProgram {
             uniform samplerExternalOES uVideoTex;
             uniform sampler2D uOverlayTex;
             uniform float uSrcAspect;
-            uniform int uBlurEnabled;
+            uniform float uBlurEnabled;
             uniform vec4 uBlurRect;
             uniform float uFrostIntensity;
 
-            vec2 mapCoverUv(vec2 uv, float targetAspect, float srcAspect) {
-                if (srcAspect > targetAspect) {
-                    float scale = targetAspect / srcAspect;
-                    return vec2((uv.x - 0.5) * scale + 0.5, uv.y);
-                } else {
-                    float scale = srcAspect / targetAspect;
-                    return vec2(uv.x, (uv.y - 0.5) * scale + 0.5);
-                }
-            }
-
-            vec3 sampleVideoColor(vec2 screenUv, float targetAspect, float srcAspect, out bool inFg) {
-                if (srcAspect > targetAspect * 1.15) {
-                    float fgH = targetAspect / srcAspect;
+            vec2 computeVideoUv(vec2 sUv, float tAspect, float sAspect) {
+                if (sAspect > tAspect * 1.15) {
+                    float fgH = tAspect / sAspect;
                     float yMin = 0.5 - fgH * 0.5;
                     float yMax = 0.5 + fgH * 0.5;
-                    if (screenUv.y >= yMin && screenUv.y <= yMax) {
-                        inFg = true;
-                        vec2 fgUv = vec2(screenUv.x, (screenUv.y - yMin) / fgH);
-                        vec2 tUv = (uStMatrix * vec4(fgUv, 0.0, 1.0)).xy;
-                        return texture2D(uVideoTex, tUv).rgb;
+                    if (sUv.y >= yMin && sUv.y <= yMax) {
+                        return vec2(sUv.x, (sUv.y - yMin) / fgH);
                     } else {
-                        inFg = false;
-                        vec2 bgUv = mapCoverUv(screenUv, targetAspect, srcAspect);
-                        vec3 sum = vec3(0.0);
-                        for (int dx = -1; dx <= 1; dx++) {
-                            for (int dy = -1; dy <= 1; dy++) {
-                                vec2 off = bgUv + vec2(float(dx), float(dy)) * 0.018;
-                                vec2 tUv = (uStMatrix * vec4(clamp(off, 0.0, 1.0), 0.0, 1.0)).xy;
-                                sum += texture2D(uVideoTex, tUv).rgb;
-                            }
-                        }
-                        return (sum / 9.0) * 0.42;
+                        float scale = tAspect / sAspect;
+                        return vec2((sUv.x - 0.5) * scale + 0.5, sUv.y);
                     }
+                } else if (sAspect > tAspect) {
+                    float scale = tAspect / sAspect;
+                    return vec2((sUv.x - 0.5) * scale + 0.5, sUv.y);
                 } else {
-                    inFg = true;
-                    vec2 coverUv = mapCoverUv(screenUv, targetAspect, srcAspect);
-                    vec2 tUv = (uStMatrix * vec4(coverUv, 0.0, 1.0)).xy;
-                    return texture2D(uVideoTex, tUv).rgb;
+                    float scale = sAspect / tAspect;
+                    return vec2(sUv.x, (sUv.y - 0.5) * scale + 0.5);
                 }
             }
 
             void main() {
                 float targetAspect = 0.5625;
-                bool dummy;
-                vec3 baseColor = sampleVideoColor(vScreenUv, targetAspect, uSrcAspect, dummy);
+                vec2 vUv = computeVideoUv(vScreenUv, targetAspect, uSrcAspect);
+                vec2 tUv = (uStMatrix * vec4(clamp(vUv, 0.0, 1.0), 0.0, 1.0)).xy;
+                vec3 baseColor = texture2D(uVideoTex, tUv).rgb;
 
-                // Translucent Frosted Blur Box (UI top-left coordinates)
+                if (uSrcAspect > targetAspect * 1.15) {
+                    float fgH = targetAspect / uSrcAspect;
+                    float yMin = 0.5 - fgH * 0.5;
+                    float yMax = 0.5 + fgH * 0.5;
+                    if (vScreenUv.y < yMin || vScreenUv.y > yMax) {
+                        baseColor = baseColor * 0.36;
+                    }
+                }
+
                 vec2 uiUv = vec2(vScreenUv.x, 1.0 - vScreenUv.y);
-                if (uBlurEnabled == 1) {
+                if (uBlurEnabled > 0.5) {
                     if (uiUv.x >= uBlurRect.x && uiUv.x <= uBlurRect.z &&
                         uiUv.y >= uBlurRect.y && uiUv.y <= uBlurRect.w) {
+                        float stepX = mix(0.008, 0.022, uFrostIntensity);
+                        float stepY = stepX * 0.5625;
                         vec3 blurSum = vec3(0.0);
-                        float stepSize = mix(0.005, 0.016, uFrostIntensity);
-                        for (int ix = -2; ix <= 2; ix++) {
-                            for (int iy = -2; iy <= 2; iy++) {
-                                vec2 sampleScreen = clamp(vScreenUv + vec2(float(ix) * stepSize, float(iy) * stepSize * 0.5625), 0.0, 1.0);
-                                bool d2;
-                                blurSum += sampleVideoColor(sampleScreen, targetAspect, uSrcAspect, d2);
+                        for (int ix = -1; ix <= 1; ix++) {
+                            for (int iy = -1; iy <= 1; iy++) {
+                                vec2 sOff = clamp(vScreenUv + vec2(float(ix) * stepX, float(iy) * stepY), 0.0, 1.0);
+                                vec2 bUv = computeVideoUv(sOff, targetAspect, uSrcAspect);
+                                vec2 btUv = (uStMatrix * vec4(clamp(bUv, 0.0, 1.0), 0.0, 1.0)).xy;
+                                blurSum += texture2D(uVideoTex, btUv).rgb;
                             }
                         }
-                        vec3 blurred = blurSum / 25.0;
-                        // Frosted glass translucent tint (never solid black!)
-                        baseColor = mix(blurred, vec3(0.92, 0.95, 1.0), 0.14 * uFrostIntensity);
-
-                        // Subtle frosted glass border
+                        vec3 blurred = blurSum / 9.0;
+                        baseColor = mix(blurred, vec3(0.92, 0.95, 1.0), 0.16 * uFrostIntensity);
                         float edgeDist = min(
                             min(uiUv.x - uBlurRect.x, uBlurRect.z - uiUv.x),
                             min(uiUv.y - uBlurRect.y, uBlurRect.w - uiUv.y)
                         );
                         if (edgeDist < 0.003) {
-                            baseColor = mix(baseColor, vec3(1.0), 0.25);
+                            baseColor = mix(baseColor, vec3(1.0), 0.24);
                         }
                     }
                 }
 
-                // Alpha-blend CPU overlay (circular logo, watermark, timed Burmese subtitles)
                 vec4 ov = texture2D(uOverlayTex, uiUv);
-                vec3 finalRgb = mix(baseColor, ov.rgb, ov.a);
-                gl_FragColor = vec4(finalRgb, 1.0);
+                gl_FragColor = vec4(mix(baseColor, ov.rgb, ov.a), 1.0);
             }
         """.trimIndent()
 
@@ -868,6 +855,13 @@ private class RecapGlProgram {
             GLES20.glAttachShader(it, vsId)
             GLES20.glAttachShader(it, fsId)
             GLES20.glLinkProgram(it)
+            val linkStatus = IntArray(1)
+            GLES20.glGetProgramiv(it, GLES20.GL_LINK_STATUS, linkStatus, 0)
+            if (linkStatus[0] == 0) {
+                val log = GLES20.glGetProgramInfoLog(it)
+                GLES20.glDeleteProgram(it)
+                throw IllegalStateException("GL program link failed: $log")
+            }
         }
         aPos = GLES20.glGetAttribLocation(programId, "aPos")
         aUv = GLES20.glGetAttribLocation(programId, "aUv")
@@ -901,7 +895,7 @@ private class RecapGlProgram {
 
         GLES20.glUniformMatrix4fv(uStMatrix, 1, false, stMatrix, 0)
         GLES20.glUniform1f(uSrcAspect, srcAspect)
-        GLES20.glUniform1i(uBlurEnabled, if (blurConfig.enabled) 1 else 0)
+        GLES20.glUniform1f(uBlurEnabled, if (blurConfig.enabled) 1f else 0f)
 
         val minX = (blurConfig.centerX - blurConfig.widthFraction / 2f).coerceIn(0f, 1f)
         val maxX = (blurConfig.centerX + blurConfig.widthFraction / 2f).coerceIn(0f, 1f)
@@ -932,6 +926,13 @@ private class RecapGlProgram {
         val id = GLES20.glCreateShader(type)
         GLES20.glShaderSource(id, src)
         GLES20.glCompileShader(id)
+        val compiled = IntArray(1)
+        GLES20.glGetShaderiv(id, GLES20.GL_COMPILE_STATUS, compiled, 0)
+        if (compiled[0] == 0) {
+            val log = GLES20.glGetShaderInfoLog(id)
+            GLES20.glDeleteShader(id)
+            throw IllegalStateException("GL shader compile failed: $log")
+        }
         return id
     }
 }

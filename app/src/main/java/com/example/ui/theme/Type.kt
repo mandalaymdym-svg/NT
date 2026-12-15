@@ -20,60 +20,61 @@ val MyanmarFont = FontFamily(
     Font(R.font.noto_sans_myanmar, FontWeight.Bold)
 )
 
+// Tuned compact studio typography scale for crisp 6.7" handheld displays
 val StudioTypography = Typography(
     headlineMedium = TextStyle(
         fontFamily = StudioDisplayFont,
         fontWeight = FontWeight.Bold,
-        fontSize = 24.sp,
-        lineHeight = 30.sp,
-        letterSpacing = (-0.3).sp
+        fontSize = 19.sp,
+        lineHeight = 24.sp,
+        letterSpacing = (-0.2).sp
     ),
     titleLarge = TextStyle(
         fontFamily = StudioDisplayFont,
         fontWeight = FontWeight.Bold,
-        fontSize = 20.sp,
-        lineHeight = 26.sp
+        fontSize = 16.5.sp,
+        lineHeight = 21.sp
     ),
     titleMedium = TextStyle(
-        fontFamily = StudioDisplayFont,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp,
-        lineHeight = 22.sp
-    ),
-    titleSmall = TextStyle(
         fontFamily = StudioDisplayFont,
         fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp,
         lineHeight = 18.sp
     ),
-    bodyLarge = TextStyle(
+    titleSmall = TextStyle(
         fontFamily = StudioDisplayFont,
-        fontWeight = FontWeight.Normal,
-        fontSize = 15.sp,
-        lineHeight = 22.sp
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 12.5.sp,
+        lineHeight = 16.sp
     ),
-    bodyMedium = TextStyle(
+    bodyLarge = TextStyle(
         fontFamily = StudioDisplayFont,
         fontWeight = FontWeight.Normal,
         fontSize = 13.sp,
         lineHeight = 18.sp
     ),
+    bodyMedium = TextStyle(
+        fontFamily = StudioDisplayFont,
+        fontWeight = FontWeight.Normal,
+        fontSize = 11.5.sp,
+        lineHeight = 16.sp
+    ),
     labelLarge = TextStyle(
         fontFamily = StudioDisplayFont,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp,
-        lineHeight = 18.sp
+        fontSize = 12.sp,
+        lineHeight = 15.sp
     ),
     labelMedium = TextStyle(
         fontFamily = StudioDisplayFont,
         fontWeight = FontWeight.Medium,
-        fontSize = 12.sp,
-        lineHeight = 16.sp
+        fontSize = 11.sp,
+        lineHeight = 14.sp
     ),
     labelSmall = TextStyle(
         fontFamily = StudioDisplayFont,
         fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 14.sp
+        fontSize = 10.sp,
+        lineHeight = 13.sp
     )
 )
