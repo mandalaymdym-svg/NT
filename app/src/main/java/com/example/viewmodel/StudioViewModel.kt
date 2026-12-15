@@ -318,10 +318,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         apiClient.translateAndGenerateMetadataWithGroq(rawSegments, meta.durationMs, key)
                     } catch (e: Exception) {
                         val backup = settings.backupGroqKey()
-                        when {
-                            backup != null -> apiClient.translateAndGenerateMetadataWithGroq(rawSegments, meta.durationMs, backup)
-                            settings.geminiApiKey.isNotBlank() -> apiClient.translateAndGenerateMetadataWithGemini(rawSegments, meta.durationMs, settings.geminiApiKey)
-                            else -> throw e
+                        val backupResult = if (backup != null) {
+                            runCatching {
+                                apiClient.translateAndGenerateMetadataWithGroq(rawSegments, meta.durationMs, backup)
+                            }.getOrNull()
+                        } else null
+
+                        backupResult ?: if (settings.geminiApiKey.isNotBlank()) {
+                            apiClient.translateAndGenerateMetadataWithGemini(rawSegments, meta.durationMs, settings.geminiApiKey)
+                        } else {
+                            throw e
                         }
                     }
                 }

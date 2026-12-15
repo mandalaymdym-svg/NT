@@ -279,11 +279,71 @@ class RecapApiClient {
         durationMs: Long,
         apiKey: String
     ): TranslationBundle = withContext(Dispatchers.IO) {
+        val key = apiKey.trim()
         val prompt = buildTranslationPrompt(segments, durationMs)
+        val candidateModels = linkedSetOf(
+            "llama-3.3-70b-versatile",
+            "meta-llama/llama-4-scout-17b-16e-instruct",
+            "meta-llama/llama-4-maverick-17b-128e-instruct",
+            "qwen/qwen3-32b",
+            "llama-3.1-8b-instant"
+        )
+
+        var lastError: Exception? = null
+        var discoveredAccountModels = false
+
+        val triedModels = mutableSetOf<String>()
+        val queue = ArrayDeque(candidateModels)
+
+        while (queue.isNotEmpty()) {
+            val modelId = queue.removeFirst()
+            if (!triedModels.add(modelId)) continue
+
+            val result = tryGroqChatCompletion(key, modelId, prompt, useJsonMode = true)
+            if (result.isSuccess) {
+                return@withContext parseTranslationBundle(result.getOrThrow(), segments)
+            }
+
+            val err = result.exceptionOrNull()!!
+            lastError = err as? Exception ?: IllegalStateException(err.message)
+            val msg = err.message.orEmpty()
+
+            // If JSON mode caused 400 on this model, retry same model without response_format
+            if (msg.contains("(400)") && !msg.contains("model", ignoreCase = true)) {
+                val noJsonRes = tryGroqChatCompletion(key, modelId, prompt, useJsonMode = false)
+                if (noJsonRes.isSuccess) {
+                    return@withContext parseTranslationBundle(noJsonRes.getOrThrow(), segments)
+                }
+            }
+
+            // On 404 / model access error, query account's actual enabled models once
+            if (!discoveredAccountModels && (msg.contains("(404)") || msg.contains("does not exist", ignoreCase = true) || msg.contains("access", ignoreCase = true))) {
+                discoveredAccountModels = true
+                fetchAvailableGroqChatModels(key).forEach { available ->
+                    if (!triedModels.contains(available)) {
+                        queue.addLast(available)
+                    }
+                }
+            } else if (msg.contains("(401)") || msg.contains("(403)")) {
+                throw lastError!!
+            }
+        }
+
+        throw lastError ?: IllegalStateException("Groq LLM translation failed")
+    }
+
+    private fun tryGroqChatCompletion(
+        apiKey: String,
+        modelId: String,
+        prompt: String,
+        useJsonMode: Boolean
+    ): Result<String> {
         val payload = JSONObject().apply {
-            put("model", "llama-3.3-70b-versatile")
+            put("model", modelId)
             put("temperature", 0.45)
-            put("response_format", JSONObject().put("type", "json_object"))
+            if (useJsonMode) {
+                put("response_format", JSONObject().put("type", "json_object"))
+            }
             put("messages", JSONArray().apply {
                 put(JSONObject().apply {
                     put("role", "system")
@@ -301,22 +361,65 @@ class RecapApiClient {
 
         val req = Request.Builder()
             .url("https://api.groq.com/openai/v1/chat/completions")
-            .header("Authorization", "Bearer ${apiKey.trim()}")
+            .header("Authorization", "Bearer $apiKey")
             .post(payload.toString().toRequestBody("application/json".toMediaType()))
             .build()
 
-        client.newCall(req).execute().use { resp ->
-            val raw = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                throw IllegalStateException("Groq LLM error (${resp.code}): ${extractErrorMsg(raw)}")
+        return runCatching {
+            client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException("Groq LLM error (${resp.code}): ${extractErrorMsg(raw)}")
+                }
+                JSONObject(raw)
+                    .getJSONArray("choices")
+                    .getJSONObject(0)
+                    .getJSONObject("message")
+                    .getString("content")
             }
-            val content = JSONObject(raw)
-                .getJSONArray("choices")
-                .getJSONObject(0)
-                .getJSONObject("message")
-                .getString("content")
-            parseTranslationBundle(content, segments)
         }
+    }
+
+    private fun fetchAvailableGroqChatModels(apiKey: String): List<String> {
+        return runCatching {
+            val req = Request.Builder()
+                .url("https://api.groq.com/openai/v1/models")
+                .header("Authorization", "Bearer $apiKey")
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return emptyList()
+                val raw = resp.body?.string().orEmpty()
+                val data = JSONObject(raw).optJSONArray("data") ?: return emptyList()
+                val models = mutableListOf<String>()
+                for (i in 0 until data.length()) {
+                    val obj = data.getJSONObject(i)
+                    val id = obj.optString("id", "")
+                    val active = obj.optBoolean("active", true)
+                    val lower = id.lowercase(Locale.US)
+                    val isNonChat = lower.contains("whisper") ||
+                        lower.contains("tts") ||
+                        lower.contains("guard") ||
+                        lower.contains("orpheus") ||
+                        lower.contains("safeguard") ||
+                        lower.contains("tool-use")
+                    if (active && id.isNotBlank() && !isNonChat) {
+                        models.add(id)
+                    }
+                }
+                // Prefer larger/stronger chat models first
+                models.sortedByDescending { m ->
+                    val l = m.lowercase(Locale.US)
+                    when {
+                        l.contains("70b") || l.contains("120b") -> 5
+                        l.contains("maverick") || l.contains("32b") -> 4
+                        l.contains("llama-4") || l.contains("qwen") -> 3
+                        l.contains("llama") -> 2
+                        else -> 1
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 
     suspend fun transcribeWithGemini(
@@ -356,8 +459,7 @@ class RecapApiClient {
         }
 
         val rawText = callGeminiWithModelFallback(apiKey, payload)
-        val cleaned = rawText.trim()
-            .removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+        val cleaned = extractJsonObjectText(rawText)
         val json = JSONObject(cleaned)
         val arr = json.optJSONArray("segments") ?: JSONArray()
         val list = mutableListOf<TranscriptSegment>()
@@ -405,7 +507,7 @@ class RecapApiClient {
     }
 
     private fun callGeminiWithModelFallback(apiKey: String, payload: JSONObject): String {
-        val models = listOf("gemini-2.5-flash", "gemini-2.0-flash")
+        val models = listOf("gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-flash-lite")
         var lastError: Exception? = null
         val payloadStr = payload.toString()
         for (model in models) {
@@ -473,16 +575,27 @@ class RecapApiClient {
         """.trimIndent()
     }
 
-    private fun parseTranslationBundle(
-        rawJson: String,
-        originalSegments: List<TranscriptSegment>
-    ): TranslationBundle {
-        val cleaned = rawJson
+    private fun extractJsonObjectText(rawText: String): String {
+        val stripped = rawText
             .trim()
             .removePrefix("```json")
             .removePrefix("```")
             .removeSuffix("```")
             .trim()
+        val firstBrace = stripped.indexOf('{')
+        val lastBrace = stripped.lastIndexOf('}')
+        return if (firstBrace >= 0 && lastBrace > firstBrace) {
+            stripped.substring(firstBrace, lastBrace + 1)
+        } else {
+            stripped
+        }
+    }
+
+    private fun parseTranslationBundle(
+        rawJson: String,
+        originalSegments: List<TranscriptSegment>
+    ): TranslationBundle {
+        val cleaned = extractJsonObjectText(rawJson)
         val json = JSONObject(cleaned)
 
         val translatedMap = mutableMapOf<Int, String>()
