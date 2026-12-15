@@ -300,6 +300,7 @@ object GlVideoRenderer {
                 val currentMs = targetPtsUs / 1000L
 
                 // Advance decoder until it reaches or passes targetPtsUs (or finishes EOS)
+                var decTryAgainCount = 0
                 while (!decOutputDone && lastDecodedPtsUs < targetPtsUs) {
                     if (!decInputDone) {
                         val inIdx = decoder.dequeueInputBuffer(5_000)
@@ -322,6 +323,7 @@ object GlVideoRenderer {
 
                     val outIdx = decoder.dequeueOutputBuffer(decInfo, 10_000)
                     if (outIdx >= 0) {
+                        decTryAgainCount = 0
                         val doRender = decInfo.size > 0
                         if (doRender) {
                             synchronized(frameLock) {
@@ -343,8 +345,11 @@ object GlVideoRenderer {
                             decOutputDone = true
                         }
                     } else if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER && decInputDone) {
-                        // Avoid infinite spin if codec stalls at EOS
-                        break
+                        decTryAgainCount++
+                        if (decTryAgainCount > 15) {
+                            decOutputDone = true
+                            break
+                        }
                     }
                 }
 
@@ -447,16 +452,21 @@ object GlVideoRenderer {
         onFormatChanged: (MediaFormat) -> Unit,
         onSample: (ByteBuffer, MediaCodec.BufferInfo) -> Unit
     ) {
+        var eosRetries = 0
         while (true) {
             val outIdx = encoder.dequeueOutputBuffer(bufferInfo, if (endOfStream) 10_000 else 0)
             when {
                 outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> {
                     if (!endOfStream) break
+                    eosRetries++
+                    if (eosRetries > 250) break
                 }
                 outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                    eosRetries = 0
                     onFormatChanged(encoder.outputFormat)
                 }
                 outIdx >= 0 -> {
+                    eosRetries = 0
                     val outBuf = encoder.getOutputBuffer(outIdx)
                     if (outBuf != null && (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && bufferInfo.size > 0) {
                         outBuf.position(bufferInfo.offset)

@@ -37,7 +37,7 @@ import java.io.File
 
 data class StudioUiState(
     val videoMeta: VideoMeta? = null,
-    val activeToolTab: StudioToolTab? = StudioToolTab.SUBTITLE,
+    val activeToolTab: StudioToolTab? = null,
     val subtitleConfig: SubtitleConfig = SubtitleConfig(),
     val blurConfig: BlurOverlayConfig = BlurOverlayConfig(),
     val logoConfig: LogoConfig = LogoConfig(),
@@ -177,12 +177,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun validateKeysBeforeStart(): String? {
         val cfg = apiSettings.value
-        val hasSttKey = when (cfg.sttEngine) {
-            SttEngine.ASSEMBLY_AI -> cfg.assemblyKey.isNotBlank() || cfg.activeGroqKey().isNotBlank()
-            SttEngine.GROQ_WHISPER -> cfg.activeGroqKey().isNotBlank() || cfg.assemblyKey.isNotBlank()
-        }
+        val hasSttKey = cfg.assemblyKey.isNotBlank() ||
+            cfg.activeGroqKey().isNotBlank() ||
+            cfg.geminiApiKey.isNotBlank()
         if (!hasSttKey) {
-            return "Please set an AssemblyAI or Groq API Key in Settings first."
+            return "Please set a Groq, AssemblyAI, or Gemini Free Plan API Key in Settings first."
         }
         val hasLlmKey = cfg.activeGroqKey().isNotBlank() || cfg.geminiApiKey.isNotBlank()
         if (!hasLlmKey) {
@@ -250,7 +249,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 // 3. TRANSCRIBE
                 currentStep = PipelineStepType.TRANSCRIBE
                 val useAssembly = (settings.sttEngine == SttEngine.ASSEMBLY_AI && settings.assemblyKey.isNotBlank()) ||
-                    settings.activeGroqKey().isBlank()
+                    (settings.activeGroqKey().isBlank() && settings.assemblyKey.isNotBlank())
                 markStep(
                     currentStep,
                     PipelineStepStatus.IN_PROGRESS,
@@ -258,19 +257,40 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 )
                 updateProgress(0.28f, "Transcribing speech with timestamps...")
 
+                val sttStatusUpdate: (String) -> Unit = { msg ->
+                    markStep(PipelineStepType.TRANSCRIBE, PipelineStepStatus.IN_PROGRESS, msg)
+                    updateProgress(0.30f, msg)
+                }
+
                 val rawSegments: List<TranscriptSegment> = if (useAssembly && settings.assemblyKey.isNotBlank()) {
-                    apiClient.transcribeWithAssemblyAi(wavFile, settings.assemblyKey)
-                } else {
-                    val key = settings.activeGroqKey()
-                    if (key.isBlank()) throw IllegalStateException("Groq API Key is missing.")
                     try {
-                        apiClient.transcribeWithGroqWhisper(wavFile, key)
+                        apiClient.transcribeWithAssemblyAi(wavFile, settings.assemblyKey, sttStatusUpdate)
+                    } catch (assemblyErr: Exception) {
+                        val groqKey = settings.activeGroqKey()
+                        when {
+                            groqKey.isNotBlank() -> apiClient.transcribeWithGroqWhisper(wavFile, groqKey, sttStatusUpdate)
+                            settings.geminiApiKey.isNotBlank() -> apiClient.transcribeWithGemini(wavFile, settings.geminiApiKey)
+                            else -> throw assemblyErr
+                        }
+                    }
+                } else if (settings.activeGroqKey().isNotBlank()) {
+                    val key = settings.activeGroqKey()
+                    try {
+                        apiClient.transcribeWithGroqWhisper(wavFile, key, sttStatusUpdate)
                     } catch (e: Exception) {
                         val backup = settings.backupGroqKey()
-                        if (backup != null) {
-                            apiClient.transcribeWithGroqWhisper(wavFile, backup)
-                        } else throw e
+                        when {
+                            backup != null -> apiClient.transcribeWithGroqWhisper(wavFile, backup, sttStatusUpdate)
+                            settings.assemblyKey.isNotBlank() -> apiClient.transcribeWithAssemblyAi(wavFile, settings.assemblyKey, sttStatusUpdate)
+                            settings.geminiApiKey.isNotBlank() -> apiClient.transcribeWithGemini(wavFile, settings.geminiApiKey)
+                            else -> throw e
+                        }
                     }
+                } else if (settings.geminiApiKey.isNotBlank()) {
+                    sttStatusUpdate("Transcribing audio via Gemini Free Plan...")
+                    apiClient.transcribeWithGemini(wavFile, settings.geminiApiKey)
+                } else {
+                    throw IllegalStateException("Groq, AssemblyAI, or Gemini API Key is missing.")
                 }
 
                 if (rawSegments.isEmpty()) {

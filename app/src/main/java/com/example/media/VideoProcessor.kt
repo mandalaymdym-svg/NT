@@ -74,6 +74,23 @@ object VideoProcessor {
                         durationMs = max(durationMs, fmt.getLong(MediaFormat.KEY_DURATION) / 1000L)
                     }
                 }
+                if (durationMs <= 0L) {
+                    for (i in 0 until extractor.trackCount) {
+                        val fmt = extractor.getTrackFormat(i)
+                        if (fmt.getString(MediaFormat.KEY_MIME).orEmpty().startsWith("video/")) {
+                            extractor.selectTrack(i)
+                            var maxSampleUs = 0L
+                            while (true) {
+                                val t = extractor.sampleTime
+                                if (t < 0L) break
+                                if (t > maxSampleUs) maxSampleUs = t
+                                if (!extractor.advance()) break
+                            }
+                            durationMs = max(durationMs, maxSampleUs / 1000L)
+                            break
+                        }
+                    }
+                }
             } finally {
                 runCatching { extractor.release() }
             }
@@ -296,9 +313,9 @@ object VideoProcessor {
             val maxSlotEnd = min(totalSamples, max(startSample + sampleRate / 2, nextStartSample - (sampleRate / 25)))
             val availableSamples = max(1, maxSlotEnd - startSample)
 
-            // Fit voiceover into slot without overflowing next segment; slight speed-up if needed
+            // Fit voiceover into slot without overflowing next segment while preserving natural female voice pitch
             val fitted = if (trimmed.size > availableSamples) {
-                resampleToLength(trimmed, availableSamples)
+                timeStretchToLength(trimmed, availableSamples, sampleRate)
             } else {
                 trimmed
             }
@@ -345,6 +362,78 @@ object VideoProcessor {
             val frac = srcPos - idx0
             val v = input[idx0] * (1.0 - frac) + input[idx1] * frac
             out[i] = v.roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
+        return out
+    }
+
+    /**
+     * Pitch-preserving SOLA (Synchronized Overlap-Add) time-compression so Burmese female voiceover
+     * fits within the original video's segment seconds without raising pitch.
+     */
+    private fun timeStretchToLength(input: ShortArray, targetLen: Int, sampleRate: Int): ShortArray {
+        if (input.isEmpty() || targetLen <= 0 || input.size <= targetLen) return input
+        val winSize = (sampleRate * 0.036).roundToInt().coerceAtLeast(256)
+        val overlap = winSize / 3
+        val synHop = winSize - overlap
+        if (targetLen < winSize * 2) {
+            return resampleToLength(input, targetLen)
+        }
+
+        val speedRatio = input.size.toDouble() / targetLen.toDouble()
+        val anaHop = (synHop * speedRatio).roundToInt().coerceAtLeast(synHop)
+
+        val out = ShortArray(targetLen)
+        val firstCopy = min(winSize, min(input.size, targetLen))
+        System.arraycopy(input, 0, out, 0, firstCopy)
+
+        var outPos = synHop
+        var inPos = anaHop
+
+        while (outPos + winSize <= targetLen && inPos + winSize <= input.size) {
+            val searchRadius = min(overlap / 2, 160)
+            var bestOffset = 0
+            var bestScore = Long.MIN_VALUE
+            val searchStart = max(-searchRadius, -inPos)
+            val searchEnd = min(searchRadius, input.size - winSize - inPos)
+            for (d in searchStart..searchEnd step 2) {
+                var corr = 0L
+                val candStart = inPos + d
+                for (k in 0 until overlap step 2) {
+                    corr += out[outPos + k].toLong() * input[candStart + k].toLong()
+                }
+                if (corr > bestScore) {
+                    bestScore = corr
+                    bestOffset = d
+                }
+            }
+
+            val alignedIn = (inPos + bestOffset).coerceIn(0, input.size - winSize)
+            for (k in 0 until overlap) {
+                val fadeIn = k.toFloat() / overlap.toFloat()
+                val fadeOut = 1f - fadeIn
+                val mixed = (out[outPos + k] * fadeOut + input[alignedIn + k] * fadeIn).roundToInt()
+                out[outPos + k] = mixed.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+            }
+            for (k in overlap until winSize) {
+                out[outPos + k] = input[alignedIn + k]
+            }
+
+            outPos += synHop
+            inPos += anaHop
+        }
+
+        // Smoothly fill any remaining tail samples
+        val rem = targetLen - outPos
+        if (rem > 0) {
+            val tailStart = (input.size - rem).coerceAtLeast(0)
+            for (k in 0 until min(rem, input.size - tailStart)) {
+                val fade = if (k < overlap && outPos + k < targetLen) k.toFloat() / overlap.toFloat() else 1f
+                val prev = if (fade < 1f) out[outPos + k] * (1f - fade) else 0f
+                out[outPos + k] = (prev + input[tailStart + k] * fade)
+                    .roundToInt()
+                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                    .toShort()
+            }
         }
         return out
     }
@@ -557,7 +646,7 @@ object VideoProcessor {
         return (variance * 0.4 + edgeSum / n * 12.0) * brightnessPenalty
     }
 
-    private fun fastStackBlur(src: Bitmap, radius: Int): Bitmap {
+    internal fun fastStackBlur(src: Bitmap, radius: Int): Bitmap {
         val bmp = src.copy(Bitmap.Config.ARGB_8888, true)
         val w = bmp.width
         val h = bmp.height
@@ -606,9 +695,14 @@ object VideoProcessor {
         mp4File: File,
         displayName: String
     ): String = withContext(Dispatchers.IO) {
+        val durationMs = verifyOutputDurationMs(mp4File)
         val values = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            put(MediaStore.Video.Media.SIZE, mp4File.length())
+            if (durationMs > 0L) {
+                put(MediaStore.Video.Media.DURATION, durationMs)
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/NT Recap Studio")
                 put(MediaStore.Video.Media.IS_PENDING, 1)

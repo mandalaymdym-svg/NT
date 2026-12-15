@@ -258,12 +258,14 @@ fun StudioHomeScreen(
             // 9:16 Live Preview Stage
             LivePreviewStage(
                 videoMeta = uiState.videoMeta,
+                activeToolTab = uiState.activeToolTab,
                 subtitleConfig = uiState.subtitleConfig,
                 blurConfig = uiState.blurConfig,
                 logoConfig = uiState.logoConfig,
                 watermarkConfig = uiState.watermarkConfig,
                 sampleSubtitleText = "ဒီဇာတ်လမ်းလေးရဲ့ အဖြစ်အပျက်က တကယ်ကို စိတ်ဝင်စားစရာပါ...",
                 onUploadClick = launchVideoPick,
+                onBlurDragged = { y -> onUpdateBlur { it.copy(centerY = y) } },
                 onLogoDragged = { x, y -> onUpdateLogo { it.copy(xFraction = x, yFraction = y) } },
                 onWatermarkDragged = { x, y -> onUpdateWatermark { it.copy(xFraction = x, yFraction = y) } }
             )

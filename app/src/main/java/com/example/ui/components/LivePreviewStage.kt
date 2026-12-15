@@ -1,11 +1,12 @@
 package com.example.ui.components
 
+import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
-import android.os.Build
 import android.view.Surface
 import android.view.TextureView
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.VideoLibrary
@@ -52,14 +54,15 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -67,30 +70,38 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
+import com.example.media.VideoProcessor
 import com.example.model.BlurOverlayConfig
 import com.example.model.LogoConfig
+import com.example.model.StudioToolTab
 import com.example.model.SubtitleConfig
 import com.example.model.VideoMeta
 import com.example.model.WatermarkConfig
+import com.example.ui.theme.CoralAccent
 import com.example.ui.theme.CyanSecondary
 import com.example.ui.theme.MyanmarFont
 import com.example.viewmodel.formatMs
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 @Composable
 fun LivePreviewStage(
     videoMeta: VideoMeta?,
+    activeToolTab: StudioToolTab?,
     subtitleConfig: SubtitleConfig,
     blurConfig: BlurOverlayConfig,
     logoConfig: LogoConfig,
     watermarkConfig: WatermarkConfig,
     sampleSubtitleText: String,
     onUploadClick: () -> Unit,
+    onBlurDragged: (Float) -> Unit,
     onLogoDragged: (Float, Float) -> Unit,
     onWatermarkDragged: (Float, Float) -> Unit,
     modifier: Modifier = Modifier
@@ -100,6 +111,8 @@ fun LivePreviewStage(
     var isMuted by remember { mutableStateOf(false) }
     var currentPosMs by remember(videoMeta?.uri) { mutableLongStateOf(0L) }
     val mediaPlayerRef = remember { mutableStateOf<MediaPlayer?>(null) }
+    val textureViewRef = remember { mutableStateOf<TextureView?>(null) }
+    var blurredBackdrop by remember(videoMeta?.uri) { mutableStateOf<Bitmap?>(null) }
 
     LaunchedEffect(isPlaying, videoMeta?.uri) {
         while (isPlaying && videoMeta != null) {
@@ -115,6 +128,30 @@ fun LivePreviewStage(
         }
     }
 
+    // Periodically sample a tiny frame from TextureView to render genuine frosted backdrop blur
+    LaunchedEffect(
+        videoMeta?.uri,
+        isPlaying,
+        blurConfig.enabled,
+        blurConfig.frostIntensity,
+        currentPosMs / 250L
+    ) {
+        if (videoMeta != null && blurConfig.enabled) {
+            val tv = textureViewRef.value
+            if (tv != null && tv.isAvailable) {
+                val raw = runCatching { tv.getBitmap(90, 160) }.getOrNull()
+                if (raw != null) {
+                    val radius = (2 + (blurConfig.frostIntensity * 7f).roundToInt()).coerceIn(2, 9)
+                    val blurred = withContext(Dispatchers.Default) {
+                        VideoProcessor.fastStackBlur(raw, radius)
+                    }
+                    raw.recycle()
+                    blurredBackdrop = blurred
+                }
+            }
+        }
+    }
+
     LaunchedEffect(isMuted) {
         val vol = if (isMuted) 0f else 1f
         runCatching { mediaPlayerRef.value?.setVolume(vol, vol) }
@@ -127,6 +164,7 @@ fun LivePreviewStage(
                 mediaPlayerRef.value?.release()
             }
             mediaPlayerRef.value = null
+            blurredBackdrop = null
         }
     }
 
@@ -214,6 +252,7 @@ fun LivePreviewStage(
                     AndroidView(
                         factory = { ctx ->
                             TextureView(ctx).apply {
+                                textureViewRef.value = this
                                 surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                                     override fun onSurfaceTextureAvailable(
                                         surfaceTex: SurfaceTexture,
@@ -256,7 +295,7 @@ fun LivePreviewStage(
                                 }
                             }
                         },
-                        update = { _ -> },
+                        update = { tv -> textureViewRef.value = tv },
                         modifier = if (videoAspect > 0.65f) {
                             Modifier
                                 .fillMaxWidth()
@@ -267,53 +306,84 @@ fun LivePreviewStage(
                     )
                 }
 
-                // 1. LIVE Translucent Frosted Blur Box (NOT solid black!)
+                // 1. LIVE Translucent Frosted Blur Box (NEVER solid black — real blurred video + frosted tint)
                 if (blurConfig.enabled) {
                     val boxW = maxWidth * blurConfig.widthFraction
                     val boxH = maxHeight * blurConfig.heightFraction
-                    val offsetX = (maxWidth * blurConfig.centerX) - (boxW / 2f)
-                    val offsetY = (maxHeight * blurConfig.centerY) - (boxH / 2f)
+                    val offsetX = ((maxWidth * blurConfig.centerX) - (boxW / 2f)).coerceIn(0.dp, maxWidth - boxW)
+                    val offsetY = ((maxHeight * blurConfig.centerY) - (boxH / 2f)).coerceIn(0.dp, maxHeight - boxH)
+                    val latestBlurY by rememberUpdatedState(blurConfig.centerY)
+                    val blurFocused = activeToolTab == StudioToolTab.BLUR
 
                     Box(
                         modifier = Modifier
-                            .offset(
-                                x = offsetX.coerceIn(0.dp, maxWidth - boxW),
-                                y = offsetY.coerceIn(0.dp, maxHeight - boxH)
-                            )
+                            .offset(x = offsetX, y = offsetY)
                             .width(boxW)
                             .height(boxH)
                             .clip(RoundedCornerShape(10.dp))
+                            .pointerInput(stageH, blurFocused) {
+                                detectDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    val nextY = (latestBlurY + dragAmount.y / stageH).coerceIn(0.10f, 0.94f)
+                                    onBlurDragged(nextY)
+                                }
+                            }
                     ) {
-                        // Frosted blur layer
+                        val backdrop = blurredBackdrop
+                        if (backdrop != null && !backdrop.isRecycled) {
+                            // Crop the exact portion behind the blur box from the blurred video frame
+                            val cropX = ((blurConfig.centerX - blurConfig.widthFraction / 2f).coerceIn(0f, 0.95f) * backdrop.width).roundToInt()
+                            val cropY = ((blurConfig.centerY - blurConfig.heightFraction / 2f).coerceIn(0f, 0.95f) * backdrop.height).roundToInt()
+                            val cropW = (blurConfig.widthFraction * backdrop.width).roundToInt().coerceIn(2, backdrop.width - cropX)
+                            val cropH = (blurConfig.heightFraction * backdrop.height).roundToInt().coerceIn(2, backdrop.height - cropY)
+                            val cropped = remember(backdrop, cropX, cropY, cropW, cropH) {
+                                runCatching { Bitmap.createBitmap(backdrop, cropX, cropY, cropW, cropH) }.getOrNull()
+                            }
+                            if (cropped != null) {
+                                Image(
+                                    bitmap = cropped.asImageBitmap(),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .then(
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                        Modifier.blur((10f + blurConfig.frostIntensity * 14f).dp)
-                                    } else Modifier
-                                )
                                 .background(
                                     Brush.verticalGradient(
                                         listOf(
-                                            Color.White.copy(alpha = 0.16f + 0.14f * blurConfig.frostIntensity),
-                                            Color(0xFFDDE7F5).copy(alpha = 0.22f + 0.18f * blurConfig.frostIntensity),
-                                            Color.White.copy(alpha = 0.14f + 0.12f * blurConfig.frostIntensity)
+                                            Color.White.copy(alpha = 0.10f + 0.10f * blurConfig.frostIntensity),
+                                            Color(0xFFDCE8F8).copy(alpha = 0.14f + 0.14f * blurConfig.frostIntensity),
+                                            Color.White.copy(alpha = 0.08f + 0.08f * blurConfig.frostIntensity)
                                         )
                                     )
                                 )
                                 .border(
-                                    width = 1.dp,
-                                    color = Color.White.copy(alpha = 0.32f),
+                                    width = if (blurFocused) 1.5.dp else 1.dp,
+                                    color = if (blurFocused) CyanSecondary else Color.White.copy(alpha = 0.34f),
                                     shape = RoundedCornerShape(10.dp)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (blurFocused) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DragIndicator,
+                                    contentDescription = "Drag blur up or down",
+                                    tint = Color.White.copy(alpha = 0.72f),
+                                    modifier = Modifier.size(18.dp)
                                 )
-                        )
+                            }
+                        }
                     }
                 }
 
                 // 2. LIVE Draggable Circular Logo
                 val latestLogoX by rememberUpdatedState(logoConfig.xFraction)
                 val latestLogoY by rememberUpdatedState(logoConfig.yFraction)
+                val logoFocused = activeToolTab == StudioToolTab.LOGO_WATERMARK
                 val logoDiameterPx = (stageW * logoConfig.sizeFraction).coerceIn(36f, stageW * 0.35f)
                 val logoDiameterDp = with(density) { logoDiameterPx.toDp() }
                 val logoCenterPxX = (stageW * logoConfig.xFraction).coerceIn(logoDiameterPx / 2f, stageW - logoDiameterPx / 2f)
@@ -330,7 +400,11 @@ fun LivePreviewStage(
                         .size(logoDiameterDp)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.15f))
-                        .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape)
+                        .border(
+                            width = if (logoFocused) 2.dp else 1.5.dp,
+                            color = if (logoFocused) CoralAccent else Color.White.copy(alpha = 0.85f),
+                            shape = CircleShape
+                        )
                         .pointerInput(stageW, stageH) {
                             detectDragGestures { change, dragAmount ->
                                 change.consume()
@@ -358,19 +432,32 @@ fun LivePreviewStage(
                     }
                 }
 
-                // 3. LIVE Draggable Watermark Name
+                // 3. LIVE Draggable Watermark Name (exact measured center matching GlVideoRenderer)
                 val latestWmX by rememberUpdatedState(watermarkConfig.xFraction)
                 val latestWmY by rememberUpdatedState(watermarkConfig.yFraction)
+                var wmSize by remember { mutableStateOf(IntSize(100, 32)) }
                 Box(
                     modifier = Modifier
+                        .onSizeChanged { wmSize = it }
                         .offset {
+                            val halfW = wmSize.width / 2f
+                            val halfH = wmSize.height / 2f
                             IntOffset(
-                                ((stageW * watermarkConfig.xFraction) - 65f).roundToInt()
-                                    .coerceIn(8, (stageW - 130f).roundToInt().coerceAtLeast(10)),
-                                ((stageH * watermarkConfig.yFraction) - 20f).roundToInt()
-                                    .coerceIn(8, (stageH - 40f).roundToInt().coerceAtLeast(10))
+                                ((stageW * watermarkConfig.xFraction) - halfW).roundToInt()
+                                    .coerceIn(6, (stageW - wmSize.width - 6).roundToInt().coerceAtLeast(8)),
+                                ((stageH * watermarkConfig.yFraction) - halfH).roundToInt()
+                                    .coerceIn(6, (stageH - wmSize.height - 6).roundToInt().coerceAtLeast(8))
                             )
                         }
+                        .then(
+                            if (logoFocused) {
+                                Modifier.border(
+                                    1.dp,
+                                    CyanSecondary.copy(alpha = 0.65f),
+                                    RoundedCornerShape(6.dp)
+                                )
+                            } else Modifier
+                        )
                         .pointerInput(stageW, stageH) {
                             detectDragGestures { change, dragAmount ->
                                 change.consume()
@@ -384,29 +471,36 @@ fun LivePreviewStage(
                     Text(
                         text = watermarkConfig.text.ifBlank { "NT Recap" },
                         color = Color(watermarkConfig.textColorArgb).copy(alpha = watermarkConfig.opacity),
-                        fontSize = watermarkConfig.fontSizeSp.sp,
+                        fontSize = (watermarkConfig.fontSizeSp * 0.72f).sp,
                         fontWeight = FontWeight.Bold,
-                        style = TextStyle(
-                            fontFamily = MyanmarFont
-                        )
+                        style = TextStyle(fontFamily = MyanmarFont)
                     )
                 }
 
-                // 4. LIVE Burmese Subtitle Preview (with Text Color, Outline Color, Bold Font & Vertical Position)
+                // 4. LIVE Burmese Subtitle Preview (exact measured vertical center matching GlVideoRenderer)
                 val subFontSize = (subtitleConfig.fontSizeSp * 0.72f).sp
                 val subWeight = if (subtitleConfig.isBold) FontWeight.Bold else FontWeight.Normal
                 val subOutlineColor = Color(subtitleConfig.outlineColorArgb)
                 val subTextColor = Color(subtitleConfig.textColorArgb)
-                val subYOffset = (maxHeight * subtitleConfig.verticalPosition) - 24.dp
+                var subSize by remember { mutableStateOf(IntSize(200, 48)) }
 
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .offset(y = subYOffset.coerceIn(18.dp, maxHeight - 64.dp))
+                        .onSizeChanged { subSize = it }
+                        .offset {
+                            val centerY = (stageH * subtitleConfig.verticalPosition) - (subSize.height / 2f)
+                            IntOffset(
+                                0,
+                                centerY.roundToInt().coerceIn(
+                                    12,
+                                    (stageH - subSize.height - 12).roundToInt().coerceAtLeast(16)
+                                )
+                            )
+                        }
                         .padding(horizontal = 14.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    // Outer stroke pass
                     if (subOutlineColor.alpha > 0f) {
                         Text(
                             text = sampleSubtitleText,
@@ -424,7 +518,6 @@ fun LivePreviewStage(
                             )
                         )
                     }
-                    // Inner fill pass
                     Text(
                         text = sampleSubtitleText,
                         textAlign = TextAlign.Center,

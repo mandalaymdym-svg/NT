@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -41,9 +42,16 @@ data class TranslationBundle(
 class RecapApiClient {
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(35, TimeUnit.SECONDS)
-        .readTimeout(180, TimeUnit.SECONDS)
-        .writeTimeout(180, TimeUnit.SECONDS)
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        .callTimeout(90, TimeUnit.SECONDS)
+        .build()
+
+    private val wsClient = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .writeTimeout(45, TimeUnit.SECONDS)
         .build()
 
     // -------------------------------------------------------------------------
@@ -51,8 +59,10 @@ class RecapApiClient {
     // -------------------------------------------------------------------------
     suspend fun transcribeWithGroqWhisper(
         audioFile: File,
-        apiKey: String
+        apiKey: String,
+        onStatus: (String) -> Unit = {}
     ): List<TranscriptSegment> = withContext(Dispatchers.IO) {
+        onStatus("Uploading audio (${audioFile.length() / 1024} KB) to Groq Whisper...")
         val body = MultipartBody.Builder()
             .setType(MultipartBody.FORM)
             .addFormDataPart(
@@ -110,11 +120,13 @@ class RecapApiClient {
     // -------------------------------------------------------------------------
     suspend fun transcribeWithAssemblyAi(
         audioFile: File,
-        apiKey: String
+        apiKey: String,
+        onStatus: (String) -> Unit = {}
     ): List<TranscriptSegment> = withContext(Dispatchers.IO) {
         val key = apiKey.trim()
 
         // Step A: Upload binary audio
+        onStatus("Uploading audio (${audioFile.length() / 1024} KB) to AssemblyAI...")
         val uploadReq = Request.Builder()
             .url("https://api.assemblyai.com/v2/upload")
             .header("Authorization", key)
@@ -130,6 +142,7 @@ class RecapApiClient {
         }
 
         // Step B: Create transcript job
+        onStatus("Starting AssemblyAI transcription job...")
         val createPayload = JSONObject().apply {
             put("audio_url", uploadUrl)
             put("language_detection", true)
@@ -148,10 +161,10 @@ class RecapApiClient {
             JSONObject(raw).getString("id")
         }
 
-        // Step C: Poll until completed
+        // Step C: Poll until completed (using standard for-loop + break, NOT return@repeat!)
         var transcriptJson: JSONObject? = null
-        repeat(120) {
-            delay(2000L)
+        for (attempt in 0 until 90) {
+            delay(if (attempt < 5) 1200L else 2000L)
             val pollReq = Request.Builder()
                 .url("https://api.assemblyai.com/v2/transcript/$transcriptId")
                 .header("Authorization", key)
@@ -164,10 +177,12 @@ class RecapApiClient {
                 }
                 JSONObject(raw)
             }
-            when (statusObj.optString("status")) {
+            val status = statusObj.optString("status")
+            onStatus("AssemblyAI status: $status (${attempt + 1})...")
+            when (status) {
                 "completed" -> {
                     transcriptJson = statusObj
-                    return@repeat
+                    break
                 }
                 "error" -> {
                     throw IllegalStateException("AssemblyAI transcription error: ${statusObj.optString("error")}")
@@ -178,6 +193,7 @@ class RecapApiClient {
             ?: throw IllegalStateException("AssemblyAI transcription timed out")
 
         // Step D: Fetch sentences for clean timed segments
+        onStatus("Fetching timed sentences from AssemblyAI...")
         val sentencesReq = Request.Builder()
             .url("https://api.assemblyai.com/v2/transcript/$transcriptId/sentences")
             .header("Authorization", key)
@@ -303,6 +319,67 @@ class RecapApiClient {
         }
     }
 
+    suspend fun transcribeWithGemini(
+        audioFile: File,
+        apiKey: String
+    ): List<TranscriptSegment> = withContext(Dispatchers.IO) {
+        val audioBytes = audioFile.readBytes()
+        val base64Audio = android.util.Base64.encodeToString(audioBytes, android.util.Base64.NO_WRAP)
+        val prompt = """
+            Listen to the spoken audio and transcribe it into timed segments.
+            Return strictly valid JSON in this schema:
+            {
+              "segments": [
+                { "start_sec": 0.0, "end_sec": 3.5, "text": "..." }
+              ]
+            }
+        """.trimIndent()
+
+        val payload = JSONObject().apply {
+            put("contents", JSONArray().apply {
+                put(JSONObject().apply {
+                    put("parts", JSONArray().apply {
+                        put(JSONObject().put("text", prompt))
+                        put(JSONObject().apply {
+                            put("inline_data", JSONObject().apply {
+                                put("mime_type", "audio/wav")
+                                put("data", base64Audio)
+                            })
+                        })
+                    })
+                })
+            })
+            put("generationConfig", JSONObject().apply {
+                put("temperature", 0.2)
+                put("responseMimeType", "application/json")
+            })
+        }
+
+        val rawText = callGeminiWithModelFallback(apiKey, payload)
+        val cleaned = rawText.trim()
+            .removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+        val json = JSONObject(cleaned)
+        val arr = json.optJSONArray("segments") ?: JSONArray()
+        val list = mutableListOf<TranscriptSegment>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.getJSONObject(i)
+            val startMs = (obj.optDouble("start_sec", 0.0) * 1000.0).toLong().coerceAtLeast(0L)
+            val endMs = (obj.optDouble("end_sec", (startMs + 2000) / 1000.0) * 1000.0).toLong()
+            val text = obj.optString("text", "").trim()
+            if (text.isNotEmpty()) {
+                list.add(
+                    TranscriptSegment(
+                        index = list.size,
+                        startMs = startMs,
+                        endMs = maxOf(endMs, startMs + 600L),
+                        originalText = text
+                    )
+                )
+            }
+        }
+        list
+    }
+
     suspend fun translateAndGenerateMetadataWithGemini(
         segments: List<TranscriptSegment>,
         durationMs: Long,
@@ -323,27 +400,38 @@ class RecapApiClient {
             })
         }
 
-        val req = Request.Builder()
-            .url(
-                "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey.trim()}"
-            )
-            .post(payload.toString().toRequestBody("application/json".toMediaType()))
-            .build()
+        val content = callGeminiWithModelFallback(apiKey, payload)
+        parseTranslationBundle(content, segments)
+    }
 
-        client.newCall(req).execute().use { resp ->
-            val raw = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                throw IllegalStateException("Gemini API error (${resp.code}): ${extractErrorMsg(raw)}")
+    private fun callGeminiWithModelFallback(apiKey: String, payload: JSONObject): String {
+        val models = listOf("gemini-2.5-flash", "gemini-2.0-flash")
+        var lastError: Exception? = null
+        val payloadStr = payload.toString()
+        for (model in models) {
+            val req = Request.Builder()
+                .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${apiKey.trim()}")
+                .post(payloadStr.toRequestBody("application/json".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (resp.isSuccessful) {
+                    return JSONObject(raw)
+                        .getJSONArray("candidates")
+                        .getJSONObject(0)
+                        .getJSONObject("content")
+                        .getJSONArray("parts")
+                        .getJSONObject(0)
+                        .getString("text")
+                }
+                val errMsg = "Gemini API error (${resp.code}): ${extractErrorMsg(raw)}"
+                lastError = IllegalStateException(errMsg)
+                if (resp.code != 404 && resp.code != 400) {
+                    throw lastError!!
+                }
             }
-            val content = JSONObject(raw)
-                .getJSONArray("candidates")
-                .getJSONObject(0)
-                .getJSONObject("content")
-                .getJSONArray("parts")
-                .getJSONObject(0)
-                .getString("text")
-            parseTranslationBundle(content, segments)
         }
+        throw lastError ?: IllegalStateException("Gemini API request failed")
     }
 
     private fun buildTranslationPrompt(
@@ -526,54 +614,71 @@ class RecapApiClient {
             "<prosody pitch='+0Hz' rate='+4%' volume='+0%'>$escapedText</prosody>" +
             "</voice></speak>"
 
-        suspendCancellableCoroutine<Unit> { cont ->
-            val req = Request.Builder()
-                .url(url)
-                .header("Origin", "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold")
-                .header(
-                    "User-Agent",
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0"
-                )
-                .build()
+        withTimeout(35_000L) {
+            suspendCancellableCoroutine<Unit> { cont ->
+                val req = Request.Builder()
+                    .url(url)
+                    .header("Origin", "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold")
+                    .header(
+                        "User-Agent",
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0"
+                    )
+                    .build()
 
-            val ws = client.newWebSocket(req, object : WebSocketListener() {
-                override fun onOpen(webSocket: WebSocket, response: Response) {
-                    webSocket.send(configMsg)
-                    webSocket.send(ssmlMsg)
-                }
-
-                override fun onMessage(webSocket: WebSocket, textMsg: String) {
-                    if (textMsg.contains("Path:turn.end")) {
-                        webSocket.close(1000, "Done")
-                        if (cont.isActive) cont.resume(Unit)
+                val ws = wsClient.newWebSocket(req, object : WebSocketListener() {
+                    override fun onOpen(webSocket: WebSocket, response: Response) {
+                        webSocket.send(configMsg)
+                        webSocket.send(ssmlMsg)
                     }
-                }
 
-                override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                    val data = bytes.toByteArray()
-                    if (data.size < 2) return
-                    val headerLen = ((data[0].toInt() and 0xFF) shl 8) or (data[1].toInt() and 0xFF)
-                    val audioStart = 2 + headerLen
-                    if (audioStart < data.size) {
-                        val headerText = String(data, 2, headerLen, Charsets.UTF_8)
-                        if (headerText.contains("Path:audio")) {
-                            audioBuffer.write(data, audioStart, data.size - audioStart)
+                    override fun onMessage(webSocket: WebSocket, textMsg: String) {
+                        if (textMsg.contains("Path:turn.end")) {
+                            webSocket.close(1000, "Done")
+                            if (cont.isActive) cont.resume(Unit)
                         }
                     }
-                }
 
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    Log.e("EdgeTTS", "WebSocket error: ${t.message}", t)
-                    if (cont.isActive) {
-                        cont.resumeWithException(
-                            IllegalStateException("Edge TTS connection failed: ${t.message}")
-                        )
+                    override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                        val data = bytes.toByteArray()
+                        if (data.size < 2) return
+                        val headerLen = ((data[0].toInt() and 0xFF) shl 8) or (data[1].toInt() and 0xFF)
+                        val audioStart = 2 + headerLen
+                        if (audioStart < data.size) {
+                            val headerText = String(data, 2, headerLen, Charsets.UTF_8)
+                            if (headerText.contains("Path:audio")) {
+                                audioBuffer.write(data, audioStart, data.size - audioStart)
+                            }
+                        }
                     }
-                }
-            })
 
-            cont.invokeOnCancellation {
-                ws.cancel()
+                    override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                        webSocket.close(code, reason)
+                        if (cont.isActive) {
+                            if (audioBuffer.size() > 0) cont.resume(Unit)
+                            else cont.resumeWithException(IllegalStateException("Edge TTS closed ($code): $reason"))
+                        }
+                    }
+
+                    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                        if (cont.isActive) {
+                            if (audioBuffer.size() > 0) cont.resume(Unit)
+                            else cont.resumeWithException(IllegalStateException("Edge TTS closed ($code): $reason"))
+                        }
+                    }
+
+                    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                        Log.e("EdgeTTS", "WebSocket error: ${t.message}", t)
+                        if (cont.isActive) {
+                            cont.resumeWithException(
+                                IllegalStateException("Edge TTS connection failed: ${t.message}")
+                            )
+                        }
+                    }
+                })
+
+                cont.invokeOnCancellation {
+                    ws.cancel()
+                }
             }
         }
 
