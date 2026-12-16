@@ -85,13 +85,20 @@ enum class WatermarkFontWeight(val label: String) {
     BOLD("အထူ")
 }
 
+enum class ApiKeyField {
+    ASSEMBLY_AI,
+    GROQ_PRIMARY,
+    GROQ_BACKUP,
+    HUGGING_FACE
+}
+
 data class ProviderDiagnosticState(
     val groqConnected: Boolean? = null,
     val groqStatus: String = "စစ်ဆေးမထားပါ",
     val assemblyConnected: Boolean? = null,
     val assemblyStatus: String = "စစ်ဆေးမထားပါ",
     val naraConnected: Boolean? = null,
-    val naraStatus: String = "စစ်ဆေးမထားပါ ($NARA_MINI_MODEL_ID)",
+    val naraStatus: String = "API Key မလိုအပ်ပါ ($NARA_MINI_MODEL_ID)",
     val isTesting: Boolean = false
 )
 
@@ -122,6 +129,13 @@ data class ApiSettings(
         val other = if (primary == groqKey1.trim()) groqKey2.trim() else groqKey1.trim()
         return other.takeIf { it.isNotBlank() && it != primary }
     }
+
+    fun missingRequiredProviders(): List<String> = buildList {
+        if (assemblyKey.isBlank()) add("AssemblyAI")
+        if (activeGroqKey().isBlank()) add("Groq")
+    }
+
+    fun hasAllRequiredKeys(): Boolean = missingRequiredProviders().isEmpty()
 }
 
 data class SubtitleConfig(

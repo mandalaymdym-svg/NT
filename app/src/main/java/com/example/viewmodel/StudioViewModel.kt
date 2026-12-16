@@ -17,6 +17,7 @@ import com.example.R
 import com.example.media.GlVideoRenderer
 import com.example.media.VideoProcessor
 import com.example.model.APP_BRAND_NAME
+import com.example.model.ApiKeyField
 import com.example.model.ApiSettings
 import com.example.model.BlurOverlayConfig
 import com.example.model.NARA_MINI_MODEL_ID
@@ -430,6 +431,128 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun saveSingleApiKey(field: ApiKeyField, rawKey: String) {
+        val trimmed = rawKey.trim()
+        if (trimmed.isEmpty()) {
+            _uiState.update { it.copy(userNotice = "API Key စာသား ဗလာဖြစ်နေပါသည်။") }
+            return
+        }
+        val wasConfigured = when (field) {
+            ApiKeyField.ASSEMBLY_AI -> apiSettings.value.assemblyKey.isNotBlank()
+            ApiKeyField.GROQ_PRIMARY -> apiSettings.value.groqKey1.isNotBlank()
+            ApiKeyField.GROQ_BACKUP -> apiSettings.value.groqKey2.isNotBlank()
+            ApiKeyField.HUGGING_FACE -> apiSettings.value.huggingFaceToken.isNotBlank()
+        }
+        viewModelScope.launch {
+            runCatching {
+                settingsRepo.saveSingleApiKey(field, trimmed)
+            }.onSuccess {
+                _diagnosticState.update { diag ->
+                    when (field) {
+                        ApiKeyField.ASSEMBLY_AI -> diag.copy(assemblyConnected = null, assemblyStatus = "Key သိမ်းဆည်းပြီး • စစ်ဆေးနိုင်သည်")
+                        ApiKeyField.GROQ_PRIMARY, ApiKeyField.GROQ_BACKUP -> diag.copy(groqConnected = null, groqStatus = "Key သိမ်းဆည်းပြီး • စစ်ဆေးနိုင်သည်")
+                        ApiKeyField.HUGGING_FACE -> diag.copy(naraConnected = null, naraStatus = "Token သိမ်းဆည်းပြီး ($NARA_MINI_MODEL_ID)")
+                    }
+                }
+                val actionLabel = if (wasConfigured) "ပြင်ဆင်သိမ်းဆည်းပြီးပါပြီ" else "လုံခြုံစွာ သိမ်းဆည်းပြီးပါပြီ"
+                _uiState.update { it.copy(userNotice = "ကိုယ်ပိုင် API Key ကို $actionLabel") }
+            }.onFailure { err ->
+                val safeMsg = RecapApiClient.redactSecrets(err.message, trimmed)
+                _uiState.update { it.copy(userNotice = "API Key သိမ်းဆည်း၍ မရပါ - $safeMsg") }
+            }
+        }
+    }
+
+    fun deleteApiKey(field: ApiKeyField) {
+        viewModelScope.launch {
+            settingsRepo.deleteApiKey(field)
+            val current = settingsRepo.apiSettingsFlow.first()
+            _diagnosticState.update { diag ->
+                when (field) {
+                    ApiKeyField.ASSEMBLY_AI -> diag.copy(
+                        assemblyConnected = null,
+                        assemblyStatus = "Key မထည့်ရသေးပါ"
+                    )
+                    ApiKeyField.GROQ_PRIMARY, ApiKeyField.GROQ_BACKUP -> {
+                        if (current.activeGroqKey().isBlank()) {
+                            diag.copy(groqConnected = null, groqStatus = "Key မထည့်ရသေးပါ")
+                        } else {
+                            diag.copy(groqConnected = null, groqStatus = "Key ပြောင်းလဲပြီး • ပြန်စစ်ဆေးပါ")
+                        }
+                    }
+                    ApiKeyField.HUGGING_FACE -> diag.copy(
+                        naraConnected = null,
+                        naraStatus = "API Key မလိုအပ်ပါ ($NARA_MINI_MODEL_ID)"
+                    )
+                }
+            }
+            _uiState.update { it.copy(userNotice = "API Key ကို ဖုန်းထဲမှ အပြီးဖျက်လိုက်ပါပြီ") }
+        }
+    }
+
+    fun testSingleProviderConnection(field: ApiKeyField, rawKey: String) {
+        val trimmed = rawKey.trim()
+        viewModelScope.launch {
+            when (field) {
+                ApiKeyField.ASSEMBLY_AI -> {
+                    if (trimmed.isEmpty()) {
+                        _diagnosticState.update { it.copy(assemblyConnected = false, assemblyStatus = "AssemblyAI Key ထည့်သွင်းပါ") }
+                        return@launch
+                    }
+                    _diagnosticState.update { it.copy(isTesting = true, assemblyStatus = "စစ်ဆေးနေသည်...") }
+                    val res = runCatching { apiClient.testAssemblyAiConnection(trimmed) }
+                    _diagnosticState.update {
+                        it.copy(
+                            isTesting = false,
+                            assemblyConnected = res.isSuccess,
+                            assemblyStatus = res.fold(
+                                onSuccess = { s -> s },
+                                onFailure = { e -> RecapApiClient.redactSecrets(e.message, trimmed).ifBlank { "မအောင်မြင်ပါ" } }
+                            )
+                        )
+                    }
+                }
+                ApiKeyField.GROQ_PRIMARY, ApiKeyField.GROQ_BACKUP -> {
+                    if (trimmed.isEmpty()) {
+                        _diagnosticState.update { it.copy(groqConnected = false, groqStatus = "Groq Key ထည့်သွင်းပါ") }
+                        return@launch
+                    }
+                    _diagnosticState.update { it.copy(isTesting = true, groqStatus = "စစ်ဆေးနေသည်...") }
+                    val res = runCatching { apiClient.testGroqConnection(trimmed) }
+                    _diagnosticState.update {
+                        it.copy(
+                            isTesting = false,
+                            groqConnected = res.isSuccess,
+                            groqStatus = res.fold(
+                                onSuccess = { s -> s },
+                                onFailure = { e -> RecapApiClient.redactSecrets(e.message, trimmed).ifBlank { "မအောင်မြင်ပါ" } }
+                            )
+                        )
+                    }
+                }
+                ApiKeyField.HUGGING_FACE -> {
+                    _diagnosticState.update { it.copy(isTesting = true, naraStatus = "Nara Mini v1 စစ်ဆေးနေသည်...") }
+                    val res = runCatching {
+                        apiClient.testNaraMiniConnection(
+                            huggingFaceToken = trimmed,
+                            baseUrlOverride = RecapApiClient.NARA_PRIMARY_SPACE_URL
+                        )
+                    }
+                    _diagnosticState.update {
+                        it.copy(
+                            isTesting = false,
+                            naraConnected = res.isSuccess,
+                            naraStatus = res.fold(
+                                onSuccess = { s -> s },
+                                onFailure = { e -> RecapApiClient.redactSecrets(e.message, trimmed).ifBlank { "Nara Mini v1 မရနိုင်ပါ" } }
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     fun testProviderConnections(draftSettings: ApiSettings) {
         viewModelScope.launch {
             val creds = settingsRepo.resolveBackendCredentials(draftSettings)
@@ -461,15 +584,19 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 it.copy(
                     isTesting = false,
                     groqConnected = groqRes?.isSuccess,
-                    groqStatus = groqRes?.fold(onSuccess = { s -> s }, onFailure = { e -> e.message ?: "မအောင်မြင်ပါ" })
-                        ?: "Backend Secrets (.env) တွင် ထည့်သွင်းပါ",
+                    groqStatus = groqRes?.fold(
+                        onSuccess = { s -> s },
+                        onFailure = { e -> RecapApiClient.redactSecrets(e.message, creds.groqPrimaryKey).ifBlank { "မအောင်မြင်ပါ" } }
+                    ) ?: "Key မထည့်ရသေးပါ — Settings တွင် ထည့်သွင်းပါ",
                     assemblyConnected = asmRes?.isSuccess,
-                    assemblyStatus = asmRes?.fold(onSuccess = { s -> s }, onFailure = { e -> e.message ?: "မအောင်မြင်ပါ" })
-                        ?: "Backend Secrets (.env) တွင် ထည့်သွင်းပါ",
+                    assemblyStatus = asmRes?.fold(
+                        onSuccess = { s -> s },
+                        onFailure = { e -> RecapApiClient.redactSecrets(e.message, creds.assemblyAiKey).ifBlank { "မအောင်မြင်ပါ" } }
+                    ) ?: "Key မထည့်ရသေးပါ — Settings တွင် ထည့်သွင်းပါ",
                     naraConnected = naraRes.isSuccess,
                     naraStatus = naraRes.fold(
                         onSuccess = { s -> s },
-                        onFailure = { e -> e.message ?: "Nara Mini v1 မရနိုင်ပါ" }
+                        onFailure = { e -> RecapApiClient.redactSecrets(e.message, creds.huggingFaceToken).ifBlank { "Nara Mini v1 မရနိုင်ပါ" } }
                     )
                 )
             }
@@ -481,11 +608,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         if (_uiState.value.videoMeta == null) {
             return "ကျေးဇူးပြု၍ ဦးစွာ ဗီဒီယိုဖိုင် တစ်ခု ရွေးချယ်ပါ။"
         }
-        if (creds.assemblyAiKey.isBlank()) {
-            return "AssemblyAI Key မရှိသေးပါ — Backend Secrets (.env) သို့မဟုတ် Secure Vault တွင် ချိတ်ဆက်ပါ။"
+        val missing = buildList {
+            if (creds.assemblyAiKey.isBlank()) add("AssemblyAI")
+            if (creds.groqPrimaryKey.isBlank()) add("Groq")
         }
-        if (creds.groqPrimaryKey.isBlank()) {
-            return "Groq Key မရှိသေးပါ — Backend Secrets (.env) သို့မဟုတ် Secure Vault တွင် ချိတ်ဆက်ပါ။"
+        if (missing.isNotEmpty()) {
+            return "${missing.joinToString(" နှင့် ")} ကိုယ်ပိုင် API Key မထည့်ရသေးပါ — Settings တွင် ထည့်သွင်းပါ။"
         }
         return null
     }
@@ -880,7 +1008,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 runCatching { jobRepo.saveJob(jobEntity) }
                 throw ce
             } catch (e: Exception) {
-                val msg = e.message ?: "မသိရှိသော အမှားတစ်ခု ဖြစ်ပွားခဲ့ပါသည်။"
+                val msg = RecapApiClient.redactSecrets(
+                    e.message,
+                    creds.assemblyAiKey,
+                    creds.groqPrimaryKey,
+                    creds.groqBackupKey.orEmpty(),
+                    creds.huggingFaceToken
+                ).ifBlank { "မသိရှိသော အမှားတစ်ခု ဖြစ်ပွားခဲ့ပါသည်။" }
                 markStep(currentStep, PipelineStepStatus.FAILED, msg)
                 jobEntity = jobEntity.copy(
                     currentStageOrdinal = currentStep.ordinal,
@@ -1156,14 +1290,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     ): T {
         val primary = creds.groqPrimaryKey
         if (primary.isBlank()) {
-            throw IllegalStateException("Groq API Key မရှိသေးပါ။ Backend Secrets (.env) သို့မဟုတ် Secure Vault တွင် ထည့်သွင်းပါ။")
+            throw IllegalStateException("Groq ကိုယ်ပိုင် API Key မထည့်ရသေးပါ။ Settings တွင် ထည့်သွင်းပါ။")
         }
         return try {
             block(primary)
         } catch (primaryErr: Exception) {
             val backup = creds.groqBackupKey
             if (backup.isNullOrBlank()) {
-                throw IllegalStateException("Groq ချိတ်ဆက်မှု မအောင်မြင်ပါ (${primaryErr.message})။")
+                val safeMsg = RecapApiClient.redactSecrets(primaryErr.message, primary)
+                throw IllegalStateException("Groq ချိတ်ဆက်မှု မအောင်မြင်ပါ ($safeMsg)။")
             }
             block(backup)
         }

@@ -210,20 +210,20 @@ fun HomeScreen(
                 }
                 StatusLine(
                     label = "AssemblyAI (Speech-to-Text)",
-                    ready = apiSettings.hasEnvAssemblyKey || apiSettings.assemblyKey.isNotBlank(),
-                    readyText = "အသင့်ဖြစ်သည်",
-                    missingText = "Secrets တွင် ချိတ်ဆက်ရန်"
+                    ready = apiSettings.assemblyKey.isNotBlank(),
+                    readyText = "ကိုယ်ပိုင် Key အသင့်ဖြစ်သည်",
+                    missingText = "Settings တွင် ကိုယ်ပိုင် Key ထည့်ရန်"
                 )
                 StatusLine(
                     label = "Groq (မြန်မာ Unicode ဘာသာပြန်)",
-                    ready = apiSettings.hasEnvGroqKey || apiSettings.activeGroqKey().isNotBlank(),
-                    readyText = "အသင့်ဖြစ်သည်",
-                    missingText = "Secrets တွင် ချိတ်ဆက်ရန်"
+                    ready = apiSettings.activeGroqKey().isNotBlank(),
+                    readyText = "ကိုယ်ပိုင် Key အသင့်ဖြစ်သည်",
+                    missingText = "Settings တွင် ကိုယ်ပိုင် Key ထည့်ရန်"
                 )
                 StatusLine(
                     label = "Nara Mini v1 (မြန်မာ Voiceover)",
                     ready = true,
-                    readyText = "YeeNyunn/nara-mini-v1",
+                    readyText = "Key မလိုပါ • YeeNyunn/nara-mini-v1",
                     missingText = ""
                 )
             }

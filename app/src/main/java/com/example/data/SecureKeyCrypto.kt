@@ -1,20 +1,20 @@
 package com.example.data
 
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.nio.ByteBuffer
 import java.security.KeyStore
-import java.security.MessageDigest
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
-import javax.crypto.spec.SecretKeySpec
 
 /**
- * Encrypts sensitive API keys with AES-256-GCM backed by AndroidKeyStore.
- * Never logs or exposes plaintext keys in exceptions.
+ * Encrypts per-user personal API keys with AES-256-GCM backed by AndroidKeyStore.
+ * Never falls back to deterministic plaintext/key derivation on real Android devices,
+ * and never logs or exposes plaintext keys in exceptions.
  */
 object SecureKeyCrypto {
 
@@ -23,36 +23,54 @@ object SecureKeyCrypto {
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
     private const val PREFIX = "enc_v1:"
 
-    private fun getOrCreateKey(packageName: String): SecretKey {
-        return try {
-            val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-            val existing = ks.getKey(KEY_ALIAS, null) as? SecretKey
-            if (existing != null) return existing
+    // Ephemeral in-memory key used ONLY in local Robolectric / JVM unit test environments
+    // where the Android OS KeyStore daemon does not exist.
+    @Volatile
+    private var ephemeralJvmTestKey: SecretKey? = null
 
-            val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
-            val spec = KeyGenParameterSpec.Builder(
-                KEY_ALIAS,
-                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-            )
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .build()
-            keyGenerator.init(spec)
-            keyGenerator.generateKey()
-        } catch (_: Throwable) {
-            // Fallback key derivation solely for local JVM unit test environments without KeyStore daemon
-            val digest = MessageDigest.getInstance("SHA-256")
-                .digest("$packageName:$KEY_ALIAS".toByteArray(Charsets.UTF_8))
-            SecretKeySpec(digest, "AES")
+    internal fun isAndroidKeyStoreAvailable(): Boolean {
+        val fp = runCatching { Build.FINGERPRINT }.getOrDefault("")
+        if (fp.equals("robolectric", ignoreCase = true)) return false
+        return runCatching {
+            KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun getOrCreateAndroidKeyStoreKey(): SecretKey {
+        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        val existing = ks.getKey(KEY_ALIAS, null) as? SecretKey
+        if (existing != null) return existing
+
+        val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+        val spec = KeyGenParameterSpec.Builder(
+            KEY_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build()
+        keyGenerator.init(spec)
+        return keyGenerator.generateKey()
+    }
+
+    private fun getOrCreateKey(): SecretKey {
+        if (isAndroidKeyStoreAvailable()) {
+            return getOrCreateAndroidKeyStoreKey()
+        }
+        return ephemeralJvmTestKey ?: synchronized(this) {
+            ephemeralJvmTestKey ?: KeyGenerator.getInstance("AES").apply {
+                init(256)
+            }.generateKey().also { ephemeralJvmTestKey = it }
         }
     }
 
-    fun encrypt(plainText: String, packageName: String): String {
+    fun encrypt(plainText: String, @Suppress("UNUSED_PARAMETER") packageName: String = ""): String {
         val trimmed = plainText.trim()
         if (trimmed.isEmpty()) return ""
         return try {
-            val key = getOrCreateKey(packageName)
+            val key = getOrCreateKey()
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.ENCRYPT_MODE, key)
             val iv = cipher.iv
@@ -68,11 +86,11 @@ object SecureKeyCrypto {
         }
     }
 
-    fun decrypt(storedValue: String?, packageName: String): String {
+    fun decrypt(storedValue: String?, @Suppress("UNUSED_PARAMETER") packageName: String = ""): String {
         if (storedValue.isNullOrBlank()) return ""
+        // Strictly reject unencrypted plaintext values so plaintext keys are never accepted or reused.
         if (!storedValue.startsWith(PREFIX)) {
-            // Migrate legacy plaintext value seamlessly on next save
-            return storedValue.trim()
+            return ""
         }
         return try {
             val raw = Base64.decode(storedValue.removePrefix(PREFIX), Base64.NO_WRAP)
@@ -84,12 +102,19 @@ object SecureKeyCrypto {
             val cipherBytes = ByteArray(buf.remaining())
             buf.get(cipherBytes)
 
-            val key = getOrCreateKey(packageName)
+            val key = getOrCreateKey()
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
             String(cipher.doFinal(cipherBytes), Charsets.UTF_8).trim()
         } catch (_: Throwable) {
             ""
         }
+    }
+
+    fun maskForDisplay(rawKey: String): String {
+        val trimmed = rawKey.trim()
+        if (trimmed.isEmpty()) return ""
+        if (trimmed.length <= 8) return "••••••••"
+        return "${trimmed.take(4)}••••••••${trimmed.takeLast(4)}"
     }
 }

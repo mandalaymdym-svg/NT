@@ -8,8 +8,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import com.example.data.RecapJobEntity
 import com.example.model.APP_BRAND_NAME
+import com.example.model.ApiKeyField
 import com.example.model.ApiSettings
 import com.example.model.AppTab
 import com.example.model.NARA_MINI_MODEL_ID
@@ -334,5 +336,75 @@ class VoiceoverUiRobolectricTest {
         composeTestRule.onNodeWithTag("open_project_proj_1").assertIsDisplayed()
         composeTestRule.onNodeWithTag("delete_project_proj_1").performClick()
         assertEquals("proj_1", deletedId)
+    }
+
+    @Test
+    fun `settings personal key manager shows missing provider notice toggle save update delete and billing card`() {
+        var savedField: ApiKeyField? = null
+        var savedValue = ""
+        var deletedField: ApiKeyField? = null
+
+        composeTestRule.setContent {
+            NTRecapTheme {
+                SettingsScreen(
+                    currentSettings = ApiSettings(),
+                    diagnosticState = ProviderDiagnosticState(),
+                    onSaveSettings = {},
+                    onTestConnections = {},
+                    onSaveSingleKey = { f, v ->
+                        savedField = f
+                        savedValue = v
+                    },
+                    onDeleteApiKey = { f -> deletedField = f }
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("missing_providers_banner").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("api_usage_transparency_card").performScrollTo().assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("toggle_secure_vault_button").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("assembly_key_input").performScrollTo().performTextInput("aai_personal_12345")
+        composeTestRule.onNodeWithTag("toggle_visibility_assembly_key").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("aai_personal_12345").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("save_assembly_key_button").performScrollTo().assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(ApiKeyField.ASSEMBLY_AI, savedField)
+        assertEquals("aai_personal_12345", savedValue)
+
+        // Delete button works and delegates cleanly
+        composeTestRule.onNodeWithTag("delete_assembly_key_button").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(ApiKeyField.ASSEMBLY_AI, deletedField)
+    }
+
+    @Test
+    fun `settings shows ready banner and Update Key label when user keys are configured`() {
+        composeTestRule.setContent {
+            NTRecapTheme {
+                SettingsScreen(
+                    currentSettings = ApiSettings(
+                        assemblyKey = "aai_user_saved",
+                        groqKey1 = "gsk_user_saved"
+                    ),
+                    diagnosticState = ProviderDiagnosticState(),
+                    onSaveSettings = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("providers_ready_banner").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("missing_providers_banner").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("toggle_secure_vault_button").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("save_assembly_key_button").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("delete_assembly_key_button").performScrollTo().assertIsEnabled()
     }
 }

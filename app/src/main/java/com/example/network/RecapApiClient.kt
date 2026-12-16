@@ -38,6 +38,46 @@ class RecapApiClient(
     companion object {
         const val NARA_PRIMARY_SPACE_URL = "https://ethanaung1-nara-tts.hf.space"
         const val NARA_MIRROR_SPACE_URL = "https://hugging-apps-nara-mini-v1-tts.hf.space"
+
+        private val BLOCKED_LOCAL_HOSTS = setOf("localhost", "127.0.0.1", "0.0.0.0", "::1", "10.0.2.2")
+
+        fun validateHttpsUrl(rawUrl: String): String {
+            val trimmed = rawUrl.trim().trimEnd('/')
+            require(trimmed.startsWith("https://", ignoreCase = true)) {
+                "လုံခြုံမှုအတွက် HTTPS Endpoint ကိုသာ အသုံးပြုခွင့်ရှိပါသည်။"
+            }
+            val parsed = runCatching { java.net.URI(trimmed) }.getOrNull()
+            val host = parsed?.host?.lowercase(Locale.US).orEmpty()
+            require(host.isNotBlank() && host !in BLOCKED_LOCAL_HOSTS) {
+                "Localhost သို့မဟုတ် မမှန်ကန်သော Server URL ကို ခွင့်မပြုပါ။"
+            }
+            return trimmed
+        }
+
+        fun redactSecrets(message: String?, vararg rawKeys: String): String {
+            var clean = message.orEmpty()
+            if (clean.isBlank()) return ""
+            for (k in rawKeys) {
+                val trimmed = k.trim()
+                if (trimmed.length >= 4) {
+                    clean = clean.replace(trimmed, "[REDACTED]")
+                }
+            }
+            clean = clean
+                .replace(Regex("""Bearer\s+[A-Za-z0-9._\-]+""", RegexOption.IGNORE_CASE), "Bearer [REDACTED]")
+                .replace(Regex("""gsk_[A-Za-z0-9_\-]{8,}"""), "[REDACTED]")
+                .replace(Regex("""hf_[A-Za-z0-9_\-]{8,}"""), "[REDACTED]")
+            return clean
+        }
+
+        private fun formatHttpProviderError(providerName: String, code: Int, detail: String, keyUsed: String): String {
+            val safeDetail = redactSecrets(detail, keyUsed).take(160)
+            return when (code) {
+                401, 403 -> "$providerName ($code): မိမိ၏ API Key မမှန်ကန်ပါ သို့မဟုတ် ခွင့်ပြုချက် မရှိပါ။"
+                429 -> "$providerName (429): မိမိ၏ API Quota / Rate Limit ပြည့်သွားပါသည်။"
+                else -> "$providerName ($code): $safeDetail"
+            }
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -45,36 +85,46 @@ class RecapApiClient(
     // -------------------------------------------------------------------------
     suspend fun testGroqConnection(apiKey: String): String = withContext(Dispatchers.IO) {
         val key = apiKey.trim()
-        if (key.isEmpty()) throw IllegalArgumentException("Groq API Key ထည့်သွင်းထားခြင်း မရှိပါ။")
+        if (key.isEmpty()) throw IllegalArgumentException("Groq ကိုယ်ပိုင် API Key ထည့်သွင်းထားခြင်း မရှိပါ။")
+        val url = validateHttpsUrl("https://api.groq.com/openai/v1/models")
         val req = Request.Builder()
-            .url("https://api.groq.com/openai/v1/models")
+            .url(url)
             .header("Authorization", "Bearer $key")
             .get()
             .build()
-        client.newCall(req).execute().use { resp ->
-            val raw = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                throw IllegalStateException("Groq (${resp.code}): ${extractErrorMsg(raw)}")
+        try {
+            client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException(formatHttpProviderError("Groq", resp.code, extractErrorMsg(raw, key), key))
+                }
+                val count = JSONObject(raw).optJSONArray("data")?.length() ?: 0
+                "ချိတ်ဆက်ပြီး • Valid ($count models)"
             }
-            val count = JSONObject(raw).optJSONArray("data")?.length() ?: 0
-            "ချိတ်ဆက်ပြီး ($count models)"
+        } catch (e: Exception) {
+            throw IllegalStateException(redactSecrets(e.message, key).ifBlank { "Groq ချိတ်ဆက်မှု မအောင်မြင်ပါ။" }, e)
         }
     }
 
     suspend fun testAssemblyAiConnection(apiKey: String): String = withContext(Dispatchers.IO) {
         val key = apiKey.trim()
-        if (key.isEmpty()) throw IllegalArgumentException("AssemblyAI API Key ထည့်သွင်းထားခြင်း မရှိပါ။")
+        if (key.isEmpty()) throw IllegalArgumentException("AssemblyAI ကိုယ်ပိုင် API Key ထည့်သွင်းထားခြင်း မရှိပါ။")
+        val url = validateHttpsUrl("https://api.assemblyai.com/v2/transcript?limit=1")
         val req = Request.Builder()
-            .url("https://api.assemblyai.com/v2/transcript?limit=1")
+            .url(url)
             .header("Authorization", key)
             .get()
             .build()
-        client.newCall(req).execute().use { resp ->
-            val raw = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                throw IllegalStateException("AssemblyAI (${resp.code}): ${extractErrorMsg(raw)}")
+        try {
+            client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException(formatHttpProviderError("AssemblyAI", resp.code, extractErrorMsg(raw, key), key))
+                }
+                "ချိတ်ဆက်ပြီး • Valid (အသင့်ဖြစ်သည်)"
             }
-            "ချိတ်ဆက်ပြီး (အသင့်ဖြစ်သည်)"
+        } catch (e: Exception) {
+            throw IllegalStateException(redactSecrets(e.message, key).ifBlank { "AssemblyAI ချိတ်ဆက်မှု မအောင်မြင်ပါ။" }, e)
         }
     }
 
@@ -82,19 +132,26 @@ class RecapApiClient(
         huggingFaceToken: String = "",
         baseUrlOverride: String = ""
     ): String = withContext(Dispatchers.IO) {
-        val baseUrl = baseUrlOverride.trim().trimEnd('/').ifBlank { NARA_PRIMARY_SPACE_URL }
+        val baseUrl = validateHttpsUrl(baseUrlOverride.trim().ifBlank { NARA_PRIMARY_SPACE_URL })
         val reqBuilder = Request.Builder()
             .url("$baseUrl/gradio_api/info")
             .get()
         if (huggingFaceToken.isNotBlank()) {
             reqBuilder.header("Authorization", "Bearer ${huggingFaceToken.trim()}")
         }
-        client.newCall(reqBuilder.build()).execute().use { resp ->
-            val raw = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful || !raw.contains("generate")) {
-                throw IllegalStateException("Nara Mini v1 Endpoint (${resp.code}) မရနိုင်ပါ။")
+        try {
+            client.newCall(reqBuilder.build()).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful || !raw.contains("generate")) {
+                    throw IllegalStateException("Nara Mini v1 Endpoint (${resp.code}) မရနိုင်ပါ။")
+                }
+                "ချိတ်ဆက်ပြီး • Valid ($NARA_MINI_MODEL_ID)"
             }
-            "ချိတ်ဆက်ပြီး ($NARA_MINI_MODEL_ID)"
+        } catch (e: Exception) {
+            throw IllegalStateException(
+                redactSecrets(e.message, huggingFaceToken).ifBlank { "Nara Mini v1 ချိတ်ဆက်၍ မရပါ။" },
+                e
+            )
         }
     }
 
@@ -108,12 +165,12 @@ class RecapApiClient(
     ): List<TranscriptSegment> = withContext(Dispatchers.IO) {
         val key = apiKey.trim()
         if (key.isEmpty()) {
-            throw IllegalStateException("AssemblyAI API Key မရှိသေးပါ။ Backend Secrets (.env) တွင် ထည့်သွင်းပါ။")
+            throw IllegalStateException("AssemblyAI ကိုယ်ပိုင် API Key မထည့်ရသေးပါ။ Settings တွင် ထည့်သွင်းပါ။")
         }
 
         onStatus("AssemblyAI သို့ အသံဖိုင် (${audioFile.length() / 1024} KB) ပေးပို့နေသည်...")
         val uploadReq = Request.Builder()
-            .url("https://api.assemblyai.com/v2/upload")
+            .url(validateHttpsUrl("https://api.assemblyai.com/v2/upload"))
             .header("Authorization", key)
             .post(audioFile.asRequestBody("application/octet-stream".toMediaType()))
             .build()
@@ -121,7 +178,7 @@ class RecapApiClient(
         val uploadUrl = client.newCall(uploadReq).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
-                throw IllegalStateException("AssemblyAI Upload မအောင်မြင်ပါ (${resp.code}): ${extractErrorMsg(raw)}")
+                throw IllegalStateException(formatHttpProviderError("AssemblyAI Upload", resp.code, extractErrorMsg(raw, key), key))
             }
             JSONObject(raw).getString("upload_url")
         }
@@ -141,7 +198,7 @@ class RecapApiClient(
         val transcriptId = client.newCall(createReq).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
-                throw IllegalStateException("AssemblyAI Transcript မအောင်မြင်ပါ (${resp.code}): ${extractErrorMsg(raw)}")
+                throw IllegalStateException(formatHttpProviderError("AssemblyAI Transcript", resp.code, extractErrorMsg(raw, key), key))
             }
             JSONObject(raw).getString("id")
         }
@@ -157,7 +214,7 @@ class RecapApiClient(
             val statusObj = client.newCall(pollReq).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    throw IllegalStateException("AssemblyAI Poll အမှား (${resp.code}): ${extractErrorMsg(raw)}")
+                    throw IllegalStateException(formatHttpProviderError("AssemblyAI Poll", resp.code, extractErrorMsg(raw, key), key))
                 }
                 JSONObject(raw)
             }
@@ -476,7 +533,7 @@ class RecapApiClient(
             client.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    throw IllegalStateException("Groq LLM (${resp.code}): ${extractErrorMsg(raw)}")
+                    throw IllegalStateException(formatHttpProviderError("Groq LLM", resp.code, extractErrorMsg(raw, apiKey), apiKey))
                 }
                 JSONObject(raw)
                     .getJSONArray("choices")
@@ -616,7 +673,7 @@ class RecapApiClient(
 
         val preset = NaraVoicePreset.forGender(gender)
         val clampedSpeed = speakingSpeed.coerceIn(0.75f, 1.35f)
-        val primaryBase = baseUrlOverride.trim().trimEnd('/').ifBlank { NARA_PRIMARY_SPACE_URL }
+        val primaryBase = validateHttpsUrl(baseUrlOverride.trim().ifBlank { NARA_PRIMARY_SPACE_URL })
 
         val candidateEndpoints = buildList {
             // Primary: YeeNyunn/nara-mini-v1 Gradio /generate_full (supports voice, normalize_numbers, and speed)
@@ -685,7 +742,7 @@ class RecapApiClient(
         val eventId = client.newCall(postReqBuilder.build()).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
-                throw IllegalStateException("Nara Mini v1 HTTP ${resp.code}: ${extractErrorMsg(raw)}")
+                throw IllegalStateException("Nara Mini v1 HTTP ${resp.code}: ${extractErrorMsg(raw, huggingFaceToken)}")
             }
             JSONObject(raw).optString("event_id", "").ifBlank {
                 throw IllegalStateException("Nara Mini v1 event_id ပြန်မရရှိပါ။")
@@ -702,12 +759,12 @@ class RecapApiClient(
         val sseBody = client.newCall(sseReqBuilder.build()).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
-                throw IllegalStateException("Nara Mini v1 Stream HTTP ${resp.code}: ${extractErrorMsg(raw)}")
+                throw IllegalStateException("Nara Mini v1 Stream HTTP ${resp.code}: ${extractErrorMsg(raw, huggingFaceToken)}")
             }
             raw
         }
 
-        val audioUrl = parseGradioSseAudioUrl(sseBody, baseUrl)
+        val audioUrl = validateHttpsUrl(parseGradioSseAudioUrl(sseBody, baseUrl))
         val dlReqBuilder = Request.Builder().url(audioUrl).get()
         if (huggingFaceToken.isNotBlank()) {
             dlReqBuilder.header("Authorization", "Bearer ${huggingFaceToken.trim()}")
@@ -803,8 +860,8 @@ class RecapApiClient(
         return null
     }
 
-    private fun extractErrorMsg(raw: String): String {
-        return try {
+    private fun extractErrorMsg(raw: String, vararg keysToMask: String): String {
+        val extracted = try {
             val json = JSONObject(raw)
             json.optJSONObject("error")?.optString("message")
                 ?: json.optString("detail").takeIf { it.isNotBlank() }
@@ -813,5 +870,6 @@ class RecapApiClient(
         } catch (_: Exception) {
             raw.take(180)
         }
+        return redactSecrets(extracted, *keysToMask)
     }
 }

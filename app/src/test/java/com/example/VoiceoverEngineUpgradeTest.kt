@@ -1,6 +1,9 @@
 package com.example
 
+import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.net.Uri
+import androidx.test.core.app.ApplicationProvider
 import com.example.audio.DialogueSelector
 import com.example.audio.InvalidVoiceInputException
 import com.example.audio.LanguageAndVoiceRouter
@@ -10,8 +13,10 @@ import com.example.audio.VoiceoverRouter
 import com.example.data.RecapJobEntity
 import com.example.data.RecapJobRepository
 import com.example.data.SecureKeyCrypto
+import com.example.data.SettingsRepository
 import com.example.media.GlVideoRenderer
 import com.example.media.VideoProcessor
+import com.example.model.ApiKeyField
 import com.example.model.ApiSettings
 import com.example.model.DetectedLanguage
 import com.example.model.NARA_MINI_MODEL_ID
@@ -26,6 +31,7 @@ import com.example.model.VoiceEngine
 import com.example.model.VoiceGender
 import com.example.model.WordTimestamp
 import com.example.network.RecapApiClient
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -593,5 +599,118 @@ class VoiceoverEngineUpgradeTest {
         assertEquals("ငါအိမ်ပြန်တော့မယ်။", client.sanitizeBurmeseOutput("[Speaker B] ငါအိမ်ပြန်တော့မယ်။"))
         assertEquals("သတိထားပါ။", client.sanitizeBurmeseOutput("A: **သတိထားပါ။**"))
         assertEquals("အခုချက်ချင်းလာပါ။", client.sanitizeBurmeseOutput("ဇာတ်ကောင် B: အခုချက်ချင်းလာပါ။"))
+    }
+
+    @Test
+    fun `personal api key lifecycle supports save update delete and blocks reuse after deletion`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = SettingsRepository(context)
+        repo.deleteAllApiKeys()
+
+        val initial = repo.apiSettingsFlow.first()
+        assertEquals(listOf("AssemblyAI", "Groq"), initial.missingRequiredProviders())
+        assertEquals("", repo.resolveBackendCredentials(initial).assemblyAiKey)
+
+        // Save User A personal keys
+        repo.saveSingleApiKey(ApiKeyField.ASSEMBLY_AI, "aai_userA_first_secret")
+        repo.saveSingleApiKey(ApiKeyField.GROQ_PRIMARY, "gsk_userA_first_secret")
+        val afterSave = repo.apiSettingsFlow.first()
+        assertTrue(afterSave.hasAllRequiredKeys())
+        assertEquals("aai_userA_first_secret", repo.resolveBackendCredentials(afterSave).assemblyAiKey)
+        assertEquals("gsk_userA_first_secret", repo.resolveBackendCredentials(afterSave).groqPrimaryKey)
+
+        // Update AssemblyAI key
+        repo.saveSingleApiKey(ApiKeyField.ASSEMBLY_AI, "aai_userA_updated_secret")
+        val afterUpdate = repo.apiSettingsFlow.first()
+        assertEquals("aai_userA_updated_secret", repo.resolveBackendCredentials(afterUpdate).assemblyAiKey)
+
+        // Delete AssemblyAI key -> deleted key must NOT be reusable
+        repo.deleteApiKey(ApiKeyField.ASSEMBLY_AI)
+        val afterDelete = repo.apiSettingsFlow.first()
+        assertEquals("", afterDelete.assemblyKey)
+        assertEquals("", repo.resolveBackendCredentials(afterDelete).assemblyAiKey)
+        assertEquals(listOf("AssemblyAI"), afterDelete.missingRequiredProviders())
+
+        repo.deleteAllApiKeys()
+        val afterClearAll = repo.apiSettingsFlow.first()
+        assertFalse(afterClearAll.hasAllRequiredKeys())
+        assertEquals(listOf("AssemblyAI", "Groq"), afterClearAll.missingRequiredProviders())
+    }
+
+    @Test
+    fun `api key security rejects plaintext enforces https only and redacts secrets on 401 and 429`() = runTest {
+        // Unencrypted plaintext must never be decrypted/reused
+        assertEquals("", SecureKeyCrypto.decrypt("plain_api_key_without_encryption", "com.example"))
+
+        // Reject http / localhost / 127.0.0.1 URLs
+        for (badUrl in listOf("http://localhost:3000", "https://localhost:8443", "http://127.0.0.1:8080", "http://api.groq.com")) {
+            var threw = false
+            try {
+                RecapApiClient.validateHttpsUrl(badUrl)
+            } catch (_: IllegalArgumentException) {
+                threw = true
+            }
+            assertTrue("Expected non-HTTPS or localhost URL to be rejected: $badUrl", threw)
+        }
+        assertEquals("https://api.groq.com", RecapApiClient.validateHttpsUrl("https://api.groq.com/"))
+
+        // Error messages must redact user keys and Bearer tokens
+        val secretGroq = "gsk_user_secret_alpha_999"
+        val secretAsm = "aai_user_secret_beta_777"
+        val redacted = RecapApiClient.redactSecrets(
+            "Failed with Authorization Bearer $secretGroq and key=$secretAsm",
+            secretGroq,
+            secretAsm
+        )
+        assertFalse(redacted.contains(secretGroq))
+        assertFalse(redacted.contains(secretAsm))
+        assertTrue(redacted.contains("[REDACTED]"))
+
+        // HTTP 401 & 429 must fail cleanly in Burmese without leaking keys
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                val auth = req.header("Authorization").orEmpty()
+                val code = if (auth.contains("quota")) 429 else 401
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(code)
+                    .message("Error")
+                    .body("""{"error":{"message":"Rejected token $secretGroq"}}""".toResponseBody("application/json".toMediaType()))
+                    .build()
+            })
+            .build()
+        val api = RecapApiClient(client = client)
+
+        var err401 = ""
+        try {
+            api.testGroqConnection(secretGroq)
+        } catch (e: Exception) {
+            err401 = e.message.orEmpty()
+        }
+        assertFalse(err401.contains(secretGroq))
+        assertTrue(err401.contains("401"))
+
+        var err429 = ""
+        try {
+            api.testGroqConnection("gsk_quota_exceeded_key")
+        } catch (e: Exception) {
+            err429 = e.message.orEmpty()
+        }
+        assertFalse(err429.contains("gsk_quota_exceeded_key"))
+        assertTrue(err429.contains("429"))
+    }
+
+    @Test
+    fun `apk embeds zero developer api keys and disables android allowBackup`() {
+        val fieldNames = BuildConfig::class.java.fields.map { it.name }.toSet()
+        assertFalse("Developer GROQ_API_KEY must not be embedded in BuildConfig", fieldNames.contains("GROQ_API_KEY"))
+        assertFalse("Developer ASSEMBLYAI_API_KEY must not be embedded in BuildConfig", fieldNames.contains("ASSEMBLYAI_API_KEY"))
+        assertFalse("Developer HUGGINGFACE_TOKEN must not be embedded in BuildConfig", fieldNames.contains("HUGGINGFACE_TOKEN"))
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val allowBackupEnabled = (context.applicationInfo.flags and ApplicationInfo.FLAG_ALLOW_BACKUP) != 0
+        assertFalse("android:allowBackup must be false to isolate user keys per phone", allowBackupEnabled)
     }
 }

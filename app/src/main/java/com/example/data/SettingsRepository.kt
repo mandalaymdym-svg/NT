@@ -2,14 +2,15 @@ package com.example.data
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.example.BuildConfig
 import com.example.model.APP_BRAND_NAME
+import com.example.model.ApiKeyField
 import com.example.model.ApiSettings
 import com.example.model.LlmEngine
 import com.example.model.SttEngine
@@ -18,6 +19,7 @@ import com.example.model.VideoAspectRatioOption
 import com.example.model.VideoQualityOption
 import com.example.model.VoiceEngine
 import com.example.model.VoiceGender
+import com.example.network.RecapApiClient
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -53,7 +55,7 @@ class SettingsRepository(private val context: Context) {
         val ORIGINAL_AUDIO_MIX = floatPreferencesKey("original_audio_mix")
     }
 
-    // Frontend UI state receives ONLY readiness booleans and user-editable preferences — never env API keys!
+    // Per-device user credentials ONLY — zero developer or build-time shared API keys are ever read or embedded.
     val apiSettingsFlow: Flow<ApiSettings> = context.studioDataStore.data.map { prefs ->
         val gender = prefs[Keys.VOICE_GENDER]?.let { runCatching { VoiceGender.valueOf(it) }.getOrNull() }
             ?: VoiceGender.FEMALE
@@ -64,17 +66,14 @@ class SettingsRepository(private val context: Context) {
         val quality = prefs[Keys.VIDEO_QUALITY]?.let { runCatching { VideoQualityOption.valueOf(it) }.getOrNull() }
             ?: VideoQualityOption.FHD_1080P
 
-        val envGroq = readBuildConfigValue("GROQ_API_KEY")
-        val envAssembly = readBuildConfigValue("ASSEMBLYAI_API_KEY")
-
         val storedGroq1 = SecureKeyCrypto.decrypt(prefs[Keys.GROQ_KEY_1_ENC], pkg)
         val storedGroq2 = SecureKeyCrypto.decrypt(prefs[Keys.GROQ_KEY_2_ENC], pkg)
         val storedAsm = SecureKeyCrypto.decrypt(prefs[Keys.ASSEMBLY_KEY_ENC], pkg)
         val storedHf = SecureKeyCrypto.decrypt(prefs[Keys.HF_TOKEN_ENC], pkg)
 
         ApiSettings(
-            hasEnvAssemblyKey = envAssembly.isNotBlank(),
-            hasEnvGroqKey = envGroq.isNotBlank(),
+            hasEnvAssemblyKey = false,
+            hasEnvGroqKey = false,
             groqKey1 = storedGroq1,
             groqKey2 = storedGroq2,
             assemblyKey = storedAsm,
@@ -98,38 +97,30 @@ class SettingsRepository(private val context: Context) {
     val savedAudioMixFlow: Flow<Float?> = context.studioDataStore.data.map { it[Keys.ORIGINAL_AUDIO_MIX] }
 
     /**
-     * Resolves backend credentials strictly on the processing layer from environment Secrets (BuildConfig)
-     * first, falling back to AndroidKeyStore-encrypted user entries if env secrets are unset.
-     * Env secrets are never pushed into frontend UI state.
+     * Resolves stateless per-request credentials strictly from this device's encrypted personal user vault.
+     * Never injects hardcoded or build-time developer keys into shared APKs.
      */
     fun resolveBackendCredentials(settings: ApiSettings): ResolvedBackendCredentials {
-        val envAssembly = readBuildConfigValue("ASSEMBLYAI_API_KEY")
-        val envGroq = readBuildConfigValue("GROQ_API_KEY")
-        val envHf = readBuildConfigValue("HUGGINGFACE_TOKEN")
-        val envNaraUrl = readBuildConfigValue("NARA_TTS_BASE_URL")
-
-        val assembly = envAssembly.ifBlank { settings.assemblyKey.trim() }
-        val groqPrimary = envGroq.ifBlank { settings.activeGroqKey() }
+        val assembly = settings.assemblyKey.trim()
+        val groqPrimary = settings.activeGroqKey()
         val groqBackup = settings.backupGroqKey()
-            ?: settings.groqKey1.trim().takeIf { it.isNotBlank() && it != groqPrimary }
-            ?: settings.groqKey2.trim().takeIf { it.isNotBlank() && it != groqPrimary }
-        val hf = envHf.ifBlank { settings.huggingFaceToken.trim() }
+        val hf = settings.huggingFaceToken.trim()
 
         return ResolvedBackendCredentials(
             assemblyAiKey = assembly,
             groqPrimaryKey = groqPrimary,
             groqBackupKey = groqBackup,
             huggingFaceToken = hf,
-            naraBaseUrlOverride = envNaraUrl
+            naraBaseUrlOverride = RecapApiClient.NARA_PRIMARY_SPACE_URL
         )
     }
 
     suspend fun saveApiSettings(settings: ApiSettings) {
         context.studioDataStore.edit { prefs ->
-            prefs[Keys.GROQ_KEY_1_ENC] = SecureKeyCrypto.encrypt(settings.groqKey1, pkg)
-            prefs[Keys.GROQ_KEY_2_ENC] = SecureKeyCrypto.encrypt(settings.groqKey2, pkg)
-            prefs[Keys.ASSEMBLY_KEY_ENC] = SecureKeyCrypto.encrypt(settings.assemblyKey, pkg)
-            prefs[Keys.HF_TOKEN_ENC] = SecureKeyCrypto.encrypt(settings.huggingFaceToken, pkg)
+            writeOrRemoveEncryptedKey(prefs, Keys.GROQ_KEY_1_ENC, settings.groqKey1)
+            writeOrRemoveEncryptedKey(prefs, Keys.GROQ_KEY_2_ENC, settings.groqKey2)
+            writeOrRemoveEncryptedKey(prefs, Keys.ASSEMBLY_KEY_ENC, settings.assemblyKey)
+            writeOrRemoveEncryptedKey(prefs, Keys.HF_TOKEN_ENC, settings.huggingFaceToken)
             prefs[Keys.VOICE_GENDER] = settings.voiceGender.name
             prefs[Keys.SPEAKING_SPEED] = settings.speakingSpeed.coerceIn(0.75f, 1.35f)
             prefs[Keys.VOICE_VOLUME] = settings.voiceVolume.coerceIn(0f, 1f)
@@ -142,6 +133,53 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
+    suspend fun saveSingleApiKey(field: ApiKeyField, rawValue: String) {
+        val prefKey = prefKeyFor(field)
+        context.studioDataStore.edit { prefs ->
+            writeOrRemoveEncryptedKey(prefs, prefKey, rawValue)
+        }
+    }
+
+    suspend fun deleteApiKey(field: ApiKeyField) {
+        val prefKey = prefKeyFor(field)
+        context.studioDataStore.edit { prefs ->
+            prefs.remove(prefKey)
+        }
+    }
+
+    suspend fun deleteAllApiKeys() {
+        context.studioDataStore.edit { prefs ->
+            prefs.remove(Keys.ASSEMBLY_KEY_ENC)
+            prefs.remove(Keys.GROQ_KEY_1_ENC)
+            prefs.remove(Keys.GROQ_KEY_2_ENC)
+            prefs.remove(Keys.HF_TOKEN_ENC)
+        }
+    }
+
+    private fun prefKeyFor(field: ApiKeyField): Preferences.Key<String> = when (field) {
+        ApiKeyField.ASSEMBLY_AI -> Keys.ASSEMBLY_KEY_ENC
+        ApiKeyField.GROQ_PRIMARY -> Keys.GROQ_KEY_1_ENC
+        ApiKeyField.GROQ_BACKUP -> Keys.GROQ_KEY_2_ENC
+        ApiKeyField.HUGGING_FACE -> Keys.HF_TOKEN_ENC
+    }
+
+    private fun writeOrRemoveEncryptedKey(
+        prefs: MutablePreferences,
+        key: Preferences.Key<String>,
+        rawValue: String
+    ) {
+        val trimmed = rawValue.trim()
+        if (trimmed.isEmpty()) {
+            prefs.remove(key)
+            return
+        }
+        val encrypted = SecureKeyCrypto.encrypt(trimmed, pkg)
+        if (encrypted.isBlank()) {
+            throw IllegalStateException("AndroidKeyStore ဖြင့် API Key ကုဒ်ဝှက်သိမ်းဆည်း၍ မရပါ။")
+        }
+        prefs[key] = encrypted
+    }
+
     suspend fun saveBrandingDefaults(watermarkName: String, audioMix: Float? = null) {
         context.studioDataStore.edit { prefs ->
             prefs[Keys.WATERMARK_NAME] = watermarkName.ifBlank { APP_BRAND_NAME }
@@ -149,13 +187,5 @@ class SettingsRepository(private val context: Context) {
                 prefs[Keys.ORIGINAL_AUDIO_MIX] = audioMix.coerceIn(0f, 0.5f)
             }
         }
-    }
-
-    private fun readBuildConfigValue(fieldName: String): String {
-        return runCatching {
-            val field = BuildConfig::class.java.getField(fieldName)
-            val v = field.get(null) as? String
-            v?.takeIf { it.isNotBlank() && !it.startsWith("MY_") }.orEmpty()
-        }.getOrDefault("")
     }
 }

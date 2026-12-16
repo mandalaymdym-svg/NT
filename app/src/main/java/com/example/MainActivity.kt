@@ -222,7 +222,10 @@ class MainActivity : ComponentActivity() {
                                 onSaveSettings = { updated ->
                                     studioViewModel.saveApiSettings(updated, "ပြင်ဆင်ချက်များကို သိမ်းဆည်းပြီးပါပြီ")
                                 },
-                                onTestConnections = studioViewModel::testProviderConnections
+                                onTestConnections = studioViewModel::testProviderConnections,
+                                onSaveSingleKey = studioViewModel::saveSingleApiKey,
+                                onDeleteApiKey = studioViewModel::deleteApiKey,
+                                onTestSingleProvider = studioViewModel::testSingleProviderConnection
                             )
                         }
                     }

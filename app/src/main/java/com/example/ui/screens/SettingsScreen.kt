@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -23,12 +24,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -38,6 +45,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -48,6 +56,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,7 +70,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.model.ApiKeyField
 import com.example.model.ApiSettings
 import com.example.model.ProviderDiagnosticState
 import com.example.model.SubtitleFontFamily
@@ -87,13 +98,20 @@ fun SettingsScreen(
     currentSettings: ApiSettings,
     diagnosticState: ProviderDiagnosticState = ProviderDiagnosticState(),
     onSaveSettings: (ApiSettings) -> Unit,
-    onTestConnections: (ApiSettings) -> Unit = {}
+    onTestConnections: (ApiSettings) -> Unit = {},
+    onSaveSingleKey: (ApiKeyField, String) -> Unit = { _, _ -> },
+    onDeleteApiKey: (ApiKeyField) -> Unit = {},
+    onTestSingleProvider: (ApiKeyField, String) -> Unit = { _, _ -> }
 ) {
     var draft by remember(currentSettings) { mutableStateOf(currentSettings) }
     var showVaultInputs by remember { mutableStateOf(false) }
 
     LaunchedEffect(currentSettings) {
         draft = currentSettings
+    }
+
+    val missingProviders = remember(draft.assemblyKey, draft.groqKey1, draft.groqKey2) {
+        draft.missingRequiredProviders()
     }
 
     Scaffold(
@@ -117,7 +135,7 @@ fun SettingsScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "မြန်မာ Voiceover, Subtitle နှင့် Video Output ပြင်ဆင်ချက်များ",
+                        text = "မြန်မာ Voiceover, Subtitle, Video Output နှင့် ကိုယ်ပိုင် API Key ပြင်ဆင်ချက်များ",
                         style = MaterialTheme.typography.labelSmall,
                         color = SoftBlueText
                     )
@@ -410,7 +428,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 4. Secure Backend Readiness & Masked Keystore Vault (Never reveals plaintext API keys)
+            // 4. Personal API Key Management & Per-Device Encrypted Vault
             Card(
                 colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
                 shape = RoundedCornerShape(18.dp),
@@ -427,16 +445,73 @@ fun SettingsScreen(
                         Icon(Icons.Rounded.Lock, contentDescription = null, tint = NeonCyan)
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Backend ချိတ်ဆက်မှုနှင့် Secure Vault",
+                                text = "ကိုယ်ပိုင် API Key များနှင့် Secure Vault",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "API Key များကို AndroidKeyStore ဖြင့်သာ လုံခြုံစွာ သိမ်းဆည်းပါသည်",
+                                text = "အသုံးပြုသူတစ်ဦးချင်းစီ၏ Key များကို မိမိဖုန်း AndroidKeyStore (AES-256-GCM) ဖြင့်သာ သီးသန့်သိမ်းဆည်းပါသည်",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = SoftBlueText
                             )
+                        }
+                    }
+
+                    // Missing Provider Indicator vs Ready Banner
+                    if (missingProviders.isNotEmpty()) {
+                        Surface(
+                            color = AmberWarning.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("missing_providers_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.WarningAmber,
+                                    contentDescription = null,
+                                    tint = AmberWarning,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "လိုအပ်နေသော Provider များ: ${missingProviders.joinToString(", ")} • အောက်ပါ Secure Vault တွင် မိမိ၏ ကိုယ်ပိုင် API Key ထည့်သွင်းပြီးမှ စတင်နိုင်ပါမည်။",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    } else {
+                        Surface(
+                            color = EmeraldSuccess.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("providers_ready_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = EmeraldSuccess,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "လိုအပ်သော Provider များ (AssemblyAI နှင့် Groq) ကိုယ်ပိုင် Key ထည့်သွင်းပြီးပါပြီ။",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = EmeraldSuccess
+                                )
+                            }
                         }
                     }
 
@@ -444,27 +519,29 @@ fun SettingsScreen(
                         name = "AssemblyAI (STT)",
                         status = when {
                             diagnosticState.assemblyConnected != null -> diagnosticState.assemblyStatus
-                            draft.hasEnvAssemblyKey -> "Environment Secrets (.env) ချိတ်ဆက်ပြီး"
-                            draft.assemblyKey.isNotBlank() -> "Secure Vault ချိတ်ဆက်ပြီး"
-                            else -> "Secrets မထည့်ရသေးပါ"
+                            draft.assemblyKey.isNotBlank() -> "Configured (သိမ်းဆည်းပြီး)"
+                            else -> "Not Configured (Key မထည့်ရသေးပါ)"
                         },
-                        connected = diagnosticState.assemblyConnected ?: (draft.hasEnvAssemblyKey || draft.assemblyKey.isNotBlank()),
+                        connected = diagnosticState.assemblyConnected ?: draft.assemblyKey.isNotBlank(),
                         tag = "assembly_status"
                     )
                     ProviderStatusRow(
                         name = "Groq (မြန်မာ ဘာသာပြန်)",
                         status = when {
                             diagnosticState.groqConnected != null -> diagnosticState.groqStatus
-                            draft.hasEnvGroqKey -> "Environment Secrets (.env) ချိတ်ဆက်ပြီး"
-                            draft.activeGroqKey().isNotBlank() -> "Secure Vault ချိတ်ဆက်ပြီး"
-                            else -> "Secrets မထည့်ရသေးပါ"
+                            draft.activeGroqKey().isNotBlank() -> "Configured (သိမ်းဆည်းပြီး)"
+                            else -> "Not Configured (Key မထည့်ရသေးပါ)"
                         },
-                        connected = diagnosticState.groqConnected ?: (draft.hasEnvGroqKey || draft.activeGroqKey().isNotBlank()),
+                        connected = diagnosticState.groqConnected ?: draft.activeGroqKey().isNotBlank(),
                         tag = "groq_status"
                     )
                     ProviderStatusRow(
                         name = "Nara Mini v1 (မြန်မာ TTS)",
-                        status = diagnosticState.naraStatus,
+                        status = if (draft.huggingFaceToken.isNotBlank()) {
+                            "Key မလိုပါ (HF Token ထည့်ထားသည်) • ${diagnosticState.naraStatus}"
+                        } else {
+                            diagnosticState.naraStatus
+                        },
                         connected = diagnosticState.naraConnected ?: true,
                         tag = "nara_tts_status"
                     )
@@ -486,7 +563,7 @@ fun SettingsScreen(
                         } else {
                             Icon(Icons.Rounded.NetworkCheck, contentDescription = null, tint = NeonCyan)
                             Spacer(Modifier.width(8.dp))
-                            Text("ချိတ်ဆက်မှု စစ်ဆေးမည်", color = NeonCyan, fontWeight = FontWeight.Bold)
+                            Text("ချိတ်ဆက်မှု အားလုံး စစ်ဆေးမည်", color = NeonCyan, fontWeight = FontWeight.Bold)
                         }
                     }
 
@@ -501,44 +578,336 @@ fun SettingsScreen(
                             .height(48.dp)
                             .testTag("toggle_secure_vault_button")
                     ) {
+                        Icon(Icons.Rounded.Key, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
                         Text(
-                            text = if (showVaultInputs) "Secure Vault ပိတ်မည်" else "Secure Keystore Vault ပြင်ဆင်မည်",
-                            color = SoftBlueText
+                            text = if (showVaultInputs) "API Key စီမံခန့်ခွဲမှု ပိတ်မည်" else "ကိုယ်ပိုင် API Key များ ထည့်သွင်း / ပြင်ဆင်မည်",
+                            color = SoftBlueText,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
 
                     AnimatedVisibility(visible = showVaultInputs) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            MaskedSecretField(
-                                label = "AssemblyAI Secret (Masked)",
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            PersonalApiKeyManagerCard(
+                                title = "AssemblyAI API Key (Required)",
+                                helperNote = "အသံမှ စကားပြော စာသားနှင့် Speaker ခွဲခြားရန် လိုအပ်ပါသည်",
+                                label = "AssemblyAI Personal Key",
                                 value = draft.assemblyKey,
+                                isSavedOnDevice = currentSettings.assemblyKey.isNotBlank(),
+                                diagnosticConnected = diagnosticState.assemblyConnected,
+                                diagnosticMessage = diagnosticState.assemblyStatus,
                                 onValueChange = { draft = draft.copy(assemblyKey = it) },
-                                tag = "assembly_key_input"
+                                onSaveOrUpdate = { onSaveSingleKey(ApiKeyField.ASSEMBLY_AI, draft.assemblyKey) },
+                                onDelete = {
+                                    draft = draft.copy(assemblyKey = "")
+                                    onDeleteApiKey(ApiKeyField.ASSEMBLY_AI)
+                                },
+                                onTest = { onTestSingleProvider(ApiKeyField.ASSEMBLY_AI, draft.assemblyKey) },
+                                inputTag = "assembly_key_input",
+                                visibilityTag = "toggle_visibility_assembly_key",
+                                saveTag = "save_assembly_key_button",
+                                deleteTag = "delete_assembly_key_button",
+                                testTagName = "test_assembly_key_button"
                             )
-                            MaskedSecretField(
-                                label = "Groq Primary Secret (Masked)",
+
+                            PersonalApiKeyManagerCard(
+                                title = "Groq Primary API Key (Required)",
+                                helperNote = "သဘာဝကျသော မြန်မာ Unicode ဘာသာပြန်ရန် လိုအပ်ပါသည်",
+                                label = "Groq Primary Key",
                                 value = draft.groqKey1,
+                                isSavedOnDevice = currentSettings.groqKey1.isNotBlank(),
+                                diagnosticConnected = diagnosticState.groqConnected,
+                                diagnosticMessage = diagnosticState.groqStatus,
                                 onValueChange = { draft = draft.copy(groqKey1 = it) },
-                                tag = "groq_key_1_input"
+                                onSaveOrUpdate = { onSaveSingleKey(ApiKeyField.GROQ_PRIMARY, draft.groqKey1) },
+                                onDelete = {
+                                    draft = draft.copy(groqKey1 = "")
+                                    onDeleteApiKey(ApiKeyField.GROQ_PRIMARY)
+                                },
+                                onTest = { onTestSingleProvider(ApiKeyField.GROQ_PRIMARY, draft.groqKey1) },
+                                inputTag = "groq_key_1_input",
+                                visibilityTag = "toggle_visibility_groq_key_1",
+                                saveTag = "save_groq_key_1_button",
+                                deleteTag = "delete_groq_key_1_button",
+                                testTagName = "test_groq_key_1_button"
                             )
-                            MaskedSecretField(
-                                label = "Groq Backup Secret (Masked)",
+
+                            PersonalApiKeyManagerCard(
+                                title = "Groq Backup API Key (Optional)",
+                                helperNote = "Primary Key Rate Limit ပြည့်ပါက အလိုအလျောက် ပြောင်းသုံးနိုင်ရန်",
+                                label = "Groq Backup Key (Optional)",
                                 value = draft.groqKey2,
+                                isSavedOnDevice = currentSettings.groqKey2.isNotBlank(),
+                                diagnosticConnected = null,
+                                diagnosticMessage = if (currentSettings.groqKey2.isNotBlank()) "Backup Key သိမ်းဆည်းပြီး" else "Optional",
                                 onValueChange = { draft = draft.copy(groqKey2 = it) },
-                                tag = "groq_key_2_input"
+                                onSaveOrUpdate = { onSaveSingleKey(ApiKeyField.GROQ_BACKUP, draft.groqKey2) },
+                                onDelete = {
+                                    draft = draft.copy(groqKey2 = "")
+                                    onDeleteApiKey(ApiKeyField.GROQ_BACKUP)
+                                },
+                                onTest = { onTestSingleProvider(ApiKeyField.GROQ_BACKUP, draft.groqKey2) },
+                                inputTag = "groq_key_2_input",
+                                visibilityTag = "toggle_visibility_groq_key_2",
+                                saveTag = "save_groq_key_2_button",
+                                deleteTag = "delete_groq_key_2_button",
+                                testTagName = "test_groq_key_2_button"
                             )
-                            MaskedSecretField(
-                                label = "Hugging Face Token (Optional - Masked)",
+
+                            PersonalApiKeyManagerCard(
+                                title = "Hugging Face Token (Optional — Nara Mini v1)",
+                                helperNote = "Nara Mini v1 (YeeNyunn/nara-mini-v1) သည် Public Space ဖြင့် API Key မလိုဘဲ အလုပ်လုပ်ပါသည်။ Private/Rate-limit ရှောင်လိုမှသာ Optional အနေဖြင့် ထည့်ပါ။",
+                                label = "Hugging Face Token (Optional)",
                                 value = draft.huggingFaceToken,
+                                isSavedOnDevice = currentSettings.huggingFaceToken.isNotBlank(),
+                                diagnosticConnected = diagnosticState.naraConnected,
+                                diagnosticMessage = diagnosticState.naraStatus,
                                 onValueChange = { draft = draft.copy(huggingFaceToken = it) },
-                                tag = "hf_token_input"
+                                onSaveOrUpdate = { onSaveSingleKey(ApiKeyField.HUGGING_FACE, draft.huggingFaceToken) },
+                                onDelete = {
+                                    draft = draft.copy(huggingFaceToken = "")
+                                    onDeleteApiKey(ApiKeyField.HUGGING_FACE)
+                                },
+                                onTest = { onTestSingleProvider(ApiKeyField.HUGGING_FACE, draft.huggingFaceToken) },
+                                inputTag = "hf_token_input",
+                                visibilityTag = "toggle_visibility_hf_token",
+                                saveTag = "save_hf_token_button",
+                                deleteTag = "delete_hf_token_button",
+                                testTagName = "test_hf_token_button",
+                                allowTestWhenEmpty = true
                             )
                         }
                     }
                 }
             }
 
+            // 5. API Usage & Billing Transparency Card
+            Card(
+                colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(1.dp, OutlineCyanGlow),
+                modifier = Modifier.testTag("api_usage_transparency_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Rounded.Info, contentDescription = null, tint = NeonCyan)
+                        Text(
+                            text = "API အသုံးပြုမှုနှင့် ကုန်ကျစရိတ် ပွင့်လင်းမြင်သာမှု",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Text(
+                        text = "• အသုံးပြုသူတစ်ဦးချင်းစီ၏ API Key များကို မိမိဖုန်းထဲတွင်သာ AndroidKeyStore AES-256-GCM ဖြင့် သိမ်းဆည်းပြီး AI Request တစ်ခုချင်းစီအတွက်သာ တိုက်ရိုက်ပေးပို့ပါသည်။ (Developer Key သို့မဟုတ် Shared Key လုံးဝမပါဝင်ပါ)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SoftBlueText
+                    )
+                    Text(
+                        text = "• AssemblyAI နှင့် Groq ၏ API Quota နှင့် Billing / ကုန်ကျစရိတ်အားလုံးသည် သက်ဆိုင်ရာ User ၏ ကိုယ်ပိုင် Provider Account နှင့်သာ သက်ဆိုင်ပါသည်။",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SoftBlueText
+                    )
+                    Text(
+                        text = "• Free Tier ရရှိမှုသည် Provider တစ်ခုချင်းစီ၏ မူဝါဒအပေါ် မူတည်၍ အမြဲတမ်း အခမဲ့ဖြစ်မည်ဟု အာမမခံပါ — Quota ပြည့်ပါက Paid Upgrade သို့ အလိုအလျောက် ပြောင်းလဲခြင်း လုံးဝမရှိဘဲ လုပ်ငန်းစဉ်ကို ရပ်တန့်ဖော်ပြပေးပါမည်။",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SoftBlueText
+                    )
+                }
+            }
+
             Spacer(Modifier.height(14.dp))
+        }
+    }
+}
+
+@Composable
+private fun PersonalApiKeyManagerCard(
+    title: String,
+    helperNote: String,
+    label: String,
+    value: String,
+    isSavedOnDevice: Boolean,
+    diagnosticConnected: Boolean?,
+    diagnosticMessage: String,
+    onValueChange: (String) -> Unit,
+    onSaveOrUpdate: () -> Unit,
+    onDelete: () -> Unit,
+    onTest: () -> Unit,
+    inputTag: String,
+    visibilityTag: String,
+    saveTag: String,
+    deleteTag: String,
+    testTagName: String,
+    allowTestWhenEmpty: Boolean = false
+) {
+    var keyVisible by remember { mutableStateOf(false) }
+
+    Surface(
+        color = DarkBlueCard,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, OutlineCyanGlow.copy(alpha = 0.65f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                val badgeColor = when {
+                    diagnosticConnected == false -> ErrorCrimson
+                    isSavedOnDevice -> EmeraldSuccess
+                    else -> AmberWarning
+                }
+                Text(
+                    text = when {
+                        diagnosticConnected == true -> "Valid"
+                        diagnosticConnected == false -> "Invalid"
+                        isSavedOnDevice -> "Configured"
+                        else -> "Not Configured"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = badgeColor
+                )
+            }
+
+            Text(
+                text = helperNote,
+                style = MaterialTheme.typography.labelSmall,
+                color = SoftBlueText
+            )
+
+            OutlinedTextField(
+                value = value,
+                onValueChange = onValueChange,
+                label = { Text(label) },
+                singleLine = true,
+                visualTransformation = if (keyVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(
+                        onClick = { keyVisible = !keyVisible },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag(visibilityTag)
+                    ) {
+                        Icon(
+                            imageVector = if (keyVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            contentDescription = if (keyVisible) "API Key ဖုံးကွယ်ရန်" else "API Key ကြည့်ရန်",
+                            tint = NeonCyan
+                        )
+                    }
+                },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = NeonCyan,
+                    unfocusedBorderColor = OutlineCyanGlow,
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White,
+                    focusedLabelColor = NeonCyan,
+                    unfocusedLabelColor = SoftBlueText
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag(inputTag),
+                shape = RoundedCornerShape(12.dp)
+            )
+
+            if (diagnosticMessage.isNotBlank()) {
+                Text(
+                    text = diagnosticMessage,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = when (diagnosticConnected) {
+                        true -> EmeraldSuccess
+                        false -> ErrorCrimson
+                        null -> SoftBlueText
+                    }
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = onSaveOrUpdate,
+                    enabled = value.isNotBlank(),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
+                    modifier = Modifier
+                        .weight(1.2f)
+                        .height(48.dp)
+                        .testTag(saveTag)
+                ) {
+                    Text(
+                        text = if (isSavedOnDevice) "Update Key" else "Save Key",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onTest,
+                    enabled = allowTestWhenEmpty || value.isNotBlank(),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .weight(0.9f)
+                        .height(48.dp)
+                        .testTag(testTagName)
+                ) {
+                    Text(
+                        text = "Test",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = NeonCyan
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onDelete,
+                    enabled = isSavedOnDevice || value.isNotBlank(),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, ErrorCrimson.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .weight(0.9f)
+                        .height(48.dp)
+                        .testTag(deleteTag)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = "API Key ဖျက်ရန်",
+                        tint = ErrorCrimson,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "ဖျက်မည်",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ErrorCrimson
+                    )
+                }
+            }
         }
     }
 }
@@ -580,32 +949,4 @@ private fun ProviderStatusRow(
             color = iconColor
         )
     }
-}
-
-@Composable
-private fun MaskedSecretField(
-    label: String,
-    value: String,
-    onValueChange: (String) -> Unit,
-    tag: String
-) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        label = { Text(label) },
-        singleLine = true,
-        visualTransformation = PasswordVisualTransformation(),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = NeonCyan,
-            unfocusedBorderColor = OutlineCyanGlow,
-            focusedTextColor = Color.White,
-            unfocusedTextColor = Color.White,
-            focusedLabelColor = NeonCyan,
-            unfocusedLabelColor = SoftBlueText
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag(tag),
-        shape = RoundedCornerShape(12.dp)
-    )
 }
