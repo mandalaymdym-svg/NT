@@ -13,8 +13,8 @@ enum class LlmEngine(val label: String) {
 }
 
 enum class VoiceEngine(val label: String) {
-    ELEVENLABS("ElevenLabs (25yo Female)"),
-    EDGE_TTS_UNIVERSAL("Edge TTS Universal (Myanmar Female)")
+    ELEVENLABS("ElevenLabs (Su • Burmese Female)"),
+    EDGE_TTS_UNIVERSAL("Edge TTS Universal (Nilar • Myanmar Female)")
 }
 
 data class ApiSettings(

@@ -229,7 +229,7 @@ fun SettingsScreen(
             // 3. ElevenLabs API Keys (2 slots)
             ApiProviderCard(
                 title = "ElevenLabs Keys (2 Keys)",
-                subtitle = "Voiceover: Mature Female (Age 25) single voice profile",
+                subtitle = "Voiceover: Su (Burmese Female • eleven_v3)",
                 icon = Icons.Rounded.RecordVoiceOver,
                 isConfigured = draft.elevenLabsKey1.isNotBlank() || draft.elevenLabsKey2.isNotBlank(),
                 getKeyUrl = "https://elevenlabs.io/app/settings/api-keys",

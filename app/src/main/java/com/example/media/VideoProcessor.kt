@@ -277,6 +277,7 @@ object VideoProcessor {
         val totalSamples = max(sampleRate, ((durationMs * sampleRate) / 1000L).toInt())
         val timeline = ShortArray(totalSamples)
         val voiceTimeline = IntArray(totalSamples)
+        var prevEndSample = 0
 
         for (i in segments.indices) {
             val seg = segments[i]
@@ -290,31 +291,49 @@ object VideoProcessor {
                 targetSampleRate = sampleRate
             ) ?: continue
 
-            val trimmed = trimSilence(rawClip)
+            val trimmed = trimSilence(rawClip, threshold = 45)
             if (trimmed.isEmpty()) continue
 
-            val startSample = ((seg.startMs * sampleRate) / 1000L).toInt()
+            val desiredStart = ((seg.startMs * sampleRate) / 1000L).toInt()
                 .coerceIn(0, totalSamples - 1)
+            val startSample = max(
+                desiredStart,
+                if (prevEndSample > 0) prevEndSample + (sampleRate / 22) else 0
+            )
+            if (startSample >= totalSamples - (sampleRate / 10)) break
+
             val nextStartSample = if (i + 1 < segments.size) {
                 ((segments[i + 1].startMs * sampleRate) / 1000L).toInt()
             } else {
                 totalSamples
             }
-            val maxSlotEnd = min(totalSamples, max(startSample + sampleRate / 2, nextStartSample - (sampleRate / 25)))
-            val availableSamples = max(1, maxSlotEnd - startSample)
+            val nextSlotEnd = min(totalSamples, max(startSample + sampleRate / 2, nextStartSample - (sampleRate / 25)))
+            val availableToNext = max(1, nextSlotEnd - startSample)
+            val remainingSamples = max(1, totalSamples - startSample)
 
-            // Fit voiceover into slot without overflowing next segment while preserving natural female voice pitch
-            val fitted = if (trimmed.size > availableSamples) {
-                timeStretchToLength(trimmed, availableSamples, sampleRate)
+            // Cap normal compression to 1.20x so Burmese pronunciation stays crystal clear and natural
+            val gentleMinLen = (trimmed.size / 1.20).roundToInt()
+            val targetLen = min(remainingSamples, max(availableToNext, gentleMinLen))
+
+            val fitted = if (trimmed.size > targetLen && targetLen >= sampleRate / 5) {
+                timeStretchToLength(trimmed, targetLen, sampleRate)
             } else {
                 trimmed
             }
 
-            for (k in fitted.indices) {
+            // Apply gentle 6ms fade-in/out to prevent clicks between Burmese lines
+            val fadeSamples = min(fitted.size / 6, (sampleRate * 0.006).roundToInt())
+            val writeLen = min(fitted.size, totalSamples - startSample)
+            for (k in 0 until writeLen) {
                 val dst = startSample + k
-                if (dst >= totalSamples) break
-                voiceTimeline[dst] += fitted[k].toInt()
+                val env = when {
+                    fadeSamples > 0 && k < fadeSamples -> k.toFloat() / fadeSamples.toFloat()
+                    fadeSamples > 0 && k >= writeLen - fadeSamples -> (writeLen - 1 - k).toFloat() / fadeSamples.toFloat()
+                    else -> 1f
+                }.coerceIn(0f, 1f)
+                voiceTimeline[dst] += (fitted[k] * env).roundToInt()
             }
+            prevEndSample = startSample + writeLen
         }
 
         for (i in 0 until totalSamples) {
@@ -324,7 +343,7 @@ object VideoProcessor {
         timeline
     }
 
-    private fun trimSilence(samples: ShortArray, threshold: Int = 120): ShortArray {
+    private fun trimSilence(samples: ShortArray, threshold: Int = 45): ShortArray {
         var start = 0
         while (start < samples.size && abs(samples[start].toInt()) < threshold) {
             start++

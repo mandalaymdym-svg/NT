@@ -28,6 +28,8 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
+import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -50,6 +52,8 @@ class RecapApiClient {
 
     @Volatile
     private var edgeClockSkewSec: Long = 0L
+
+    private val cachedSuVoiceIdByKey = ConcurrentHashMap<String, String>()
 
     private val wsClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
@@ -557,8 +561,8 @@ class RecapApiClient {
             Video total duration: ${String.format(Locale.US, "%.1f", durationMs / 1000.0)} seconds.
 
             Task:
-            1. Translate ONLY the characters' actual spoken dialogue in each segment into natural, everyday spoken Burmese (နေ့စဉ်သုံး မြန်မာစကား). Ignore background song lyrics, sound effects ([Music], [Laughter], [Applause]), and narrator/subtitle tags — if a segment has no character spoken dialogue, set "burmese" to "".
-            2. Match the pacing/length of each Burmese dialogue line to the segment's duration_sec so a 25-year-old female voiceover speaker can deliver it smoothly within those exact seconds.
+            1. Translate ONLY the characters' actual spoken dialogue in each segment into natural, everyday spoken Burmese (နေ့စဉ်သုံး မြန်မာစကား). Use pure Myanmar Unicode script (write numbers or foreign words phonetically in Burmese where natural, with NO brackets like [Music] or sound tags). If a segment has no character spoken dialogue, set "burmese" to "".
+            2. Keep each Burmese dialogue line concise enough for the segment's duration_sec so a young Burmese female voiceover speaker can deliver it naturally without rushing.
             3. Write a curiosity-inducing, viral Burmese thumbnail_headline (5 to 9 Burmese words) summarizing the dramatic core event of the story for the top-center of a 9:16 TikTok cover.
             4. Write an engaging Burmese tiktok_caption (2-3 catchy lines) that boosts watch time and comments.
             5. Provide 10 relevant TikTok hashtags (mix of story-specific and Burmese/recap TikTok view-boosting tags, each starting with #).
@@ -657,26 +661,32 @@ class RecapApiClient {
     }
 
     // -------------------------------------------------------------------------
-    // 4. Voiceover Synthesis: ElevenLabs (eleven_v3 Burmese Auto-Detect, Mature 25yo Female)
+    // 4. Voiceover Synthesis: ElevenLabs ("Su" Burmese Female Voice + eleven_v3)
     // -------------------------------------------------------------------------
     suspend fun synthesizeElevenLabsVoiceover(
         text: String,
         apiKey: String,
         outputMp3File: File
     ) = withContext(Dispatchers.IO) {
-        // Mature 25-year-old warm female voice profile ("Sarah")
-        val matureFemaleVoiceId = "EXAVITQu4vr4xnSDxMaL"
         val key = apiKey.trim()
         val cleanText = text.trim()
+        if (cleanText.isEmpty()) {
+            throw IllegalStateException("Empty subtitle segment for ElevenLabs")
+        }
+
+        // Resolve ElevenLabs native Burmese female voice "Su" (fallback to EXAVITQu4vr4xnSDxMaL if unavailable)
+        val suVoiceId = resolveElevenLabsSuVoiceId(key)
+        val fallbackVoiceId = "EXAVITQu4vr4xnSDxMaL"
+        val voiceIdsToTry = listOf(suVoiceId, fallbackVoiceId).distinct()
 
         // eleven_v3 natively auto-detects Burmese from Unicode script and rejects explicit language_code='my'
-        val candidatePayloads = listOf(
+        val payloadTemplates = listOf(
             JSONObject().apply {
                 put("text", cleanText)
                 put("model_id", "eleven_v3")
                 put("voice_settings", JSONObject().apply {
                     put("stability", 0.5)
-                    put("similarity_boost", 0.75)
+                    put("similarity_boost", 0.78)
                 })
             },
             JSONObject().apply {
@@ -686,33 +696,146 @@ class RecapApiClient {
         )
 
         var lastError: Exception? = null
-        for (payload in candidatePayloads) {
-            val req = Request.Builder()
-                .url("https://api.elevenlabs.io/v1/text-to-speech/$matureFemaleVoiceId")
-                .header("xi-api-key", key)
-                .header("Accept", "audio/mpeg")
-                .post(payload.toString().toRequestBody("application/json".toMediaType()))
-                .build()
+        for (voiceId in voiceIdsToTry) {
+            for (payload in payloadTemplates) {
+                val req = Request.Builder()
+                    .url("https://api.elevenlabs.io/v1/text-to-speech/$voiceId")
+                    .header("xi-api-key", key)
+                    .header("Accept", "audio/mpeg")
+                    .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                    .build()
 
-            client.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) {
-                    val bytes = resp.body?.bytes()
-                        ?: throw IllegalStateException("ElevenLabs returned empty audio")
-                    if (bytes.isEmpty()) {
-                        throw IllegalStateException("ElevenLabs returned 0 bytes")
+                client.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val bytes = resp.body?.bytes()
+                            ?: throw IllegalStateException("ElevenLabs returned empty audio")
+                        if (bytes.isEmpty()) {
+                            throw IllegalStateException("ElevenLabs returned 0 bytes")
+                        }
+                        FileOutputStream(outputMp3File).use { it.write(bytes) }
+                        return@withContext
                     }
-                    FileOutputStream(outputMp3File).use { it.write(bytes) }
-                    return@withContext
-                }
-                val errBody = resp.body?.string().orEmpty()
-                lastError = IllegalStateException("ElevenLabs TTS error (${resp.code}): ${extractErrorMsg(errBody)}")
-                // Auth / quota errors should immediately trigger key #2 or Edge TTS fallback
-                if (resp.code == 401 || resp.code == 429) {
-                    throw lastError!!
+                    val errBody = resp.body?.string().orEmpty()
+                    lastError = IllegalStateException("ElevenLabs TTS error (${resp.code}): ${extractErrorMsg(errBody)}")
+                    // Auth / quota errors should immediately trigger key #2 or Edge TTS fallback
+                    if (resp.code == 401 || resp.code == 429) {
+                        throw lastError!!
+                    }
                 }
             }
         }
-        throw lastError ?: IllegalStateException("ElevenLabs eleven_v3 Burmese TTS failed")
+        throw lastError ?: IllegalStateException("ElevenLabs Su Burmese TTS failed")
+    }
+
+    private fun resolveElevenLabsSuVoiceId(apiKey: String): String {
+        cachedSuVoiceIdByKey[apiKey]?.let { return it }
+
+        // 1. Check user's own ElevenLabs Voices for "Su" or any Burmese female voice
+        runCatching {
+            val req = Request.Builder()
+                .url("https://api.elevenlabs.io/v1/voices")
+                .header("xi-api-key", apiKey)
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val raw = resp.body?.string().orEmpty()
+                    val arr = JSONObject(raw).optJSONArray("voices") ?: JSONArray()
+                    val best = pickBestSuVoice(arr)
+                    if (best != null) {
+                        cachedSuVoiceIdByKey[apiKey] = best.first
+                        return best.first
+                    }
+                }
+            }
+        }
+
+        // 2. Search ElevenLabs Shared Voice Library for Burmese voice "Su" and import to workspace
+        val searchUrls = listOf(
+            "https://api.elevenlabs.io/v1/shared-voices?search=Su&language=my&page_size=25",
+            "https://api.elevenlabs.io/v1/shared-voices?language=my&page_size=30",
+            "https://api.elevenlabs.io/v1/shared-voices?search=${URLEncoder.encode("Su", "UTF-8")}&page_size=25"
+        )
+        for (url in searchUrls) {
+            runCatching {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("xi-api-key", apiKey)
+                    .get()
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val raw = resp.body?.string().orEmpty()
+                        val arr = JSONObject(raw).optJSONArray("voices") ?: JSONArray()
+                        val best = pickBestSuVoice(arr)
+                        if (best != null) {
+                            val (voiceId, publicOwnerId) = best
+                            if (!publicOwnerId.isNullOrBlank()) {
+                                addSharedVoiceToAccount(apiKey, publicOwnerId, voiceId, "Su")
+                            }
+                            cachedSuVoiceIdByKey[apiKey] = voiceId
+                            return voiceId
+                        }
+                    }
+                }
+            }
+        }
+
+        return "EXAVITQu4vr4xnSDxMaL"
+    }
+
+    private fun pickBestSuVoice(arr: JSONArray): Pair<String, String?>? {
+        var bestScore = -1
+        var bestVoiceId: String? = null
+        var bestOwnerId: String? = null
+
+        for (i in 0 until arr.length()) {
+            val v = arr.optJSONObject(i) ?: continue
+            val vid = v.optString("voice_id", "").trim()
+            if (vid.isEmpty()) continue
+            val name = v.optString("name", "").trim()
+            val lowerName = name.lowercase(Locale.US)
+            val labels = v.optJSONObject("labels")
+            val lang = (v.optString("language", "") + " " + (labels?.optString("language", "") ?: "")).lowercase(Locale.US)
+            val gender = (v.optString("gender", "") + " " + (labels?.optString("gender", "") ?: "")).lowercase(Locale.US)
+            val desc = v.optString("description", "").lowercase(Locale.US)
+
+            val isBurmese = lang.contains("my") || lang.contains("burm") || lang.contains("myanmar") ||
+                desc.contains("burmese") || desc.contains("myanmar") || lowerName.contains("burmese")
+            val isSuExact = lowerName == "su" || lowerName.startsWith("su ") || lowerName.startsWith("su-") || lowerName.startsWith("su_")
+            val isFemale = gender.contains("female") || isSuExact
+
+            var score = 0
+            if (isSuExact && isBurmese) score += 100
+            else if (isSuExact) score += 60
+            else if (lowerName.contains("su") && isBurmese) score += 45
+            else if (isBurmese && isFemale) score += 30
+            else if (isBurmese) score += 15
+
+            if (score > bestScore && score >= 15) {
+                bestScore = score
+                bestVoiceId = vid
+                bestOwnerId = v.optString("public_owner_id", "").takeIf { it.isNotBlank() }
+            }
+        }
+        return bestVoiceId?.let { it to bestOwnerId }
+    }
+
+    private fun addSharedVoiceToAccount(
+        apiKey: String,
+        publicOwnerId: String,
+        voiceId: String,
+        newName: String
+    ) {
+        runCatching {
+            val payload = JSONObject().put("new_name", newName).toString()
+            val req = Request.Builder()
+                .url("https://api.elevenlabs.io/v1/voices/add/$publicOwnerId/$voiceId")
+                .header("xi-api-key", apiKey)
+                .post(payload.toRequestBody("application/json".toMediaType()))
+                .build()
+            client.newCall(req).execute().close()
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -790,8 +913,8 @@ class RecapApiClient {
             "X-Timestamp:$timestamp\r\n" +
             "Path:ssml\r\n\r\n" +
             "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='my-MM'>" +
-            "<voice name='my-MM-NilarNeural'>" +
-            "<prosody pitch='+0Hz' rate='+4%' volume='+0%'>$escapedText</prosody>" +
+            "<voice name='Microsoft Server Speech Text to Speech Voice (my-MM, NilarNeural)'>" +
+            "<prosody pitch='+0Hz' rate='+0%' volume='+0%'>$escapedText</prosody>" +
             "</voice></speak>"
 
         withTimeout(30_000L) {
