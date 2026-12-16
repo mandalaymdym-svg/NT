@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "NauntToe AI Movie Recap Studio"
+rootProject.name = "NT Recap"
 
 include(":app")

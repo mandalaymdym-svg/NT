@@ -13,9 +13,9 @@ import org.robolectric.annotation.Config
 class ExampleRobolectricTest {
 
     @Test
-    fun `read app name from context matches NauntToe AI Movie Recap Studio`() {
+    fun `read app name from context matches NT Recap`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val appName = context.getString(R.string.app_name)
-        assertEquals("NauntToe AI Movie Recap Studio", appName)
+        assertEquals("NT Recap", appName)
     }
 }

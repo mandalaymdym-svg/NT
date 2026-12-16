@@ -14,8 +14,9 @@ import com.example.model.DetectedLanguage
 import com.example.model.PipelineStepStatus
 import com.example.model.PipelineStepType
 import com.example.model.PipelineStepUi
-import com.example.model.ThumbnailFrameCandidate
 import com.example.model.TranscriptSegment
+import com.example.model.VideoAspectRatioOption
+import com.example.model.VideoQualityOption
 import kotlinx.coroutines.flow.Flow
 import org.json.JSONArray
 import org.json.JSONObject
@@ -23,6 +24,7 @@ import org.json.JSONObject
 @Entity(tableName = "recap_jobs")
 data class RecapJobEntity(
     @PrimaryKey val jobId: String,
+    val projectTitle: String = "",
     val videoUriString: String,
     val videoDisplayName: String,
     val videoDurationMs: Long,
@@ -32,23 +34,21 @@ data class RecapJobEntity(
     val currentStageOrdinal: Int = 0,
     val completedStagesMask: Int = 0,
     val progressFraction: Float = 0f,
-    val statusHeadline: String = "Ready",
+    val statusHeadline: String = "အသင့်ဖြစ်နေပါပြီ",
     val isRunning: Boolean = false,
     val isCompleted: Boolean = false,
     val errorMessage: String? = null,
     val extractedWavPath: String? = null,
     val segmentsJson: String = "[]",
-    val thumbnailHeadline: String = "",
-    val tiktokCaption: String = "",
-    val hashtagsJson: String = "[]",
-    val candidateFramesJson: String = "[]",
-    val selectedFrameIndex: Int = 0,
+    val aspectRatioName: String = VideoAspectRatioOption.ORIGINAL.name,
+    val qualityName: String = VideoQualityOption.FHD_1080P.name,
     val outputVideoPath: String? = null,
+    val outputWidth: Int = 0,
+    val outputHeight: Int = 0,
     val outputFileSizeBytes: Long = 0L,
     val outputDurationMs: Long = 0L,
-    val outputThumbnailPath: String? = null,
-    val voiceoverSummary: String = "",
-    val overlaySnapshotJson: String = "{}",
+    val voiceoverSummary: String = "Gemini TTS",
+    val savedVideoUri: String? = null,
     val updatedAtMs: Long = System.currentTimeMillis()
 )
 
@@ -56,6 +56,9 @@ data class RecapJobEntity(
 interface RecapJobDao {
     @Query("SELECT * FROM recap_jobs ORDER BY updatedAtMs DESC LIMIT 1")
     fun observeLatestJob(): Flow<RecapJobEntity?>
+
+    @Query("SELECT * FROM recap_jobs ORDER BY updatedAtMs DESC")
+    fun observeAllJobs(): Flow<List<RecapJobEntity>>
 
     @Query("SELECT * FROM recap_jobs WHERE jobId = :jobId LIMIT 1")
     suspend fun getJobById(jobId: String): RecapJobEntity?
@@ -66,11 +69,14 @@ interface RecapJobDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertJob(job: RecapJobEntity)
 
+    @Query("DELETE FROM recap_jobs WHERE jobId = :jobId")
+    suspend fun deleteJobById(jobId: String)
+
     @Query("DELETE FROM recap_jobs WHERE updatedAtMs < :cutoffMs AND isRunning = 0")
     suspend fun deleteExpiredJobs(cutoffMs: Long)
 }
 
-@Database(entities = [RecapJobEntity::class], version = 1, exportSchema = false)
+@Database(entities = [RecapJobEntity::class], version = 2, exportSchema = false)
 abstract class StudioDatabase : RoomDatabase() {
     abstract fun recapJobDao(): RecapJobDao
 
@@ -83,7 +89,7 @@ abstract class StudioDatabase : RoomDatabase() {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     StudioDatabase::class.java,
-                    "naunttoe_studio_jobs.db"
+                    "nt_recap_jobs.db"
                 ).fallbackToDestructiveMigration().build().also { INSTANCE = it }
             }
         }
@@ -92,6 +98,7 @@ abstract class StudioDatabase : RoomDatabase() {
 
 class RecapJobRepository(private val dao: RecapJobDao) {
     val latestJobFlow: Flow<RecapJobEntity?> = dao.observeLatestJob()
+    val allJobsFlow: Flow<List<RecapJobEntity>> = dao.observeAllJobs()
 
     suspend fun getLatestJob(): RecapJobEntity? = dao.getLatestJob()
 
@@ -99,7 +106,9 @@ class RecapJobRepository(private val dao: RecapJobDao) {
 
     suspend fun saveJob(job: RecapJobEntity) = dao.upsertJob(job.copy(updatedAtMs = System.currentTimeMillis()))
 
-    suspend fun cleanupOldJobs(retentionHours: Long = 72L) {
+    suspend fun deleteJob(jobId: String) = dao.deleteJobById(jobId)
+
+    suspend fun cleanupOldJobs(retentionHours: Long = 168L) {
         val cutoff = System.currentTimeMillis() - retentionHours * 3600_000L
         dao.deleteExpiredJobs(cutoff)
     }
@@ -125,7 +134,7 @@ class RecapJobRepository(private val dao: RecapJobDao) {
                 val detail = when (status) {
                     PipelineStepStatus.IN_PROGRESS -> job.statusHeadline
                     PipelineStepStatus.FAILED -> job.errorMessage ?: step.subtitle
-                    PipelineStepStatus.COMPLETED -> "Completed"
+                    PipelineStepStatus.COMPLETED -> "ပြီးစီးပါပြီ"
                     PipelineStepStatus.PENDING -> step.subtitle
                 }
                 PipelineStepUi(step, status, detail)
@@ -178,40 +187,5 @@ class RecapJobRepository(private val dao: RecapJobDao) {
                 }
             }.getOrDefault(emptyList())
         }
-
-        fun encodeHashtags(tags: List<String>): String = JSONArray(tags).toString()
-
-        fun decodeHashtags(jsonStr: String): List<String> = runCatching {
-            val arr = JSONArray(jsonStr)
-            List(arr.length()) { i -> arr.optString(i) }.filter { it.isNotBlank() }
-        }.getOrDefault(emptyList())
-
-        fun encodeCandidates(list: List<ThumbnailFrameCandidate>): String {
-            val arr = JSONArray()
-            list.forEach { c ->
-                arr.put(JSONObject().apply {
-                    put("index", c.index)
-                    put("timestampMs", c.timestampMs)
-                    put("frameImagePath", c.frameImagePath)
-                })
-            }
-            return arr.toString()
-        }
-
-        fun decodeCandidates(jsonStr: String): List<ThumbnailFrameCandidate> = runCatching {
-            val arr = JSONArray(jsonStr)
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    add(
-                        ThumbnailFrameCandidate(
-                            index = o.optInt("index", i),
-                            timestampMs = o.optLong("timestampMs", 0L),
-                            frameImagePath = o.optString("frameImagePath", "")
-                        )
-                    )
-                }
-            }
-        }.getOrDefault(emptyList())
     }
 }

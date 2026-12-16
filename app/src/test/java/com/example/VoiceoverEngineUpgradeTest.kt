@@ -1,25 +1,24 @@
 package com.example
 
-import com.example.audio.ElevenLabsQuotaExhaustedException
+import android.net.Uri
 import com.example.audio.InvalidVoiceInputException
 import com.example.audio.LanguageAndVoiceRouter
-import com.example.audio.ProviderTemporarilyUnavailableException
 import com.example.audio.VoiceSynthesizerGateway
 import com.example.audio.VoiceoverRouter
 import com.example.data.RecapJobEntity
 import com.example.data.RecapJobRepository
 import com.example.data.SecureKeyCrypto
+import com.example.media.GlVideoRenderer
 import com.example.media.VideoProcessor
 import com.example.model.ApiSettings
 import com.example.model.DetectedLanguage
-import com.example.model.EdgeVoiceCatalog
-import com.example.model.EdgeVoiceOption
-import com.example.model.ElevenLabsUsageInfo
-import com.example.model.EnglishAccent
 import com.example.model.PipelineStepType
-import com.example.model.ThumbnailFrameCandidate
+import com.example.model.SubtitleFontFamily
 import com.example.model.TranscriptSegment
-import com.example.model.TtsProviderMode
+import com.example.model.VideoAspectRatioOption
+import com.example.model.VideoMeta
+import com.example.model.VideoQualityOption
+import com.example.model.VoiceEngine
 import com.example.model.VoiceGender
 import com.example.network.RecapApiClient
 import kotlinx.coroutines.test.runTest
@@ -27,13 +26,8 @@ import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
-import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
-import okhttp3.WebSocket
-import okio.Buffer
-import okio.ByteString
-import okio.ByteString.Companion.toByteString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -45,7 +39,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
-import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -58,259 +51,100 @@ class VoiceoverEngineUpgradeTest {
     val tempFolder = TemporaryFolder()
 
     @Test
-    fun `elevenlabs connection and usage quota check parses free plan limits accurately`() = runTest {
-        val requestedUrls = mutableListOf<String>()
-        val client = OkHttpClient.Builder()
-            .addInterceptor(Interceptor { chain ->
-                val req = chain.request()
-                requestedUrls.add(req.url.toString())
-                assertEquals("el-free-key", req.header("xi-api-key"))
-                val json = """
-                    {
-                      "tier": "free",
-                      "character_count": 2500,
-                      "character_limit": 10000,
-                      "status": "active"
-                    }
-                """.trimIndent()
-                Response.Builder()
-                    .request(req)
-                    .protocol(Protocol.HTTP_1_1)
-                    .code(200)
-                    .message("OK")
-                    .body(json.toResponseBody("application/json".toMediaType()))
-                    .build()
-            })
-            .build()
-
-        val apiClient = RecapApiClient(client = client)
-        val usage = apiClient.fetchElevenLabsUsage("el-free-key")
-
-        assertEquals("free", usage.tier)
-        assertEquals(2500, usage.characterCount)
-        assertEquals(10000, usage.characterLimit)
-        assertEquals(7500, usage.remainingCharacters)
-        assertFalse(usage.isExhausted)
-        assertFalse(usage.isPaidPlan)
-        assertTrue(requestedUrls.single().endsWith("/v1/user/subscription"))
-    }
-
-    @Test
-    fun `elevenlabs uses consistent adult female voice id and multilingual v2`() = runTest {
-        val ttsRequests = mutableListOf<Pair<String, String>>()
-        val fakeAudioBytes = "ID3-MOCK-MP3-PAYLOAD".toByteArray()
-
-        val client = OkHttpClient.Builder()
-            .addInterceptor(Interceptor { chain ->
-                val req = chain.request()
-                val url = req.url.toString()
-                val bodyBuf = Buffer()
-                req.body?.writeTo(bodyBuf)
-                val bodyStr = bodyBuf.readUtf8()
-                ttsRequests.add(url to bodyStr)
-                Response.Builder()
-                    .request(req)
-                    .protocol(Protocol.HTTP_1_1)
-                    .code(200)
-                    .message("OK")
-                    .body(fakeAudioBytes.toResponseBody("audio/mpeg".toMediaType()))
-                    .build()
-            })
-            .build()
-
-        val apiClient = RecapApiClient(client = client)
-        val mmOut = tempFolder.newFile("el_myanmar.mp3")
-        val voiceUsed = apiClient.synthesizeWithElevenLabsFree(
-            text = "အဲ့ဒီညက သူဘာမှမပြောဘဲ ထွက်သွားခဲ့တယ်။",
-            language = DetectedLanguage.MYANMAR,
-            gender = VoiceGender.FEMALE,
-            preferredVoiceId = "EXAVITQu4vr4xnSDxMaL",
-            speakingSpeed = 1.0f,
-            apiKey = "el-free-key",
-            outputMp3File = mmOut
-        )
-
-        assertEquals("EXAVITQu4vr4xnSDxMaL", voiceUsed)
-        assertTrue(mmOut.length() > 0L)
-        assertTrue(ttsRequests[0].first.endsWith("/v1/text-to-speech/EXAVITQu4vr4xnSDxMaL"))
-        assertTrue(ttsRequests[0].second.contains("eleven_multilingual_v2"))
-    }
-
-    @Test
-    fun `edge tts generates burmese and english adult female voices with canonical ssml`() = runTest {
-        val capturedSsml = mutableListOf<String>()
-        val capturedHeaders = mutableListOf<String>()
-        val fakeAudioPayload = byteArrayOf(0x49, 0x44, 0x33, 0x03, 0x00, 0x11, 0x22)
-
-        val wsFactory = WebSocket.Factory { req, listener ->
-            capturedHeaders.add(req.header("Cookie").orEmpty())
-            val socket = object : WebSocket {
-                override fun request(): Request = req
-                override fun queueSize(): Long = 0L
-                override fun send(text: String): Boolean {
-                    if (text.contains("Path:ssml")) {
-                        capturedSsml.add(text)
-                        val hdr = "X-RequestId:123\r\nContent-Type:audio/mpeg\r\nPath:audio\r\n\r\n".toByteArray()
-                        val frame = ByteBuffer.allocate(2 + hdr.size + fakeAudioPayload.size)
-                            .putShort(hdr.size.toShort())
-                            .put(hdr)
-                            .put(fakeAudioPayload)
-                            .array()
-                        listener.onMessage(this, frame.toByteString())
-                        listener.onMessage(this, "X-RequestId:123\r\nPath:turn.end\r\n\r\n")
-                    }
-                    return true
-                }
-                override fun send(bytes: ByteString): Boolean = true
-                override fun close(code: Int, reason: String?): Boolean = true
-                override fun cancel() = Unit
-            }
-            listener.onOpen(
-                socket,
-                Response.Builder()
-                    .request(req)
-                    .protocol(Protocol.HTTP_1_1)
-                    .code(101)
-                    .message("Switching Protocols")
-                    .build()
-            )
-            socket
+    fun `video validation rejects invalid file extensions and zero byte files with Burmese messages`() {
+        var extError = ""
+        try {
+            VideoProcessor.validateVideoDescriptor("notes.txt", 1024L, "text/plain")
+        } catch (e: IllegalArgumentException) {
+            extError = e.message.orEmpty()
         }
+        assertTrue(extError.contains("MP4"))
 
-        val apiClient = RecapApiClient(wsClient = wsFactory)
-        val mmVoice = EdgeVoiceCatalog.defaultMyanmarVoice()
-        val outFile = tempFolder.newFile("edge_nilar.mp3")
-        val voiceId = apiClient.synthesizeWithEdgeTtsFree(
-            text = "သူတို့နှစ်ယောက် မြို့ထဲကို ပြန်ရောက်လာကြတယ်။",
-            voice = mmVoice,
-            speakingSpeed = 1.05f,
-            outputMp3File = outFile
-        )
-        assertEquals("my-MM-NilarNeural", voiceId)
-        assertTrue(outFile.readBytes().contentEquals(fakeAudioPayload))
-        assertTrue(capturedHeaders[0].contains("muid="))
-        assertTrue(capturedSsml[0].contains("Microsoft Server Speech Text to Speech Voice (my-MM, NilarNeural)"))
-        assertTrue(capturedSsml[0].contains("rate='+5%'"))
+        var sizeError = ""
+        try {
+            VideoProcessor.validateVideoDescriptor("clip.mp4", 0L, "video/mp4")
+        } catch (e: IllegalArgumentException) {
+            sizeError = e.message.orEmpty()
+        }
+        assertTrue(sizeError.contains("0 bytes"))
+
+        // Valid descriptor passes without throwing
+        VideoProcessor.validateVideoDescriptor("movie_scene.mkv", 2_500_000L, "video/x-matroska")
     }
 
     @Test
-    fun `elevenlabs rotates key 1 to key 2 then falls back to edge tts my-MM-NilarNeural`() = runTest {
-        val elKeysAttempted = mutableListOf<String>()
-        var edgeSynthCalls = 0
+    fun `gl video renderer preserves original aspect ratio and supports 720p and 1080p`() {
+        val landscapeMeta = VideoMeta(
+            uri = Uri.parse("content://media/video/1"),
+            displayName = "landscape.mp4",
+            durationMs = 10_000L,
+            width = 1920,
+            height = 1080,
+            rotation = 0
+        )
+        val portraitMeta = VideoMeta(
+            uri = Uri.parse("content://media/video/2"),
+            displayName = "portrait.mp4",
+            durationMs = 10_000L,
+            width = 1080,
+            height = 1920,
+            rotation = 0
+        )
 
-        val fakeGateway = object : VoiceSynthesizerGateway {
-            override suspend fun fetchElevenLabsUsage(apiKey: String) = ElevenLabsUsageInfo(
-                tier = "free",
-                characterCount = 100,
-                characterLimit = 10000,
-                isExhausted = false
-            )
+        assertEquals(1920 to 1080, GlVideoRenderer.resolveOutputDimensions(landscapeMeta, VideoAspectRatioOption.ORIGINAL, VideoQualityOption.FHD_1080P))
+        assertEquals(1280 to 720, GlVideoRenderer.resolveOutputDimensions(landscapeMeta, VideoAspectRatioOption.ORIGINAL, VideoQualityOption.HD_720P))
+        assertEquals(1080 to 1920, GlVideoRenderer.resolveOutputDimensions(portraitMeta, VideoAspectRatioOption.ORIGINAL, VideoQualityOption.FHD_1080P))
+        assertEquals(720 to 1280, GlVideoRenderer.resolveOutputDimensions(landscapeMeta, VideoAspectRatioOption.RATIO_9_16, VideoQualityOption.HD_720P))
+    }
 
-            override suspend fun synthesizeWithElevenLabsFree(
+    @Test
+    fun `voiceover router routes exclusively to Gemini TTS and validates empty input`() = runTest {
+        var capturedGender: VoiceGender? = null
+        var capturedSpeed = 0f
+
+        val gateway = object : VoiceSynthesizerGateway {
+            override suspend fun synthesizeWithGeminiTts(
                 text: String,
-                language: DetectedLanguage,
                 gender: VoiceGender,
-                preferredVoiceId: String,
                 speakingSpeed: Float,
                 apiKey: String,
-                outputMp3File: File
+                outputAudioFile: File
             ): String {
-                elKeysAttempted.add(apiKey)
-                if (apiKey == "free-key-1") {
-                    throw ElevenLabsQuotaExhaustedException("key 1 exhausted")
-                }
-                throw ElevenLabsQuotaExhaustedException("key 2 exhausted")
-            }
-
-            override suspend fun synthesizeWithEdgeTtsFree(
-                text: String,
-                voice: EdgeVoiceOption,
-                speakingSpeed: Float,
-                outputMp3File: File
-            ): String {
-                edgeSynthCalls++
-                outputMp3File.writeBytes(byteArrayOf(1, 2, 3))
-                return voice.id
+                capturedGender = gender
+                capturedSpeed = speakingSpeed
+                outputAudioFile.writeBytes(byteArrayOf(1, 2, 3, 4))
+                return "gemini-tts-${gender.name.lowercase()}"
             }
         }
 
-        val router = VoiceoverRouter(fakeGateway)
+        val router = VoiceoverRouter(gateway)
         val settings = ApiSettings(
-            elevenLabsKey1 = "free-key-1",
-            elevenLabsKey2 = "free-key-2",
-            ttsProviderMode = TtsProviderMode.AUTO,
-            edgeTtsUniversalEnabled = true
+            geminiTtsKey = "gemini-tts-key",
+            voiceEngine = VoiceEngine.GEMINI_TTS,
+            voiceGender = VoiceGender.MALE,
+            speakingSpeed = 1.15f,
+            subtitleFont = SubtitleFontFamily.ZAWGYI_ONE
         )
+        val outFile = tempFolder.newFile("vo_test.wav")
+        val outcome = router.synthesizeSegment("ဒီဇာတ်ကွက်က အရမ်းစိတ်လှုပ်ရှားစရာပါ။", settings, outFile)
 
-        val o1 = router.synthesizeSegment("အဲ့ဒီညက သူပြန်မလာခဲ့ဘူး။", settings, tempFolder.newFile("seg1.mp3"))
-        val o2 = router.synthesizeSegment("ဒုတိယစာကြောင်းပါ။", settings, tempFolder.newFile("seg2.mp3"))
+        assertEquals("Gemini TTS", outcome.providerUsed)
+        assertEquals(VoiceGender.MALE, capturedGender)
+        assertEquals(1.15f, capturedSpeed, 0.001f)
+        assertEquals(DetectedLanguage.MYANMAR, outcome.detectedLanguage)
+        assertEquals(SubtitleFontFamily.ZAWGYI_ONE, settings.subtitleFont)
 
-        assertEquals(listOf("free-key-1", "free-key-2"), elKeysAttempted)
-        assertTrue(o1.fallbackTriggered)
-        assertTrue(o2.fallbackTriggered)
-        assertEquals("my-MM-NilarNeural", o1.voiceIdUsed)
-        assertEquals(2, edgeSynthCalls)
+        var threwEmpty = false
+        try {
+            router.synthesizeSegment("   ", settings, tempFolder.newFile("empty.wav"))
+        } catch (_: InvalidVoiceInputException) {
+            threwEmpty = true
+        }
+        assertTrue(threwEmpty)
     }
 
     @Test
-    fun `manual elevenlabs mode never silently falls back and outage stops clearly`() = runTest {
-        var edgeCalls = 0
-        val outageGateway = object : VoiceSynthesizerGateway {
-            override suspend fun fetchElevenLabsUsage(apiKey: String) = ElevenLabsUsageInfo(
-                tier = "free",
-                characterCount = 10000,
-                characterLimit = 10000,
-                isExhausted = true
-            )
-
-            override suspend fun synthesizeWithElevenLabsFree(
-                text: String,
-                language: DetectedLanguage,
-                gender: VoiceGender,
-                preferredVoiceId: String,
-                speakingSpeed: Float,
-                apiKey: String,
-                outputMp3File: File
-            ): String = throw ElevenLabsQuotaExhaustedException("Exhausted")
-
-            override suspend fun synthesizeWithEdgeTtsFree(
-                text: String,
-                voice: EdgeVoiceOption,
-                speakingSpeed: Float,
-                outputMp3File: File
-            ): String {
-                edgeCalls++
-                throw ProviderTemporarilyUnavailableException("Network down")
-            }
-        }
-
-        val router = VoiceoverRouter(outageGateway)
-        val manualSettings = ApiSettings(
-            elevenLabsKey1 = "k1",
-            ttsProviderMode = TtsProviderMode.ELEVENLABS_ONLY
-        )
-        var manualThrew = false
-        try {
-            router.synthesizeSegment("စမ်းသပ်စာကြောင်း", manualSettings, tempFolder.newFile("m1.mp3"))
-        } catch (_: ElevenLabsQuotaExhaustedException) {
-            manualThrew = true
-        }
-        assertTrue(manualThrew)
-        assertEquals(0, edgeCalls)
-
-        router.resetSessionState()
-        val autoSettings = ApiSettings(elevenLabsKey1 = "k1", ttsProviderMode = TtsProviderMode.AUTO)
-        var outageMessage = ""
-        try {
-            router.synthesizeSegment("Hello", autoSettings, tempFolder.newFile("outage.mp3"))
-        } catch (e: Exception) {
-            outageMessage = e.message.orEmpty()
-        }
-        assertTrue(outageMessage.contains("All free voice providers failed"))
-    }
-
-    @Test
-    fun `timeline assembly mixes attenuated original audio prevents overlap and syncs subtitles`() {
+    fun `timeline assembly respects voice volume prevents overlap and attenuates original bgm`() {
         val sampleRate = 44100
         val clip1 = ShortArray((sampleRate * 1.5).toInt()) { i ->
             (18000.0 * sin(2.0 * Math.PI * 440.0 * i / sampleRate)).roundToInt().toShort()
@@ -328,7 +162,8 @@ class VoiceoverEngineUpgradeTest {
             clips = listOf(seg1 to clip1, seg2 to clip2),
             sampleRate = sampleRate,
             originalAudioPcm = bgm,
-            originalAudioMixLevel = 0.15f
+            originalAudioMixLevel = 0.15f,
+            voiceVolumeLevel = 0.9f
         )
 
         assertEquals(2, result.syncedSegments.size)
@@ -338,7 +173,6 @@ class VoiceoverEngineUpgradeTest {
         assertTrue("Expected s2.startMs (${s2.startMs}) > s1.endMs (${s1.endMs})", s2.startMs > s1.endMs)
         assertTrue((s2.endMs - s2.startMs) >= 1150L)
 
-        // During silent tail (4.5s mark), attenuated original BGM should still be audible at ~15% (4000 * 0.15 = 600)
         val tailSample = result.pcm[(sampleRate * 4.5).toInt()]
         assertEquals(600, tailSample.toInt())
 
@@ -352,17 +186,17 @@ class VoiceoverEngineUpgradeTest {
     @Test
     fun `secure key crypto encrypts and decrypts cleanly without storing plaintext`() {
         val secret = "gsk_test_free_api_key_98765"
-        val enc = SecureKeyCrypto.encrypt(secret, "com.aistudio.naunttoe.test")
+        val enc = SecureKeyCrypto.encrypt(secret, "com.naunttoe.ntrecap")
         assertTrue(enc.startsWith("enc_v1:"))
         assertNotEquals(secret, enc)
         assertFalse(enc.contains(secret))
 
-        val dec = SecureKeyCrypto.decrypt(enc, "com.aistudio.naunttoe.test")
+        val dec = SecureKeyCrypto.decrypt(enc, "com.naunttoe.ntrecap")
         assertEquals(secret, dec)
     }
 
     @Test
-    fun `recap job stage bitmask and json serialization preserve job state for recovery`() {
+    fun `recap job stage bitmask and json serialization preserve project state cleanly`() {
         var mask = 0
         mask = RecapJobRepository.markStageCompleted(mask, PipelineStepType.UPLOAD)
         mask = RecapJobRepository.markStageCompleted(mask, PipelineStepType.EXTRACT_AUDIO)
@@ -382,7 +216,7 @@ class VoiceoverEngineUpgradeTest {
                 speakerLabel = "A",
                 burmeseText = "သေချာကြည့်ထားနော်",
                 measuredAudioDurationMs = 2100L,
-                providerUsed = "Edge TTS"
+                providerUsed = "Gemini TTS"
             )
         )
         val encoded = RecapJobRepository.encodeSegments(segs)
@@ -391,14 +225,24 @@ class VoiceoverEngineUpgradeTest {
         assertEquals("သေချာကြည့်ထားနော်", decoded[0].burmeseText)
         assertEquals(2100L, decoded[0].measuredAudioDurationMs)
 
-        val candidates = listOf(ThumbnailFrameCandidate(0, 1200L, "/tmp/f0.jpg"))
-        val decodedCands = RecapJobRepository.decodeCandidates(RecapJobRepository.encodeCandidates(candidates))
-        assertEquals(1, decodedCands.size)
-        assertEquals("/tmp/f0.jpg", decodedCands[0].frameImagePath)
+        val steps = RecapJobRepository.buildStepUiList(
+            RecapJobEntity(
+                jobId = "j1",
+                projectTitle = "Test Movie",
+                videoUriString = "content://video/1",
+                videoDisplayName = "test.mp4",
+                videoDurationMs = 5000L,
+                videoWidth = 1920,
+                videoHeight = 1080,
+                videoRotation = 0,
+                completedStagesMask = mask
+            )
+        )
+        assertEquals(7, steps.size)
     }
 
     @Test
-    fun `groq and assemblyai connection checks work and preserve speaker context`() = runTest {
+    fun `groq and assemblyai connection checks return Burmese ready messages`() = runTest {
         val client = OkHttpClient.Builder()
             .addInterceptor(Interceptor { chain ->
                 val req = chain.request()
@@ -421,7 +265,8 @@ class VoiceoverEngineUpgradeTest {
         val apiClient = RecapApiClient(client = client)
         val groqStatus = apiClient.testGroqConnection("gsk_test")
         val asmStatus = apiClient.testAssemblyAiConnection("asm_test")
-        assertTrue(groqStatus.contains("Connected"))
-        assertTrue(asmStatus.contains("Connected"))
+        assertTrue(groqStatus.contains("ချိတ်ဆက်ပြီး"))
+        assertTrue(asmStatus.contains("ချိတ်ဆက်ပြီး"))
+        assertEquals(DetectedLanguage.MYANMAR, LanguageAndVoiceRouter.detectLanguage("သဘာဝကျသော မြန်မာစကား"))
     }
 }

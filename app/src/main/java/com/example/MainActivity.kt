@@ -6,51 +6,83 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoGraph
+import androidx.compose.material.icons.rounded.FolderCopy
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.MovieFilter
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.model.AppTab
+import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.ProcessExportScreen
+import com.example.ui.screens.ProjectsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StudioHomeScreen
+import com.example.ui.theme.DarkBlueSurface
+import com.example.ui.theme.DeepNavy
+import com.example.ui.theme.ElectricBlueContainer
 import com.example.ui.theme.NTRecapTheme
+import com.example.ui.theme.NeonCyan
+import com.example.ui.theme.SoftBlueText
 import com.example.viewmodel.StudioViewModel
 import kotlinx.coroutines.launch
-
-const val ROUTE_STUDIO = "studio_home"
-const val ROUTE_SETTINGS = "api_settings"
-const val ROUTE_PROCESS = "process_export"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
         )
         setContent {
             NTRecapTheme {
                 val studioViewModel: StudioViewModel = viewModel()
                 val uiState by studioViewModel.uiState.collectAsStateWithLifecycle()
                 val apiSettings by studioViewModel.apiSettings.collectAsStateWithLifecycle()
+                val allProjects by studioViewModel.allProjects.collectAsStateWithLifecycle()
                 val diagnosticState by studioViewModel.diagnosticState.collectAsStateWithLifecycle()
                 val navController = rememberNavController()
                 val snackbarHostState = remember { SnackbarHostState() }
                 val scope = rememberCoroutineScope()
+                val backStackEntry by navController.currentBackStackEntryAsState()
+                val currentRoute = backStackEntry?.destination?.route ?: AppTab.HOME.route
+
+                fun navigateToTab(tab: AppTab) {
+                    navController.navigate(tab.route) {
+                        popUpTo(navController.graph.findStartDestination().id) {
+                            saveState = true
+                        }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                }
 
                 LaunchedEffect(uiState.userNotice) {
                     val notice = uiState.userNotice
@@ -60,79 +92,139 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                Box(modifier = Modifier.fillMaxSize()) {
+                Scaffold(
+                    modifier = Modifier.fillMaxSize(),
+                    containerColor = DeepNavy,
+                    snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                    bottomBar = {
+                        NavigationBar(
+                            containerColor = DarkBlueSurface,
+                            modifier = Modifier
+                                .navigationBarsPadding()
+                                .testTag("main_bottom_navigation")
+                        ) {
+                            AppTab.entries.forEach { tab ->
+                                val icon = when (tab) {
+                                    AppTab.HOME -> Icons.Rounded.Home
+                                    AppTab.STUDIO -> Icons.Rounded.MovieFilter
+                                    AppTab.PROCESSING -> Icons.Rounded.AutoGraph
+                                    AppTab.PROJECTS -> Icons.Rounded.FolderCopy
+                                    AppTab.SETTINGS -> Icons.Rounded.Settings
+                                }
+                                NavigationBarItem(
+                                    selected = currentRoute == tab.route,
+                                    onClick = { navigateToTab(tab) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = tab.label
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = tab.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = NeonCyan,
+                                        selectedTextColor = NeonCyan,
+                                        indicatorColor = ElectricBlueContainer,
+                                        unselectedIconColor = SoftBlueText,
+                                        unselectedTextColor = SoftBlueText
+                                    ),
+                                    modifier = Modifier.testTag("nav_tab_${tab.route}")
+                                )
+                            }
+                        }
+                    }
+                ) { innerPadding ->
                     NavHost(
                         navController = navController,
-                        startDestination = ROUTE_STUDIO
+                        startDestination = AppTab.HOME.route,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
                     ) {
-                        composable(ROUTE_STUDIO) {
+                        composable(AppTab.HOME.route) {
+                            HomeScreen(
+                                apiSettings = apiSettings,
+                                recentProjects = allProjects,
+                                onCreateRecapClick = { navigateToTab(AppTab.STUDIO) },
+                                onOpenProjectsClick = { navigateToTab(AppTab.PROJECTS) },
+                                onOpenSettingsClick = { navigateToTab(AppTab.SETTINGS) },
+                                onOpenProject = { job ->
+                                    studioViewModel.openProject(job)
+                                    navigateToTab(AppTab.PROCESSING)
+                                }
+                            )
+                        }
+
+                        composable(AppTab.STUDIO.route) {
                             StudioHomeScreen(
                                 uiState = uiState,
                                 apiSettings = apiSettings,
                                 onVideoPicked = studioViewModel::onVideoSelected,
-                                onLogoPicked = studioViewModel::onLogoImagePicked,
                                 onSelectTab = studioViewModel::selectToolTab,
                                 onUpdateSubtitle = studioViewModel::updateSubtitleConfig,
                                 onUpdateBlur = studioViewModel::updateBlurConfig,
-                                onUpdateLogo = studioViewModel::updateLogoConfig,
+                                onUpdateVideoOutput = studioViewModel::updateVideoOutputOptions,
                                 onUpdateWatermark = studioViewModel::updateWatermarkConfig,
                                 onUpdateOriginalAudioMix = studioViewModel::updateOriginalAudioMix,
-                                onOpenSettings = { navController.navigate(ROUTE_SETTINGS) },
-                                onResumeActiveJob = { navController.navigate(ROUTE_PROCESS) },
+                                onOpenSettings = { navigateToTab(AppTab.SETTINGS) },
+                                onResumeActiveJob = { navigateToTab(AppTab.PROCESSING) },
                                 onStartPipeline = {
-                                    val error = studioViewModel.validateKeysBeforeStart()
+                                    val error = studioViewModel.validateBeforeStart()
                                     if (error != null) {
                                         scope.launch {
                                             snackbarHostState.showSnackbar(error)
                                         }
-                                        navController.navigate(ROUTE_SETTINGS)
+                                        if (uiState.videoMeta != null) {
+                                            navigateToTab(AppTab.SETTINGS)
+                                        }
                                     } else {
                                         studioViewModel.startRecapPipeline()
-                                        navController.navigate(ROUTE_PROCESS)
+                                        navigateToTab(AppTab.PROCESSING)
                                     }
                                 }
                             )
                         }
 
-                        composable(ROUTE_SETTINGS) {
-                            SettingsScreen(
-                                currentSettings = apiSettings,
-                                diagnosticState = diagnosticState,
-                                onSaveAndChange = { updated ->
-                                    studioViewModel.saveApiSettings(updated, "Keys & female voice settings saved")
-                                },
-                                onTestConnections = studioViewModel::testProviderConnections,
-                                onRefreshUsage = studioViewModel::refreshElevenLabsUsage,
-                                onPreviewVoice = studioViewModel::previewVoice,
-                                onStopPreview = studioViewModel::stopVoicePreview,
-                                onBack = { navController.popBackStack() }
-                            )
-                        }
-
-                        composable(ROUTE_PROCESS) {
+                        composable(AppTab.PROCESSING.route) {
                             ProcessExportScreen(
                                 uiState = uiState,
                                 onCancel = studioViewModel::cancelPipeline,
                                 onRetry = studioViewModel::retryFailedPipeline,
                                 onDownloadVideo = studioViewModel::downloadVideoToGallery,
-                                onDownloadThumbnail = studioViewModel::downloadThumbnailToGallery,
-                                onCustomizeThumbnail = studioViewModel::updateThumbnailCustomization,
-                                onUpdateTikTokMeta = studioViewModel::updateTikTokCaptionAndHashtags,
-                                onCopyNotice = { msg ->
-                                    scope.launch { snackbarHostState.showSnackbar(msg) }
+                                onGoToStudio = { navigateToTab(AppTab.STUDIO) }
+                            )
+                        }
+
+                        composable(AppTab.PROJECTS.route) {
+                            ProjectsScreen(
+                                projects = allProjects,
+                                onOpenProject = { job ->
+                                    studioViewModel.openProject(job)
+                                    navigateToTab(AppTab.PROCESSING)
                                 },
-                                onBack = { navController.popBackStack() }
+                                onDeleteProject = studioViewModel::deleteProject,
+                                onCreateNew = { navigateToTab(AppTab.STUDIO) }
+                            )
+                        }
+
+                        composable(AppTab.SETTINGS.route) {
+                            SettingsScreen(
+                                currentSettings = apiSettings,
+                                diagnosticState = diagnosticState,
+                                onSaveSettings = { updated ->
+                                    studioViewModel.saveApiSettings(updated, "ပြင်ဆင်ချက်များကို သိမ်းဆည်းပြီးပါပြီ")
+                                },
+                                onTestConnections = studioViewModel::testProviderConnections
                             )
                         }
                     }
-
-                    SnackbarHost(
-                        hostState = snackbarHostState,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .navigationBarsPadding()
-                            .padding(bottom = 68.dp, start = 16.dp, end = 16.dp)
-                    )
                 }
             }
         }

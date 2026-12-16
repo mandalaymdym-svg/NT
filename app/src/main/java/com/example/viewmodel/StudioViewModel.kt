@@ -1,8 +1,6 @@
 package com.example.viewmodel
 
 import android.app.Application
-import android.media.AudioAttributes
-import android.media.MediaPlayer
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -14,11 +12,9 @@ import com.example.data.SettingsRepository
 import com.example.data.StudioDatabase
 import com.example.media.GlVideoRenderer
 import com.example.media.VideoProcessor
+import com.example.model.APP_BRAND_NAME
 import com.example.model.ApiSettings
 import com.example.model.BlurOverlayConfig
-import com.example.model.DetectedLanguage
-import com.example.model.EdgeVoiceCatalog
-import com.example.model.LogoConfig
 import com.example.model.PipelineStepStatus
 import com.example.model.PipelineStepType
 import com.example.model.PipelineStepUi
@@ -27,14 +23,12 @@ import com.example.model.RecapExportResult
 import com.example.model.StudioOverlayConfig
 import com.example.model.StudioToolTab
 import com.example.model.SubtitleConfig
-import com.example.model.ThumbnailFrameCandidate
-import com.example.model.ThumbnailOverlayConfig
 import com.example.model.TranscriptSegment
-import com.example.model.TtsProviderMode
+import com.example.model.VideoAspectRatioOption
 import com.example.model.VideoMeta
+import com.example.model.VideoQualityOption
 import com.example.model.WatermarkConfig
 import com.example.network.RecapApiClient
-import com.example.network.TranslationBundle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,24 +40,25 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.Locale
 import java.util.UUID
 
 data class StudioUiState(
     val videoMeta: VideoMeta? = null,
     val isUploadingVideo: Boolean = false,
     val uploadProgress: Float = 0f,
+    val uploadError: String? = null,
     val activeToolTab: StudioToolTab? = null,
     val overlayConfig: StudioOverlayConfig = StudioOverlayConfig(),
     val isProcessing: Boolean = false,
     val hasRecoverableJob: Boolean = false,
     val activeJobId: String? = null,
     val overallProgress: Float = 0f,
-    val statusHeadline: String = "Ready to start",
+    val statusHeadline: String = "လုပ်ငန်းစဉ် စတင်ရန် အသင့်ဖြစ်နေပါပြီ",
     val pipelineSteps: List<PipelineStepUi> = PipelineStepType.entries.map { PipelineStepUi(it) },
     val pipelineError: String? = null,
     val exportResult: RecapExportResult? = null,
     val isSavingVideo: Boolean = false,
-    val isSavingThumbnail: Boolean = false,
     val userNotice: String? = null
 )
 
@@ -77,6 +72,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     val apiSettings: StateFlow<ApiSettings> = settingsRepo.apiSettingsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, ApiSettings())
 
+    val allProjects: StateFlow<List<RecapJobEntity>> = jobRepo.allJobsFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     private val _uiState = MutableStateFlow(StudioUiState())
     val uiState: StateFlow<StudioUiState> = _uiState.asStateFlow()
 
@@ -84,77 +82,73 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     val diagnosticState: StateFlow<ProviderDiagnosticState> = _diagnosticState.asStateFlow()
 
     private var pipelineJob: Job? = null
-    private var previewJob: Job? = null
-    private var previewPlayer: MediaPlayer? = null
     private var lastPersistedJob: RecapJobEntity? = null
 
     init {
         viewModelScope.launch {
             val savedName = settingsRepo.savedWatermarkFlow.first()
-            val savedLogo = settingsRepo.savedLogoUriFlow.first()
             val savedMix = settingsRepo.savedAudioMixFlow.first()
+            val currentCfg = settingsRepo.apiSettingsFlow.first()
 
             _uiState.update { state ->
                 state.copy(
                     overlayConfig = state.overlayConfig.copy(
+                        subtitleConfig = state.overlayConfig.subtitleConfig.copy(
+                            enabled = currentCfg.subtitleEnabled,
+                            fontFamily = currentCfg.subtitleFont,
+                            fontSizeSp = currentCfg.subtitleSizeSp,
+                            verticalPosition = currentCfg.subtitleVerticalPosition
+                        ),
                         watermarkConfig = if (!savedName.isNullOrBlank()) {
                             state.overlayConfig.watermarkConfig.copy(text = savedName)
-                        } else state.overlayConfig.watermarkConfig,
-                        logoConfig = if (!savedLogo.isNullOrBlank()) {
-                            state.overlayConfig.logoConfig.copy(imageUri = savedLogo)
-                        } else state.overlayConfig.logoConfig,
-                        originalAudioMixLevel = savedMix ?: state.overlayConfig.originalAudioMixLevel
+                        } else {
+                            state.overlayConfig.watermarkConfig.copy(text = APP_BRAND_NAME)
+                        },
+                        originalAudioMixLevel = savedMix ?: state.overlayConfig.originalAudioMixLevel,
+                        voiceVolumeLevel = currentCfg.voiceVolume,
+                        aspectRatioOption = currentCfg.videoAspectRatio,
+                        qualityOption = currentCfg.videoQuality
                     )
                 )
             }
 
-            // Recover last persisted recap job if present
-            runCatching { jobRepo.cleanupOldJobs(72L) }
+            runCatching { jobRepo.cleanupOldJobs(168L) }
             val latestJob = runCatching { jobRepo.getLatestJob() }.getOrNull()
             if (latestJob != null) {
                 lastPersistedJob = latestJob
                 restoreJobIntoUi(latestJob)
-            }
-
-            val currentCfg = settingsRepo.apiSettingsFlow.first()
-            val elKey = currentCfg.activeElevenLabsKey()
-            if (elKey.isNotBlank()) {
-                refreshElevenLabsUsage(elKey)
             }
         }
     }
 
     private fun restoreJobIntoUi(job: RecapJobEntity) {
         val outFile = job.outputVideoPath?.let { File(it) }
-        val thumbFile = job.outputThumbnailPath?.let { File(it) }
         val segments = RecapJobRepository.decodeSegments(job.segmentsJson)
-        val hashtags = RecapJobRepository.decodeHashtags(job.hashtagsJson)
-        val candidates = RecapJobRepository.decodeCandidates(job.candidateFramesJson)
-            .filter { File(it.frameImagePath).exists() }
+        val aspect = runCatching { VideoAspectRatioOption.valueOf(job.aspectRatioName) }
+            .getOrDefault(VideoAspectRatioOption.ORIGINAL)
+        val quality = runCatching { VideoQualityOption.valueOf(job.qualityName) }
+            .getOrDefault(VideoQualityOption.FHD_1080P)
 
-        val restoredExport = if (job.isCompleted && outFile != null && outFile.exists() && thumbFile != null && thumbFile.exists()) {
+        val restoredExport = if (job.isCompleted && outFile != null && outFile.exists()) {
             RecapExportResult(
                 jobId = job.jobId,
                 outputVideoPath = outFile.absolutePath,
                 durationMs = job.outputDurationMs.coerceAtLeast(job.videoDurationMs),
                 fileSizeBytes = job.outputFileSizeBytes.coerceAtLeast(outFile.length()),
-                videoWidth = GlVideoRenderer.OUT_WIDTH,
-                videoHeight = GlVideoRenderer.OUT_HEIGHT,
+                videoWidth = job.outputWidth.takeIf { it > 0 } ?: 1080,
+                videoHeight = job.outputHeight.takeIf { it > 0 } ?: 1920,
                 codecSummary = "H.264 / AAC MP4",
-                thumbnailPath = thumbFile.absolutePath,
-                thumbnailHeadline = job.thumbnailHeadline,
-                thumbnailConfig = ThumbnailOverlayConfig(headlineText = job.thumbnailHeadline),
-                candidateFrames = candidates,
-                selectedFrameIndex = job.selectedFrameIndex.coerceIn(0, (candidates.size - 1).coerceAtLeast(0)),
-                tiktokCaption = job.tiktokCaption,
-                hashtags = hashtags,
+                aspectRatioOption = aspect,
+                qualityOption = quality,
                 segments = segments,
-                voiceoverProviderSummary = job.voiceoverSummary.ifBlank { "Free Voiceover" }
+                voiceoverProviderSummary = job.voiceoverSummary.ifBlank { "Gemini TTS" },
+                savedVideoUri = job.savedVideoUri
             )
         } else null
 
         val recoveredError = if (job.isRunning) {
-            "App closed before finishing ${PipelineStepType.entries.getOrNull(job.currentStageOrdinal)?.label ?: "job"}. Tap Retry to resume from this stage."
+            val stepLabel = PipelineStepType.entries.getOrNull(job.currentStageOrdinal)?.label ?: "လုပ်ငန်းစဉ်"
+            "$stepLabel အဆင့် မပြီးဆုံးမီ အက်ပ်ပိတ်သွားပါသည်။ ဆက်လက်လုပ်ဆောင်ရန် ထပ်မံကြိုးစားပါ။"
         } else job.errorMessage
 
         _uiState.update { state ->
@@ -172,18 +166,63 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    override fun onCleared() {
-        stopVoicePreview()
-        super.onCleared()
+    fun openProject(job: RecapJobEntity) {
+        lastPersistedJob = job
+        val restoredMeta = runCatching {
+            VideoMeta(
+                uri = Uri.parse(job.videoUriString),
+                displayName = job.videoDisplayName,
+                durationMs = job.videoDurationMs,
+                width = job.videoWidth.coerceAtLeast(16),
+                height = job.videoHeight.coerceAtLeast(16),
+                rotation = job.videoRotation
+            )
+        }.getOrNull()
+
+        restoreJobIntoUi(job)
+        if (restoredMeta != null) {
+            _uiState.update { it.copy(videoMeta = restoredMeta, uploadError = null) }
+        }
+    }
+
+    fun deleteProject(jobId: String) {
+        viewModelScope.launch {
+            runCatching {
+                val job = jobRepo.getJobById(jobId)
+                job?.outputVideoPath?.let { runCatching { File(it).delete() } }
+                jobRepo.deleteJob(jobId)
+            }
+            if (_uiState.value.activeJobId == jobId) {
+                lastPersistedJob = null
+                _uiState.update {
+                    it.copy(
+                        activeJobId = null,
+                        hasRecoverableJob = false,
+                        exportResult = null,
+                        pipelineError = null,
+                        overallProgress = 0f,
+                        statusHeadline = "လုပ်ငန်းစဉ် စတင်ရန် အသင့်ဖြစ်နေပါပြီ",
+                        pipelineSteps = PipelineStepType.entries.map { step -> PipelineStepUi(step) }
+                    )
+                }
+            }
+            _uiState.update { it.copy(userNotice = "Project ကို ဖျက်လိုက်ပါပြီ") }
+        }
     }
 
     fun clearNotice() {
         _uiState.update { it.copy(userNotice = null) }
     }
 
+    fun clearUploadError() {
+        _uiState.update { it.copy(uploadError = null) }
+    }
+
     fun onVideoSelected(uri: Uri) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isUploadingVideo = true, uploadProgress = 0.25f) }
+            _uiState.update {
+                it.copy(isUploadingVideo = true, uploadProgress = 0.25f, uploadError = null)
+            }
             runCatching {
                 val context = getApplication<Application>()
                 runCatching {
@@ -200,16 +239,20 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         videoMeta = meta,
                         isUploadingVideo = false,
                         uploadProgress = 1.0f,
+                        uploadError = null,
                         exportResult = null,
-                        pipelineError = null
+                        pipelineError = null,
+                        userNotice = "ဗီဒီယို ရွေးချယ်ပြီးပါပြီ (${meta.aspectRatioLabel})"
                     )
                 }
             }.onFailure { err ->
+                val msg = err.message ?: "ဗီဒီယိုဖိုင် ဖတ်ရှု၍ မရပါ။"
                 _uiState.update {
                     it.copy(
                         isUploadingVideo = false,
                         uploadProgress = 0f,
-                        userNotice = "Could not load video: ${err.message}"
+                        uploadError = msg,
+                        userNotice = msg
                     )
                 }
             }
@@ -225,10 +268,20 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun updateSubtitleConfig(transform: (SubtitleConfig) -> SubtitleConfig) {
         _uiState.update { state ->
-            state.copy(
-                overlayConfig = state.overlayConfig.copy(
-                    subtitleConfig = transform(state.overlayConfig.subtitleConfig)
+            val updated = transform(state.overlayConfig.subtitleConfig)
+            viewModelScope.launch {
+                val cur = apiSettings.value
+                settingsRepo.saveApiSettings(
+                    cur.copy(
+                        subtitleEnabled = updated.enabled,
+                        subtitleFont = updated.fontFamily,
+                        subtitleSizeSp = updated.fontSizeSp,
+                        subtitleVerticalPosition = updated.verticalPosition
+                    )
                 )
+            }
+            state.copy(
+                overlayConfig = state.overlayConfig.copy(subtitleConfig = updated)
             )
         }
     }
@@ -243,42 +296,38 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun updateLogoConfig(transform: (LogoConfig) -> LogoConfig) {
-        _uiState.update { state ->
-            val updatedLogo = transform(state.overlayConfig.logoConfig)
-            viewModelScope.launch {
-                settingsRepo.saveBrandingDefaults(
-                    state.overlayConfig.watermarkConfig.text,
-                    updatedLogo.imageUri,
-                    state.overlayConfig.originalAudioMixLevel
-                )
-            }
-            state.copy(overlayConfig = state.overlayConfig.copy(logoConfig = updatedLogo))
-        }
-    }
-
-    fun onLogoImagePicked(uri: Uri) {
-        val context = getApplication<Application>()
-        runCatching {
-            context.contentResolver.takePersistableUriPermission(
-                uri,
-                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
-        }
-        updateLogoConfig { it.copy(imageUri = uri.toString()) }
-    }
-
     fun updateWatermarkConfig(transform: (WatermarkConfig) -> WatermarkConfig) {
         _uiState.update { state ->
             val updatedWm = transform(state.overlayConfig.watermarkConfig)
             viewModelScope.launch {
                 settingsRepo.saveBrandingDefaults(
                     updatedWm.text,
-                    state.overlayConfig.logoConfig.imageUri,
                     state.overlayConfig.originalAudioMixLevel
                 )
             }
             state.copy(overlayConfig = state.overlayConfig.copy(watermarkConfig = updatedWm))
+        }
+    }
+
+    fun updateVideoOutputOptions(
+        aspectRatio: VideoAspectRatioOption,
+        quality: VideoQualityOption
+    ) {
+        _uiState.update { state ->
+            viewModelScope.launch {
+                settingsRepo.saveApiSettings(
+                    apiSettings.value.copy(
+                        videoAspectRatio = aspectRatio,
+                        videoQuality = quality
+                    )
+                )
+            }
+            state.copy(
+                overlayConfig = state.overlayConfig.copy(
+                    aspectRatioOption = aspectRatio,
+                    qualityOption = quality
+                )
+            )
         }
     }
 
@@ -288,7 +337,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             viewModelScope.launch {
                 settingsRepo.saveBrandingDefaults(
                     state.overlayConfig.watermarkConfig.text,
-                    state.overlayConfig.logoConfig.imageUri,
                     clamped
                 )
             }
@@ -296,56 +344,28 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun saveApiSettings(newSettings: ApiSettings, message: String = "Keys & voice settings saved") {
+    fun saveApiSettings(
+        newSettings: ApiSettings,
+        message: String = "ပြင်ဆင်ချက်များကို သိမ်းဆည်းပြီးပါပြီ"
+    ) {
         viewModelScope.launch {
             settingsRepo.saveApiSettings(newSettings)
-            _uiState.update { it.copy(userNotice = message) }
-            val key = newSettings.activeElevenLabsKey()
-            if (key.isNotBlank()) {
-                refreshElevenLabsUsage(key)
-            } else {
-                _diagnosticState.update {
-                    it.copy(
-                        elevenLabsStatus = "No API key configured",
-                        elevenLabsConnected = null,
-                        usageInfo = null
+            _uiState.update { state ->
+                state.copy(
+                    userNotice = message,
+                    overlayConfig = state.overlayConfig.copy(
+                        subtitleConfig = state.overlayConfig.subtitleConfig.copy(
+                            enabled = newSettings.subtitleEnabled,
+                            fontFamily = newSettings.subtitleFont,
+                            fontSizeSp = newSettings.subtitleSizeSp,
+                            verticalPosition = newSettings.subtitleVerticalPosition
+                        ),
+                        voiceVolumeLevel = newSettings.voiceVolume,
+                        aspectRatioOption = newSettings.videoAspectRatio,
+                        qualityOption = newSettings.videoQuality
                     )
-                }
-            }
-        }
-    }
-
-    fun refreshElevenLabsUsage(apiKey: String) {
-        val trimmed = apiKey.trim()
-        if (trimmed.isEmpty()) {
-            _diagnosticState.update {
-                it.copy(
-                    elevenLabsStatus = "No ElevenLabs key configured",
-                    elevenLabsConnected = null,
-                    usageInfo = null
                 )
             }
-            return
-        }
-        viewModelScope.launch {
-            runCatching { apiClient.fetchElevenLabsUsage(trimmed) }
-                .onSuccess { usage ->
-                    _diagnosticState.update {
-                        it.copy(
-                            elevenLabsConnected = !usage.isExhausted,
-                            elevenLabsStatus = usage.statusLabel,
-                            usageInfo = usage
-                        )
-                    }
-                }
-                .onFailure { err ->
-                    _diagnosticState.update {
-                        it.copy(
-                            elevenLabsConnected = false,
-                            elevenLabsStatus = err.message ?: "Unable to verify ElevenLabs usage"
-                        )
-                    }
-                }
         }
     }
 
@@ -354,205 +374,50 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             _diagnosticState.update {
                 it.copy(
                     isTesting = true,
-                    groq1Status = if (draftSettings.groqKey1.isNotBlank()) "Checking..." else "Not configured",
-                    groq2Status = if (draftSettings.groqKey2.isNotBlank()) "Checking..." else "Not configured",
-                    assemblyStatus = if (draftSettings.assemblyKey.isNotBlank()) "Checking..." else "Not configured",
-                    elevenLabs1Status = if (draftSettings.elevenLabsKey1.isNotBlank()) "Checking..." else "Not configured",
-                    elevenLabs2Status = if (draftSettings.elevenLabsKey2.isNotBlank()) "Checking..." else "Not configured",
-                    edgeTtsStatus = "Checking Edge TTS...",
-                    lastPreviewMessage = null
+                    groqStatus = if (draftSettings.activeGroqKey().isNotBlank()) "စစ်ဆေးနေသည်..." else "Key မထည့်ရသေးပါ",
+                    assemblyStatus = if (draftSettings.assemblyKey.isNotBlank()) "စစ်ဆေးနေသည်..." else "Key မထည့်ရသေးပါ",
+                    geminiTtsStatus = if (draftSettings.geminiTtsKey.isNotBlank()) "Gemini TTS Key အသင့်ဖြစ်သည်" else "Part 2 တွင် ချိတ်ဆက်ရန်"
                 )
             }
 
-            // 1. Test Groq Key #1 & #2
-            val g1Res = if (draftSettings.groqKey1.isNotBlank()) {
-                runCatching { apiClient.testGroqConnection(draftSettings.groqKey1) }
-            } else null
-            val g2Res = if (draftSettings.groqKey2.isNotBlank()) {
-                runCatching { apiClient.testGroqConnection(draftSettings.groqKey2) }
+            val groqRes = if (draftSettings.activeGroqKey().isNotBlank()) {
+                runCatching { apiClient.testGroqConnection(draftSettings.activeGroqKey()) }
             } else null
 
-            // 2. Test AssemblyAI
             val asmRes = if (draftSettings.assemblyKey.isNotBlank()) {
                 runCatching { apiClient.testAssemblyAiConnection(draftSettings.assemblyKey) }
             } else null
 
-            // 3. Test ElevenLabs Key #1 & #2 Free Plan Quota
-            val el1Res = if (draftSettings.elevenLabsKey1.isNotBlank()) {
-                runCatching { apiClient.fetchElevenLabsUsage(draftSettings.elevenLabsKey1) }
-            } else null
-            val el2Res = if (draftSettings.elevenLabsKey2.isNotBlank()) {
-                runCatching { apiClient.fetchElevenLabsUsage(draftSettings.elevenLabsKey2) }
-            } else null
-
-            // 4. Test Edge TTS Burmese Female Voice (my-MM-NilarNeural)
-            val context = getApplication<Application>()
-            val mmVoice = EdgeVoiceCatalog.defaultMyanmarVoice()
-            val tmpFile = File(context.cacheDir, "edge_conn_test_${System.currentTimeMillis()}.mp3")
-            val edgeRes = runCatching {
-                apiClient.synthesizeWithEdgeTtsFree(
-                    text = "မင်္ဂလာပါ။ အသံစမ်းသပ်မှု အောင်မြင်ပါတယ်။",
-                    voice = mmVoice,
-                    speakingSpeed = draftSettings.speakingSpeed,
-                    outputMp3File = tmpFile
-                )
-            }
-            val edgeOk = edgeRes.isSuccess && tmpFile.exists() && tmpFile.length() > 0L
-            runCatching { tmpFile.delete() }
-
-            val activeElInfo = when {
-                draftSettings.activeElevenLabsIndex == 2 -> el2Res?.getOrNull() ?: el1Res?.getOrNull()
-                else -> el1Res?.getOrNull() ?: el2Res?.getOrNull()
-            }
-
             _diagnosticState.update {
                 it.copy(
                     isTesting = false,
-                    groq1Connected = g1Res?.isSuccess,
-                    groq1Status = g1Res?.fold(onSuccess = { s -> s }, onFailure = { e -> e.message ?: "Failed" }) ?: "Not configured",
-                    groq2Connected = g2Res?.isSuccess,
-                    groq2Status = g2Res?.fold(onSuccess = { s -> s }, onFailure = { e -> e.message ?: "Failed" }) ?: "Not configured",
+                    groqConnected = groqRes?.isSuccess,
+                    groqStatus = groqRes?.fold(onSuccess = { s -> s }, onFailure = { e -> e.message ?: "မအောင်မြင်ပါ" })
+                        ?: "Backend Secrets တွင် ထည့်သွင်းပါ",
                     assemblyConnected = asmRes?.isSuccess,
-                    assemblyStatus = asmRes?.fold(onSuccess = { s -> s }, onFailure = { e -> e.message ?: "Failed" }) ?: "Not configured",
-                    elevenLabs1Connected = el1Res?.map { u -> !u.isExhausted }?.getOrElse { false },
-                    elevenLabs1Status = el1Res?.fold(onSuccess = { u -> u.statusLabel }, onFailure = { e -> e.message ?: "Failed" }) ?: "Not configured",
-                    elevenLabs2Connected = el2Res?.map { u -> !u.isExhausted }?.getOrElse { false },
-                    elevenLabs2Status = el2Res?.fold(onSuccess = { u -> u.statusLabel }, onFailure = { e -> e.message ?: "Failed" }) ?: "Not configured",
-                    elevenLabsConnected = activeElInfo?.let { u -> !u.isExhausted },
-                    elevenLabsStatus = activeElInfo?.statusLabel ?: "Optional (Edge TTS Free Ready)",
-                    usageInfo = activeElInfo ?: it.usageInfo,
-                    edgeTtsConnected = edgeOk,
-                    edgeTtsStatus = if (edgeOk) "Connected (${mmVoice.id})" else "Unavailable: ${edgeRes.exceptionOrNull()?.message ?: "Failed"}",
-                    lastPreviewMessage = "All provider checks finished"
-                )
-            }
-        }
-    }
-
-    fun previewVoice(draftSettings: ApiSettings, previewLanguage: DetectedLanguage) {
-        stopVoicePreview()
-        previewJob = viewModelScope.launch {
-            _diagnosticState.update {
-                it.copy(
-                    isPreviewing = true,
-                    lastPreviewMessage = "Synthesizing female ${previewLanguage.label} preview..."
-                )
-            }
-            val sampleText = when (previewLanguage) {
-                DetectedLanguage.AMERICAN_ENGLISH ->
-                    "One unexpected decision changed everything in that quiet town."
-                DetectedLanguage.BRITISH_ENGLISH ->
-                    "Nobody realised the true secret until midnight."
-                DetectedLanguage.MYANMAR ->
-                    "အဲ့ဒီညက သူတို့အားလုံး မထင်မှတ်ထားတဲ့ အမှန်တရားကို တွေ့လိုက်ရပါတယ်။"
-            }
-
-            val context = getApplication<Application>()
-            val previewFile = File(context.cacheDir, "voice_preview.mp3")
-            voiceoverRouter.resetSessionState()
-
-            val result = runCatching {
-                voiceoverRouter.synthesizeSegment(
-                    text = sampleText,
-                    settings = draftSettings,
-                    outputMp3File = previewFile,
-                    explicitLanguage = previewLanguage
-                )
-            }
-
-            if (result.isFailure) {
-                val err = result.exceptionOrNull()?.message ?: "Voice preview failed"
-                _diagnosticState.update {
-                    it.copy(
-                        isPreviewing = false,
-                        lastPreviewMessage = "Preview error: $err"
-                    )
-                }
-                _uiState.update { it.copy(userNotice = err) }
-                return@launch
-            }
-
-            val outcome = result.getOrThrow()
-            _diagnosticState.update {
-                it.copy(
-                    isPreviewing = true,
-                    lastPreviewMessage = "Playing: ${outcome.providerUsed} • ${outcome.voiceIdUsed}"
-                )
-            }
-
-            if (outcome.providerUsed.contains("ElevenLabs", ignoreCase = true) &&
-                draftSettings.activeElevenLabsKey().isNotBlank()
-            ) {
-                runCatching { apiClient.fetchElevenLabsUsage(draftSettings.activeElevenLabsKey()) }
-                    .onSuccess { info ->
-                        _diagnosticState.update { it.copy(usageInfo = info, elevenLabsStatus = info.statusLabel) }
+                    assemblyStatus = asmRes?.fold(onSuccess = { s -> s }, onFailure = { e -> e.message ?: "မအောင်မြင်ပါ" })
+                        ?: "Backend Secrets တွင် ထည့်သွင်းပါ",
+                    geminiTtsConnected = draftSettings.geminiTtsKey.isNotBlank(),
+                    geminiTtsStatus = if (draftSettings.geminiTtsKey.isNotBlank()) {
+                        "Gemini TTS အသင့်ဖြစ်သည်"
+                    } else {
+                        "Part 2 တွင် ချိတ်ဆက်ရန် အသင့်ဖြစ်သည်"
                     }
-            }
-
-            runCatching {
-                val mp = MediaPlayer().apply {
-                    setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .build()
-                    )
-                    setDataSource(previewFile.absolutePath)
-                    setOnCompletionListener { stopVoicePreview() }
-                    setOnErrorListener { _, _, _ ->
-                        stopVoicePreview()
-                        true
-                    }
-                    prepare()
-                    start()
-                }
-                previewPlayer = mp
-            }.onFailure { err ->
-                _diagnosticState.update {
-                    it.copy(
-                        isPreviewing = false,
-                        lastPreviewMessage = "Unable to play audio: ${err.message}"
-                    )
-                }
+                )
             }
         }
     }
 
-    fun stopVoicePreview() {
-        previewJob?.cancel()
-        previewJob = null
-        runCatching {
-            previewPlayer?.stop()
-            previewPlayer?.release()
-        }
-        previewPlayer = null
-        _diagnosticState.update { it.copy(isPreviewing = false) }
-    }
-
-    fun validateKeysBeforeStart(): String? {
+    fun validateBeforeStart(): String? {
         val cfg = apiSettings.value
+        if (_uiState.value.videoMeta == null) {
+            return "ကျေးဇူးပြု၍ ဦးစွာ ဗီဒီယိုဖိုင် တစ်ခု ရွေးချယ်ပါ။"
+        }
         if (cfg.assemblyKey.isBlank()) {
-            return "Please enter your AssemblyAI Free API Key in Settings first."
+            return "AssemblyAI Key မရှိသေးပါ — Settings ရှိ Secure Vault တွင် ချိတ်ဆက်ပါ။"
         }
         if (cfg.activeGroqKey().isBlank()) {
-            return "Please enter at least one Groq Free API Key in Settings first."
-        }
-        when (cfg.effectiveTtsMode()) {
-            TtsProviderMode.ELEVENLABS_ONLY -> {
-                if (cfg.activeElevenLabsKey().isBlank()) {
-                    return "Manual ElevenLabs mode requires an ElevenLabs Free Plan API Key in Settings."
-                }
-            }
-            TtsProviderMode.EDGE_TTS_ONLY -> {
-                if (!cfg.edgeTtsUniversalEnabled) {
-                    return "Edge TTS Free is disabled in Settings."
-                }
-            }
-            TtsProviderMode.AUTO -> {
-                if (cfg.activeElevenLabsKey().isBlank() && !cfg.edgeTtsUniversalEnabled) {
-                    return "Please configure an ElevenLabs API Key or enable Edge TTS Free in Settings."
-                }
-            }
+            return "Groq Key မရှိသေးပါ — Settings ရှိ Secure Vault တွင် ချိတ်ဆက်ပါ။"
         }
         return null
     }
@@ -563,7 +428,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             it.copy(
                 isProcessing = false,
-                statusHeadline = "Cancelled"
+                statusHeadline = "လုပ်ငန်းစဉ်ကို ရပ်တန့်လိုက်ပါပြီ"
             )
         }
     }
@@ -594,21 +459,23 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun runRecapPipelineInternal(meta: VideoMeta, resumeEntity: RecapJobEntity?) {
         val settings = apiSettings.value
+        val overlaySnap = _uiState.value.overlayConfig
         val context = getApplication<Application>()
 
         pipelineJob?.cancel()
         pipelineJob = viewModelScope.launch {
-            voiceoverRouter.resetSessionState()
-
             val jobId = resumeEntity?.jobId ?: "job_${UUID.randomUUID().toString().take(8)}_${System.currentTimeMillis()}"
             var jobEntity = resumeEntity?.copy(isRunning = true, errorMessage = null) ?: RecapJobEntity(
                 jobId = jobId,
+                projectTitle = meta.displayName.substringBeforeLast('.'),
                 videoUriString = meta.uri.toString(),
                 videoDisplayName = meta.displayName,
                 videoDurationMs = meta.durationMs,
                 videoWidth = meta.width,
                 videoHeight = meta.height,
                 videoRotation = meta.rotation,
+                aspectRatioName = overlaySnap.aspectRatioOption.name,
+                qualityName = overlaySnap.qualityOption.name,
                 isRunning = true
             )
             lastPersistedJob = jobEntity
@@ -621,7 +488,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     hasRecoverableJob = true,
                     activeJobId = jobId,
                     overallProgress = jobEntity.progressFraction.coerceAtLeast(0.02f),
-                    statusHeadline = "Starting NauntToe Studio pipeline...",
+                    statusHeadline = "NT Recap လုပ်ငန်းစဉ် စတင်နေသည်...",
                     pipelineError = null,
                     exportResult = null,
                     pipelineSteps = RecapJobRepository.buildStepUiList(jobEntity)
@@ -630,7 +497,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
             val workDir = File(context.filesDir, "job_work_$jobId").apply { mkdirs() }
             val outDir = File(context.filesDir, "exports").apply { mkdirs() }
-            val framesDir = File(outDir, "frames_$jobId").apply { mkdirs() }
             var currentStep = PipelineStepType.UPLOAD
 
             suspend fun persistProgress(
@@ -660,141 +526,94 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 // 1. UPLOAD / VERIFY SOURCE VIDEO
                 currentStep = PipelineStepType.UPLOAD
                 if (!RecapJobRepository.isStageCompleted(jobEntity.completedStagesMask, currentStep)) {
-                    markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "Verifying ${meta.displayName} (${formatMs(meta.durationMs)})")
-                    updateProgress(0.06f, "Preparing source ${meta.aspectRatioLabel} video...")
-                    persistProgress(currentStep, 0.06f, "Preparing source video...", completed = true)
-                    markStep(currentStep, PipelineStepStatus.COMPLETED, "Ready • ${meta.effectiveWidth}×${meta.effectiveHeight} • ${formatMs(meta.durationMs)}")
+                    markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "ဗီဒီယိုဖိုင် စစ်ဆေးနေသည် (${meta.displayName})")
+                    updateProgress(0.08f, "မူရင်း ${meta.aspectRatioLabel} ဗီဒီယိုကို ပြင်ဆင်နေသည်...")
+                    persistProgress(currentStep, 0.08f, "ဗီဒီယို စစ်ဆေးပြီးပါပြီ", completed = true)
+                    markStep(currentStep, PipelineStepStatus.COMPLETED, "${meta.effectiveWidth}×${meta.effectiveHeight} • ${formatMs(meta.durationMs)}")
                 }
 
                 // 2. EXTRACT AUDIO
                 currentStep = PipelineStepType.EXTRACT_AUDIO
                 val wavFile = jobEntity.extractedWavPath?.let { File(it) } ?: File(workDir, "extracted_audio.wav")
                 if (!RecapJobRepository.isStageCompleted(jobEntity.completedStagesMask, currentStep) || !wavFile.exists()) {
-                    markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "Extracting audio track to 16kHz WAV...")
-                    updateProgress(0.14f, "Extracting original movie audio...")
+                    markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "16kHz WAV အသံဖိုင် ထုတ်ယူနေသည်...")
+                    updateProgress(0.16f, "မူရင်းဗီဒီယိုမှ အသံဖိုင် ထုတ်ယူနေသည်...")
                     val hasAudio = VideoProcessor.extractAudioToWav(context, meta.uri, wavFile)
                     if (!hasAudio) {
-                        throw IllegalStateException("This video has no spoken audio track to transcribe.")
+                        throw IllegalStateException("ဤဗီဒီယိုတွင် စကားပြောအသံ Track မပါဝင်ပါ။")
                     }
                     jobEntity = jobEntity.copy(extractedWavPath = wavFile.absolutePath)
-                    persistProgress(currentStep, 0.16f, "Audio extracted", completed = true)
-                    markStep(currentStep, PipelineStepStatus.COMPLETED, "Audio extracted (${wavFile.length() / 1024} KB WAV)")
+                    persistProgress(currentStep, 0.18f, "အသံဖိုင် ထုတ်ယူပြီးပါပြီ", completed = true)
+                    markStep(currentStep, PipelineStepStatus.COMPLETED, "${wavFile.length() / 1024} KB WAV ရရှိပါပြီ")
                 }
 
-                // 3. TRANSCRIBE (AssemblyAI with Speaker Labels + Utterance & Word Timestamps)
+                // 3. TRANSCRIBE
                 currentStep = PipelineStepType.TRANSCRIBE
                 var rawSegments = RecapJobRepository.decodeSegments(jobEntity.segmentsJson)
                 if (!RecapJobRepository.isStageCompleted(jobEntity.completedStagesMask, currentStep) || rawSegments.isEmpty()) {
-                    markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "Transcribing with AssemblyAI (utterances & words)...")
-                    updateProgress(0.26f, "Uploading audio to AssemblyAI...")
+                    markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "AssemblyAI ဖြင့် Dialogue ဖတ်ရှုနေသည်...")
+                    updateProgress(0.28f, "AssemblyAI သို့ အသံပေးပို့နေသည်...")
                     rawSegments = apiClient.transcribeWithAssemblyAi(wavFile, settings.assemblyKey) { msg ->
                         markStep(PipelineStepType.TRANSCRIBE, PipelineStepStatus.IN_PROGRESS, msg)
-                        updateProgress(0.28f, msg)
+                        updateProgress(0.32f, msg)
                     }
                     if (rawSegments.isEmpty()) {
-                        throw IllegalStateException("AssemblyAI detected no spoken dialogue in this video.")
+                        throw IllegalStateException("AssemblyAI မှ စကားပြော Dialogue များ မတွေ့ရှိပါ။")
                     }
                     jobEntity = jobEntity.copy(segmentsJson = RecapJobRepository.encodeSegments(rawSegments))
-                    persistProgress(currentStep, 0.34f, "Transcribed ${rawSegments.size} segments", completed = true)
-                    markStep(currentStep, PipelineStepStatus.COMPLETED, "${rawSegments.size} timed utterances captured")
+                    persistProgress(currentStep, 0.36f, "စာကြောင်း ${rawSegments.size} ခု ဖမ်းယူပြီး", completed = true)
+                    markStep(currentStep, PipelineStepStatus.COMPLETED, "Dialogue ${rawSegments.size} ခု ဖတ်ရှုပြီးပါပြီ")
                 }
 
-                // 4. TRANSLATE (Groq Key 1 -> Key 2 Free Rotation, Everyday Spoken Myanmar Unicode)
+                // 4. TRANSLATE (Groq ONLY, strictly Myanmar Unicode)
                 currentStep = PipelineStepType.TRANSLATE
-                var bundle: TranslationBundle? = if (
-                    RecapJobRepository.isStageCompleted(jobEntity.completedStagesMask, currentStep) &&
-                    rawSegments.any { it.burmeseText.isNotBlank() }
+                var translatedSegments = RecapJobRepository.decodeSegments(jobEntity.segmentsJson)
+                if (!RecapJobRepository.isStageCompleted(jobEntity.completedStagesMask, currentStep) ||
+                    translatedSegments.none { it.burmeseText.isNotBlank() }
                 ) {
-                    TranslationBundle(
-                        segments = rawSegments,
-                        thumbnailHeadline = jobEntity.thumbnailHeadline,
-                        tiktokCaption = jobEntity.tiktokCaption,
-                        hashtags = RecapJobRepository.decodeHashtags(jobEntity.hashtagsJson)
-                    )
-                } else null
-
-                if (bundle == null) {
-                    markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "Localizing into everyday spoken Myanmar Unicode via Groq...")
-                    updateProgress(0.42f, "Translating dialogue with Groq...")
-                    bundle = runGroqWithRotation(settings) { key ->
-                        apiClient.translateAndGenerateMetadataWithGroq(rawSegments, meta.durationMs, key)
+                    markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "Groq ဖြင့် မြန်မာ Unicode ဘာသာပြန်နေသည်...")
+                    updateProgress(0.46f, "သဘာဝကျသော မြန်မာစကားပြောသို့ ပြောင်းလဲနေသည်...")
+                    translatedSegments = runGroqWithRotation(settings) { key ->
+                        apiClient.translateDialogueWithGroq(rawSegments, meta.durationMs, key)
                     }
-                    jobEntity = jobEntity.copy(
-                        segmentsJson = RecapJobRepository.encodeSegments(bundle.segments),
-                        thumbnailHeadline = bundle.thumbnailHeadline,
-                        tiktokCaption = bundle.tiktokCaption,
-                        hashtagsJson = RecapJobRepository.encodeHashtags(bundle.hashtags)
+                    val normalized = LanguageAndVoiceRouter.normalizeSegments(
+                        translatedSegments.mapIndexed { idx, seg ->
+                            val start = seg.startMs.coerceIn(0L, maxOf(0L, meta.durationMs - 500L))
+                            val end = seg.endMs.coerceIn(start + 400L, meta.durationMs)
+                            seg.copy(index = idx, startMs = start, endMs = end)
+                        }
                     )
-                    persistProgress(currentStep, 0.48f, "Burmese script & tags ready", completed = true)
-                    markStep(currentStep, PipelineStepStatus.COMPLETED, "Myanmar Unicode script ready (${bundle.segments.size} lines)")
+                    translatedSegments = normalized
+                    jobEntity = jobEntity.copy(segmentsJson = RecapJobRepository.encodeSegments(normalized))
+                    persistProgress(currentStep, 0.54f, "မြန်မာ Unicode ဘာသာပြန်ပြီး", completed = true)
+                    markStep(currentStep, PipelineStepStatus.COMPLETED, "မြန်မာစာကြောင်း ${normalized.size} ခု အသင့်ဖြစ်ပါပြီ")
                 }
 
-                // 5. TIMELINE & CAPTION
-                currentStep = PipelineStepType.TIMELINE_CAPTION
-                var alignedSegments = RecapJobRepository.decodeSegments(jobEntity.segmentsJson)
-                if (!RecapJobRepository.isStageCompleted(jobEntity.completedStagesMask, currentStep)) {
-                    markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "Aligning utterance timeline & TikTok metadata...")
-                    updateProgress(0.52f, "Syncing dialogue windows...")
-                    val clampedBase = bundle.segments.mapIndexed { idx, seg ->
-                        val clampedStart = seg.startMs.coerceIn(0L, maxOf(0L, meta.durationMs - 500L))
-                        val clampedEnd = seg.endMs.coerceIn(clampedStart + 400L, meta.durationMs)
-                        seg.copy(index = idx, startMs = clampedStart, endMs = clampedEnd)
-                    }
-                    alignedSegments = LanguageAndVoiceRouter.normalizeAndSplitMixedSegments(
-                        segments = clampedBase,
-                        preferredAccent = settings.englishAccent
-                    )
-                    jobEntity = jobEntity.copy(segmentsJson = RecapJobRepository.encodeSegments(alignedSegments))
-                    persistProgress(currentStep, 0.54f, "Timeline & caption aligned", completed = true)
-                    markStep(
-                        currentStep,
-                        PipelineStepStatus.COMPLETED,
-                        "Timeline aligned (${alignedSegments.size} lines) • ${bundle.hashtags.size} tags"
-                    )
-                }
-
-                // 6. SUBTITLES & CONSISTENT FEMALE VOICEOVER + DURATION CHECK & GROQ CONDENSATION
-                currentStep = PipelineStepType.SUBTITLES
+                // 5. VOICEOVER (Gemini TTS — Part 2 Voice Engine)
+                currentStep = PipelineStepType.VOICEOVER
                 val voicedSegments = mutableListOf<TranscriptSegment>()
-                val providersSeen = linkedSetOf<String>()
-                var fallbackUsed = false
-
                 if (RecapJobRepository.isStageCompleted(jobEntity.completedStagesMask, currentStep) &&
-                    alignedSegments.isNotEmpty() &&
-                    alignedSegments.all { !it.voiceAudioPath.isNullOrBlank() && File(it.voiceAudioPath!!).exists() }
+                    translatedSegments.isNotEmpty() &&
+                    translatedSegments.all { !it.voiceAudioPath.isNullOrBlank() && File(it.voiceAudioPath!!).exists() }
                 ) {
-                    voicedSegments.addAll(alignedSegments)
-                    voicedSegments.forEach { if (it.providerUsed.isNotBlank()) providersSeen.add(it.providerUsed) }
+                    voicedSegments.addAll(translatedSegments)
                 } else {
-                    markStep(
-                        currentStep,
-                        PipelineStepStatus.IN_PROGRESS,
-                        "Synthesizing consistent female voiceover (${settings.effectiveTtsMode().shortLabel})..."
-                    )
-                    for (i in alignedSegments.indices) {
-                        var seg = alignedSegments[i]
-                        val mp3File = File(workDir, "vo_$i.mp3")
+                    markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "Gemini TTS ဖြင့် မြန်မာအသံ ဖန်တီးနေသည်...")
+                    for (i in translatedSegments.indices) {
+                        val seg = translatedSegments[i]
+                        val audioOut = File(workDir, "vo_$i.wav")
                         var textToSpeak = seg.burmeseText.ifBlank { seg.originalText }
 
                         var outcome = voiceoverRouter.synthesizeSegment(
                             text = textToSpeak,
                             settings = settings,
-                            outputMp3File = mp3File,
-                            explicitLanguage = seg.detectedLanguage
+                            outputAudioFile = audioOut
                         )
-                        var measuredMs = VideoProcessor.measureAudioDurationMs(mp3File.absolutePath)
-
-                        val nextStart = alignedSegments.getOrNull(i + 1)?.startMs ?: meta.durationMs
+                        var measuredMs = VideoProcessor.measureAudioDurationMs(audioOut.absolutePath)
+                        val nextStart = translatedSegments.getOrNull(i + 1)?.startMs ?: meta.durationMs
                         val availableWindowMs = (nextStart - seg.startMs - 80L).coerceAtLeast(900L)
 
-                        // If spoken Burmese duration exceeds available dialogue window beyond natural speed,
-                        // condense concisely via Groq and re-synthesize once so timing stays natural.
                         if (measuredMs > (availableWindowMs * 1.18).toLong() && textToSpeak.length > 14) {
-                            markStep(
-                                currentStep,
-                                PipelineStepStatus.IN_PROGRESS,
-                                "Fitting line ${i + 1}/${alignedSegments.size} (${measuredMs}ms > ${availableWindowMs}ms)..."
-                            )
                             val condensed = runCatching {
                                 runGroqWithRotation(settings) { key ->
                                     apiClient.condenseBurmeseSegmentForWindow(seg, availableWindowMs / 1000.0, key)
@@ -805,158 +624,117 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                                 outcome = voiceoverRouter.synthesizeSegment(
                                     text = textToSpeak,
                                     settings = settings,
-                                    outputMp3File = mp3File,
-                                    explicitLanguage = seg.detectedLanguage
+                                    outputAudioFile = audioOut
                                 )
-                                measuredMs = VideoProcessor.measureAudioDurationMs(mp3File.absolutePath)
+                                measuredMs = VideoProcessor.measureAudioDurationMs(audioOut.absolutePath)
                             }
                         }
-
-                        providersSeen.add(outcome.providerUsed)
-                        if (outcome.fallbackTriggered) fallbackUsed = true
 
                         voicedSegments.add(
                             seg.copy(
                                 burmeseText = textToSpeak,
-                                voiceAudioPath = mp3File.absolutePath,
+                                voiceAudioPath = audioOut.absolutePath,
                                 measuredAudioDurationMs = measuredMs,
                                 detectedLanguage = outcome.detectedLanguage,
                                 providerUsed = outcome.providerUsed,
                                 voiceIdUsed = outcome.voiceIdUsed
                             )
                         )
-
-                        val stepFrac = (i + 1).toFloat() / alignedSegments.size.toFloat()
+                        val stepFrac = (i + 1).toFloat() / translatedSegments.size.toFloat()
                         updateProgress(
                             0.54f + stepFrac * 0.20f,
-                            "Voiceover ${i + 1}/${alignedSegments.size} (${outcome.providerUsed})..."
+                            "Gemini TTS Voiceover ${i + 1}/${translatedSegments.size}..."
                         )
                     }
-
-                    val summaryText = buildProviderSummary(providersSeen, fallbackUsed, settings)
                     jobEntity = jobEntity.copy(
                         segmentsJson = RecapJobRepository.encodeSegments(voicedSegments),
-                        voiceoverSummary = summaryText
+                        voiceoverSummary = "Gemini TTS (${settings.voiceGender.label})"
                     )
-                    persistProgress(currentStep, 0.74f, "Voiceover clips ready", completed = true)
-                    markStep(currentStep, PipelineStepStatus.COMPLETED, "${voicedSegments.size} female clips measured & ready • $summaryText")
+                    persistProgress(currentStep, 0.74f, "Voiceover အသံဖိုင်များ ပြီးစီးပါပြီ", completed = true)
+                    markStep(currentStep, PipelineStepStatus.COMPLETED, "Gemini TTS အသံ ${voicedSegments.size} ခု ပြီးစီးပါပြီ")
                 }
 
-                val providerSummary = buildProviderSummary(providersSeen, fallbackUsed, settings)
-
-                if (settings.activeElevenLabsKey().isNotBlank()) {
-                    refreshElevenLabsUsage(settings.activeElevenLabsKey())
-                }
-
-                // 7. RENDER VIDEO (Verified 1080x1920 MP4 + Groq Vision AI Best Frame Thumbnail)
-                currentStep = PipelineStepType.RENDER_VIDEO
-                val stateSnap = _uiState.value
-                markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "Mixing voiceover + ${((stateSnap.overlayConfig.originalAudioMixLevel) * 100).toInt()}% source audio...")
-                updateProgress(0.76f, "Building full-length audio timeline...")
-
+                // 6. SYNC TIMELINE
+                currentStep = PipelineStepType.SYNC_TIMELINE
+                markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "စာတန်းနှင့် Voiceover အချိန်ကိုက် ညှိနှိုင်းနေသည်...")
+                updateProgress(0.77f, "စာတန်းနှင့် အသံ Timeline ချိန်ညှိနေသည်...")
                 val timelineResult = VideoProcessor.buildSyncedTimelineAudio(
                     context = context,
                     sourceVideoUri = meta.uri,
                     durationMs = meta.durationMs,
                     segments = voicedSegments,
-                    originalAudioMixLevel = stateSnap.overlayConfig.originalAudioMixLevel
+                    originalAudioMixLevel = overlaySnap.originalAudioMixLevel,
+                    voiceVolumeLevel = overlaySnap.voiceVolumeLevel
                 )
+                persistProgress(currentStep, 0.80f, "အချိန်ကိုက် ချိန်ညှိပြီးပါပြီ", completed = true)
+                markStep(currentStep, PipelineStepStatus.COMPLETED, "စာတန်း ${timelineResult.syncedSegments.size} ခု ချိန်ညှိပြီးပါပြီ")
 
-                val outMp4 = File(outDir, "NauntToe_Recap_${System.currentTimeMillis()}.mp4")
+                // 7. RENDER MP4
+                currentStep = PipelineStepType.RENDER_VIDEO
+                val (expectedW, expectedH) = GlVideoRenderer.resolveOutputDimensions(
+                    videoMeta = meta,
+                    aspectRatioOption = overlaySnap.aspectRatioOption,
+                    qualityOption = overlaySnap.qualityOption
+                )
+                val outMp4 = File(outDir, "NT_Recap_${System.currentTimeMillis()}.mp4")
                 GlVideoRenderer.renderFullLengthRecapMp4(
                     context = context,
                     videoMeta = meta,
                     segments = timelineResult.syncedSegments,
                     timelinePcm = timelineResult.pcm,
-                    subtitleConfig = stateSnap.overlayConfig.subtitleConfig,
-                    blurConfig = stateSnap.overlayConfig.blurConfig,
-                    logoConfig = stateSnap.overlayConfig.logoConfig,
-                    watermarkConfig = stateSnap.overlayConfig.watermarkConfig,
+                    subtitleConfig = overlaySnap.subtitleConfig,
+                    blurConfig = overlaySnap.blurConfig,
+                    watermarkConfig = overlaySnap.watermarkConfig,
+                    aspectRatioOption = overlaySnap.aspectRatioOption,
+                    qualityOption = overlaySnap.qualityOption,
                     outMp4File = outMp4
                 ) { renderFrac ->
                     updateProgress(
-                        0.78f + renderFrac * 0.16f,
-                        "Rendering 1080×1920 MP4 (${(renderFrac * 100).toInt()}%)..."
+                        0.80f + renderFrac * 0.16f,
+                        "${expectedW}×${expectedH} MP4 ထုတ်လုပ်နေသည် (${(renderFrac * 100).toInt()}%)..."
                     )
                     markStep(
                         currentStep,
                         PipelineStepStatus.IN_PROGRESS,
-                        "Encoding 1080×1920 frames ${(renderFrac * 100).toInt()}%..."
+                        "Video Frame များ Encode လုပ်နေသည် ${(renderFrac * 100).toInt()}%..."
                     )
                 }
 
-                // Strict final MP4 validation (file non-empty, H.264 + AAC streams, 1080x1920, duration)
-                updateProgress(0.95f, "Verifying exported 1080×1920 MP4 streams...")
+                updateProgress(0.97f, "MP4 ဖိုင် အရည်အသွေး စစ်ဆေးနေသည်...")
                 val verified = VideoProcessor.verifyExportedMp4(
                     file = outMp4,
-                    expectedWidth = GlVideoRenderer.OUT_WIDTH,
-                    expectedHeight = GlVideoRenderer.OUT_HEIGHT,
+                    expectedWidth = expectedW,
+                    expectedHeight = expectedH,
                     expectedMinDurationMs = meta.durationMs
                 )
-
-                // Extract 8 frames -> Groq Vision selects best representative movie frame
-                updateProgress(0.97f, "Selecting best movie frame via Groq Vision...")
-                val candidateFrames = VideoProcessor.extractThumbnailCandidates(
-                    context = context,
-                    videoUri = meta.uri,
-                    durationMs = meta.durationMs,
-                    framesDir = framesDir,
-                    count = 8
-                )
-                val storySummary = "${bundle.thumbnailHeadline}\n${bundle.tiktokCaption}"
-                val bestFrameIdx = if (candidateFrames.isNotEmpty()) {
-                    runCatching {
-                        runGroqWithRotation(settings) { key ->
-                            apiClient.selectBestThumbnailFrameWithGroqVision(
-                                frameFiles = candidateFrames.map { File(it.frameImagePath) },
-                                storyContext = storySummary,
-                                apiKey = key
-                            )
-                        }
-                    }.getOrDefault(0).coerceIn(0, candidateFrames.lastIndex)
-                } else 0
-
-                val thumbConfig = ThumbnailOverlayConfig(headlineText = bundle.thumbnailHeadline)
-                val thumbFile = File(outDir, "NauntToe_Thumb_${System.currentTimeMillis()}.png")
-                val selectedCandidate = candidateFrames.getOrNull(bestFrameIdx)
-                if (selectedCandidate != null) {
-                    VideoProcessor.renderThumbnailFromFrame(
-                        context = context,
-                        framePath = selectedCandidate.frameImagePath,
-                        config = thumbConfig,
-                        outPngFile = thumbFile
-                    )
-                }
 
                 jobEntity = jobEntity.copy(
                     currentStageOrdinal = currentStep.ordinal,
                     completedStagesMask = RecapJobRepository.markStageCompleted(jobEntity.completedStagesMask, currentStep),
                     progressFraction = 1.0f,
-                    statusHeadline = "Complete • 1080×1920 • ${formatMs(verified.durationMs)}",
+                    statusHeadline = "ပြီးစီးပါပြီ • ${verified.width}×${verified.height} • ${formatMs(verified.durationMs)}",
                     isRunning = false,
                     isCompleted = true,
                     errorMessage = null,
                     segmentsJson = RecapJobRepository.encodeSegments(timelineResult.syncedSegments),
-                    candidateFramesJson = RecapJobRepository.encodeCandidates(candidateFrames),
-                    selectedFrameIndex = bestFrameIdx,
                     outputVideoPath = outMp4.absolutePath,
+                    outputWidth = verified.width,
+                    outputHeight = verified.height,
                     outputFileSizeBytes = verified.fileSizeBytes,
                     outputDurationMs = verified.durationMs,
-                    outputThumbnailPath = thumbFile.absolutePath,
-                    voiceoverSummary = providerSummary
+                    voiceoverSummary = "Gemini TTS (${settings.voiceGender.label})"
                 )
                 lastPersistedJob = jobEntity
                 jobRepo.saveJob(jobEntity)
 
-                // Clean temporary WAV & voiceover clips cleanly now that MP4 is verified
                 runCatching { workDir.deleteRecursively() }
 
                 markStep(
                     currentStep,
                     PipelineStepStatus.COMPLETED,
-                    "Verified ${verified.width}×${verified.height} ${verified.codecSummary} • ${formatMs(verified.durationMs)}"
+                    "${verified.width}×${verified.height} ${verified.codecSummary} • ${formatMs(verified.durationMs)}"
                 )
-                updateProgress(1.0f, "Complete • $providerSummary • ${formatMs(verified.durationMs)}")
+                updateProgress(1.0f, "ပြီးစီးပါပြီ • ${verified.width}×${verified.height} MP4")
 
                 _uiState.update {
                     it.copy(
@@ -971,34 +749,29 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                             videoWidth = verified.width,
                             videoHeight = verified.height,
                             codecSummary = verified.codecSummary,
-                            thumbnailPath = thumbFile.absolutePath,
-                            thumbnailHeadline = bundle.thumbnailHeadline,
-                            thumbnailConfig = thumbConfig,
-                            candidateFrames = candidateFrames,
-                            selectedFrameIndex = bestFrameIdx,
-                            tiktokCaption = bundle.tiktokCaption,
-                            hashtags = bundle.hashtags,
+                            aspectRatioOption = overlaySnap.aspectRatioOption,
+                            qualityOption = overlaySnap.qualityOption,
                             segments = timelineResult.syncedSegments,
-                            voiceoverProviderSummary = providerSummary
+                            voiceoverProviderSummary = "Gemini TTS"
                         )
                     )
                 }
             } catch (ce: CancellationException) {
                 jobEntity = jobEntity.copy(
                     isRunning = false,
-                    statusHeadline = "Cancelled at ${currentStep.label}"
+                    statusHeadline = "${currentStep.label} အဆင့်တွင် ရပ်တန့်ခဲ့သည်"
                 )
                 lastPersistedJob = jobEntity
                 runCatching { jobRepo.saveJob(jobEntity) }
                 throw ce
             } catch (e: Exception) {
-                val msg = e.message ?: "Unknown processing error"
+                val msg = e.message ?: "မသိရှိသော အမှားတစ်ခု ဖြစ်ပွားခဲ့ပါသည်။"
                 markStep(currentStep, PipelineStepStatus.FAILED, msg)
                 jobEntity = jobEntity.copy(
                     currentStageOrdinal = currentStep.ordinal,
                     isRunning = false,
                     errorMessage = msg,
-                    statusHeadline = "Stopped at ${currentStep.label}"
+                    statusHeadline = "${currentStep.label} အဆင့်တွင် ရပ်တန့်သွားသည်"
                 )
                 lastPersistedJob = jobEntity
                 runCatching { jobRepo.saveJob(jobEntity) }
@@ -1008,7 +781,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         isProcessing = false,
                         hasRecoverableJob = true,
                         pipelineError = msg,
-                        statusHeadline = "Error at ${currentStep.label}"
+                        statusHeadline = "${currentStep.label} အဆင့်တွင် အမှားဖြစ်ပွားသည်"
                     )
                 }
             }
@@ -1021,33 +794,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     ): T {
         val primary = settings.activeGroqKey()
         if (primary.isBlank()) {
-            throw IllegalStateException("Groq API Key is missing. Add at least one Groq key in Settings.")
+            throw IllegalStateException("Groq API Key မရှိသေးပါ။ Secure Vault တွင် ထည့်သွင်းပါ။")
         }
         return try {
             block(primary)
         } catch (primaryErr: Exception) {
             val backup = settings.backupGroqKey()
             if (backup.isNullOrBlank()) {
-                throw IllegalStateException("Groq quota/request failed (${primaryErr.message}). Add a backup Groq Key #2 or retry later.")
+                throw IllegalStateException("Groq ချိတ်ဆက်မှု မအောင်မြင်ပါ (${primaryErr.message})။")
             }
-            try {
-                block(backup)
-            } catch (backupErr: Exception) {
-                throw IllegalStateException("All configured free Groq keys reached quota or failed: ${backupErr.message}")
-            }
-        }
-    }
-
-    private fun buildProviderSummary(
-        providersSeen: Set<String>,
-        fallbackUsed: Boolean,
-        settings: ApiSettings
-    ): String {
-        return when {
-            providersSeen.isEmpty() -> settings.effectiveTtsMode().shortLabel
-            fallbackUsed && providersSeen.any { it.contains("ElevenLabs") } ->
-                "ElevenLabs Free → Edge TTS (Auto Fallback)"
-            else -> providersSeen.joinToString(" + ")
+            block(backup)
         }
     }
 
@@ -1058,123 +814,28 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             _uiState.update { it.copy(isSavingVideo = true) }
             runCatching {
                 val file = File(result.outputVideoPath)
-                val name = "NauntToe_Recap_${System.currentTimeMillis()}.mp4"
+                val name = "NT_Recap_${System.currentTimeMillis()}.mp4"
                 VideoProcessor.saveVideoToGallery(getApplication(), file, name)
             }.onSuccess { savedUri ->
+                lastPersistedJob?.let { job ->
+                    val updated = job.copy(savedVideoUri = savedUri)
+                    lastPersistedJob = updated
+                    runCatching { jobRepo.saveJob(updated) }
+                }
                 _uiState.update {
                     it.copy(
                         isSavingVideo = false,
                         exportResult = it.exportResult?.copy(savedVideoUri = savedUri),
-                        userNotice = "Saved 1080×1920 MP4 (${formatMs(result.durationMs)}) to Gallery"
+                        userNotice = "Gallery ထဲသို့ ${result.videoWidth}×${result.videoHeight} MP4 သိမ်းဆည်းပြီးပါပြီ"
                     )
                 }
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(
                         isSavingVideo = false,
-                        userNotice = "Failed to save video: ${err.message}"
+                        userNotice = "MP4 သိမ်းဆည်း၍ မရပါ - ${err.message}"
                     )
                 }
-            }
-        }
-    }
-
-    fun downloadThumbnailToGallery() {
-        val result = _uiState.value.exportResult ?: return
-        if (_uiState.value.isSavingThumbnail) return
-        viewModelScope.launch {
-            _uiState.update { it.copy(isSavingThumbnail = true) }
-            runCatching {
-                val file = File(result.thumbnailPath)
-                val name = "NauntToe_Thumb_9x16_${System.currentTimeMillis()}.png"
-                VideoProcessor.saveThumbnailToGallery(getApplication(), file, name)
-            }.onSuccess { savedUri ->
-                _uiState.update {
-                    it.copy(
-                        isSavingThumbnail = false,
-                        exportResult = it.exportResult?.copy(savedThumbnailUri = savedUri),
-                        userNotice = "9:16 Thumbnail saved to Gallery"
-                    )
-                }
-            }.onFailure { err ->
-                _uiState.update {
-                    it.copy(
-                        isSavingThumbnail = false,
-                        userNotice = "Failed to save thumbnail: ${err.message}"
-                    )
-                }
-            }
-        }
-    }
-
-    fun updateThumbnailCustomization(
-        selectedFrameIndex: Int,
-        config: ThumbnailOverlayConfig
-    ) {
-        val currentResult = _uiState.value.exportResult ?: return
-        val candidate = currentResult.candidateFrames.getOrNull(selectedFrameIndex)
-            ?: currentResult.candidateFrames.firstOrNull()
-            ?: return
-
-        viewModelScope.launch {
-            val context = getApplication<Application>()
-            val newThumbFile = File(context.filesDir, "exports/NauntToe_Thumb_${System.currentTimeMillis()}.png")
-            val ok = VideoProcessor.renderThumbnailFromFrame(
-                context = context,
-                framePath = candidate.frameImagePath,
-                config = config,
-                outPngFile = newThumbFile
-            )
-            if (ok) {
-                _uiState.update {
-                    it.copy(
-                        exportResult = it.exportResult?.copy(
-                            thumbnailPath = newThumbFile.absolutePath,
-                            thumbnailHeadline = config.headlineText,
-                            thumbnailConfig = config,
-                            selectedFrameIndex = selectedFrameIndex.coerceIn(0, currentResult.candidateFrames.lastIndex),
-                            savedThumbnailUri = null
-                        ),
-                        userNotice = "9:16 Thumbnail updated"
-                    )
-                }
-                lastPersistedJob?.let { job ->
-                    val updated = job.copy(
-                        thumbnailHeadline = config.headlineText,
-                        selectedFrameIndex = selectedFrameIndex,
-                        outputThumbnailPath = newThumbFile.absolutePath
-                    )
-                    lastPersistedJob = updated
-                    runCatching { jobRepo.saveJob(updated) }
-                }
-            }
-        }
-    }
-
-    fun updateTikTokCaptionAndHashtags(caption: String, hashtagsText: String) {
-        val tags = hashtagsText
-            .split(Regex("\\s+"))
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .map { if (it.startsWith("#")) it else "#$it" }
-            .distinct()
-
-        _uiState.update { state ->
-            state.copy(
-                exportResult = state.exportResult?.copy(
-                    tiktokCaption = caption,
-                    hashtags = tags
-                )
-            )
-        }
-        viewModelScope.launch {
-            lastPersistedJob?.let { job ->
-                val updated = job.copy(
-                    tiktokCaption = caption,
-                    hashtagsJson = RecapJobRepository.encodeHashtags(tags)
-                )
-                lastPersistedJob = updated
-                runCatching { jobRepo.saveJob(updated) }
             }
         }
     }
@@ -1202,5 +863,15 @@ fun formatMs(ms: Long): String {
     val totalSec = (ms / 1000L).coerceAtLeast(0L)
     val min = totalSec / 60L
     val sec = totalSec % 60L
-    return String.format(java.util.Locale.US, "%02d:%02d", min, sec)
+    return String.format(Locale.US, "%02d:%02d", min, sec)
+}
+
+fun formatFileSize(bytes: Long): String {
+    if (bytes <= 0L) return "0 KB"
+    val mb = bytes / (1024f * 1024f)
+    return if (mb >= 1f) {
+        String.format(Locale.US, "%.2f MB", mb)
+    } else {
+        String.format(Locale.US, "%.0f KB", bytes / 1024f)
+    }
 }

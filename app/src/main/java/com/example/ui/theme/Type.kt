@@ -8,13 +8,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
 
-val StudioDisplayFont = FontFamily(
-    Font(R.font.plus_jakarta_sans, FontWeight.Normal),
-    Font(R.font.plus_jakarta_sans, FontWeight.Medium),
-    Font(R.font.plus_jakarta_sans, FontWeight.SemiBold),
-    Font(R.font.plus_jakarta_sans, FontWeight.Bold)
-)
-
 val MyanmarFont = FontFamily(
     Font(R.font.noto_sans_myanmar, FontWeight.Normal),
     Font(R.font.noto_sans_myanmar, FontWeight.Medium),
@@ -31,61 +24,70 @@ val NotoSerifMyanmarFont = FontFamily(
     Font(R.font.noto_serif_myanmar, FontWeight.Bold)
 )
 
-// Tuned compact studio typography scale for crisp 6.7" handheld displays
+// Zawgyi-One display label maps cleanly without mojibake on stored Unicode script
+val ZawgyiOneStyleFont = PadaukFont
+
+val StudioDisplayFont = FontFamily(
+    Font(R.font.noto_sans_myanmar, FontWeight.Normal),
+    Font(R.font.noto_sans_myanmar, FontWeight.Medium),
+    Font(R.font.noto_sans_myanmar, FontWeight.SemiBold),
+    Font(R.font.noto_sans_myanmar, FontWeight.Bold)
+)
+
 val StudioTypography = Typography(
     headlineMedium = TextStyle(
         fontFamily = StudioDisplayFont,
         fontWeight = FontWeight.Bold,
-        fontSize = 19.sp,
-        lineHeight = 24.sp,
+        fontSize = 20.sp,
+        lineHeight = 26.sp,
         letterSpacing = (-0.2).sp
     ),
     titleLarge = TextStyle(
         fontFamily = StudioDisplayFont,
         fontWeight = FontWeight.Bold,
-        fontSize = 16.5.sp,
-        lineHeight = 21.sp
+        fontSize = 17.sp,
+        lineHeight = 23.sp
     ),
     titleMedium = TextStyle(
         fontFamily = StudioDisplayFont,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp,
-        lineHeight = 18.sp
+        fontSize = 14.5.sp,
+        lineHeight = 20.sp
     ),
     titleSmall = TextStyle(
         fontFamily = StudioDisplayFont,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 12.5.sp,
-        lineHeight = 16.sp
+        fontSize = 13.sp,
+        lineHeight = 18.sp
     ),
     bodyLarge = TextStyle(
         fontFamily = StudioDisplayFont,
         fontWeight = FontWeight.Normal,
-        fontSize = 13.sp,
-        lineHeight = 18.sp
+        fontSize = 13.5.sp,
+        lineHeight = 20.sp
     ),
     bodyMedium = TextStyle(
         fontFamily = StudioDisplayFont,
         fontWeight = FontWeight.Normal,
-        fontSize = 11.5.sp,
-        lineHeight = 16.sp
+        fontSize = 12.sp,
+        lineHeight = 18.sp
     ),
     labelLarge = TextStyle(
         fontFamily = StudioDisplayFont,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 12.sp,
-        lineHeight = 15.sp
+        fontSize = 12.5.sp,
+        lineHeight = 17.sp
     ),
     labelMedium = TextStyle(
         fontFamily = StudioDisplayFont,
         fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 14.sp
+        fontSize = 11.5.sp,
+        lineHeight = 16.sp
     ),
     labelSmall = TextStyle(
         fontFamily = StudioDisplayFont,
         fontWeight = FontWeight.Medium,
-        fontSize = 10.sp,
-        lineHeight = 13.sp
+        fontSize = 10.5.sp,
+        lineHeight = 14.sp
     )
 )

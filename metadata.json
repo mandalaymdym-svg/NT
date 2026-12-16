@@ -1,6 +1,6 @@
 {
-  "name": "NauntToe AI Movie Recap Studio",
-  "description": "Mobile-first 9:16 Burmese AI movie recap studio with sticky live video preview, 4 live overlay cards, user-provided Groq, AssemblyAI, ElevenLabs, and Edge TTS routing, utterance-synced female voiceover, 1080x1920 MP4 export, AI thumbnail selection, and TikTok captions.",
+  "name": "NT Recap",
+  "description": "NT Recap — AI Movie Dialogue Recap & Burmese Voiceover Studio with dark navy cyan UI, Myanmar Unicode localization, sticky original-aspect video preview, persistent projects, and MP4 export.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
