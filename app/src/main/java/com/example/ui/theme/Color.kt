@@ -2,19 +2,25 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-val StudioVoid = Color(0xFF0B0D12)
-val StudioSurface = Color(0xFF131722)
-val StudioSurfaceElevated = Color(0xFF1B2130)
-val StudioSurfaceHighest = Color(0xFF252D40)
+val StudioBackground = Color(0xFFFFFFFF)
+val StudioIceCanvas = Color(0xFFF4F9FF)
+val StudioSurface = Color(0xFFFFFFFF)
+val StudioSurfaceElevated = Color(0xFFF0F8FF)
+val StudioSurfaceHighest = Color(0xFFE0F2FE)
 
-val CoralAccent = Color(0xFFFF4D6D)
-val CoralAccentContainer = Color(0xFF4A1525)
-val CyanSecondary = Color(0xFF00E5FF)
-val CyanSecondaryContainer = Color(0xFF0A3844)
-val AmberGold = Color(0xFFFFB800)
-val EmeraldSuccess = Color(0xFF22C55E)
-val ErrorCrimson = Color(0xFFEF4444)
+val SkyPrimary = Color(0xFF0EA5E9)
+val SkyPrimaryDeep = Color(0xFF0284C7)
+val SkyPrimaryContainer = Color(0xFFE0F2FE)
+val SkyOnPrimaryContainer = Color(0xFF0C4A6E)
 
-val TextPrimary = Color(0xFFF8FAFC)
-val TextSecondary = Color(0xFF94A3B8)
-val OutlineSubtle = Color(0xFF2E374D)
+val SkySecondary = Color(0xFF38BDF8)
+val SkySecondaryContainer = Color(0xFFBAE6FD)
+val AmberGold = Color(0xFFD97706)
+val EmeraldSuccess = Color(0xFF16A34A)
+val ErrorCrimson = Color(0xFFDC2626)
+
+val TextPrimary = Color(0xFF0F172A)
+val TextSecondary = Color(0xFF475569)
+val OutlineSkySoft = Color(0xFFBAE6FD)
+val OutlineSkySubtle = Color(0xFFE0F2FE)
+

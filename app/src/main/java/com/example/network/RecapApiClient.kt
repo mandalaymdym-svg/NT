@@ -1,5 +1,6 @@
 package com.example.network
 
+import android.util.Base64
 import android.util.Log
 import com.example.audio.ElevenLabsQuotaExhaustedException
 import com.example.audio.InvalidVoiceInputException
@@ -16,7 +17,6 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
@@ -31,14 +31,11 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
-import java.net.URLEncoder
-import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -68,72 +65,46 @@ class RecapApiClient(
     @Volatile
     private var edgeClockSkewSec: Long = 0L
 
-    private val cachedVoiceIdByKey = ConcurrentHashMap<String, String>()
-    private val cachedAccountVoiceIdsByKey = ConcurrentHashMap<String, Set<String>>()
-
     // -------------------------------------------------------------------------
-    // 1. Speech-to-Text: Groq Whisper
+    // 1. Provider Connection Tests (No Gemini, Free Plan Verification Only)
     // -------------------------------------------------------------------------
-    suspend fun transcribeWithGroqWhisper(
-        audioFile: File,
-        apiKey: String,
-        onStatus: (String) -> Unit = {}
-    ): List<TranscriptSegment> = withContext(Dispatchers.IO) {
-        onStatus("Uploading audio (${audioFile.length() / 1024} KB) to Groq Whisper...")
-        val body = MultipartBody.Builder()
-            .setType(MultipartBody.FORM)
-            .addFormDataPart(
-                "file",
-                audioFile.name,
-                audioFile.asRequestBody("audio/wav".toMediaType())
-            )
-            .addFormDataPart("model", "whisper-large-v3-turbo")
-            .addFormDataPart("response_format", "verbose_json")
-            .addFormDataPart("timestamp_granularities[]", "segment")
+    suspend fun testGroqConnection(apiKey: String): String = withContext(Dispatchers.IO) {
+        val key = apiKey.trim()
+        if (key.isEmpty()) throw IllegalArgumentException("Key is empty")
+        val req = Request.Builder()
+            .url("https://api.groq.com/openai/v1/models")
+            .header("Authorization", "Bearer $key")
+            .get()
             .build()
-
-        val request = Request.Builder()
-            .url("https://api.groq.com/openai/v1/audio/transcriptions")
-            .header("Authorization", "Bearer ${apiKey.trim()}")
-            .post(body)
-            .build()
-
-        client.newCall(request).execute().use { resp ->
+        client.newCall(req).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
-                throw IllegalStateException("Groq Whisper error (${resp.code}): ${extractErrorMsg(raw)}")
+                throw IllegalStateException("Groq (${resp.code}): ${extractErrorMsg(raw)}")
             }
-            val json = JSONObject(raw)
-            val segmentsJson = json.optJSONArray("segments") ?: JSONArray()
-            val list = mutableListOf<TranscriptSegment>()
-            for (i in 0 until segmentsJson.length()) {
-                val obj = segmentsJson.getJSONObject(i)
-                val startMs = (obj.optDouble("start", 0.0) * 1000.0).toLong().coerceAtLeast(0L)
-                val endMs = (obj.optDouble("end", (startMs + 2000) / 1000.0) * 1000.0).toLong()
-                val text = obj.optString("text", "").trim()
-                if (text.isNotEmpty()) {
-                    list.add(
-                        TranscriptSegment(
-                            index = list.size,
-                            startMs = startMs,
-                            endMs = maxOf(endMs, startMs + 600L),
-                            originalText = text
-                        )
-                    )
-                }
+            val count = JSONObject(raw).optJSONArray("data")?.length() ?: 0
+            "Connected ($count models available)"
+        }
+    }
+
+    suspend fun testAssemblyAiConnection(apiKey: String): String = withContext(Dispatchers.IO) {
+        val key = apiKey.trim()
+        if (key.isEmpty()) throw IllegalArgumentException("Key is empty")
+        val req = Request.Builder()
+            .url("https://api.assemblyai.com/v2/transcript?limit=1")
+            .header("Authorization", key)
+            .get()
+            .build()
+        client.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw IllegalStateException("AssemblyAI (${resp.code}): ${extractErrorMsg(raw)}")
             }
-            if (list.isEmpty()) {
-                val fullText = json.optString("text", "").trim()
-                if (fullText.isNotEmpty()) {
-                    list.add(TranscriptSegment(0, 0L, 4000L, fullText))
-                }
-            }
-            list
+            "Connected (Free tier ready)"
         }
     }
 
     // -------------------------------------------------------------------------
-    // 2. Speech-to-Text: AssemblyAI
+    // 2. Speech-to-Text: AssemblyAI (Speaker Detection + Utterance & Word Timestamps)
     // -------------------------------------------------------------------------
     suspend fun transcribeWithAssemblyAi(
         audioFile: File,
@@ -141,8 +112,8 @@ class RecapApiClient(
         onStatus: (String) -> Unit = {}
     ): List<TranscriptSegment> = withContext(Dispatchers.IO) {
         val key = apiKey.trim()
+        if (key.isEmpty()) throw IllegalStateException("AssemblyAI API Key is missing.")
 
-        // Step A: Upload binary audio
         onStatus("Uploading audio (${audioFile.length() / 1024} KB) to AssemblyAI...")
         val uploadReq = Request.Builder()
             .url("https://api.assemblyai.com/v2/upload")
@@ -158,10 +129,10 @@ class RecapApiClient(
             JSONObject(raw).getString("upload_url")
         }
 
-        // Step B: Create transcript job
-        onStatus("Starting AssemblyAI transcription job...")
+        onStatus("Starting AssemblyAI transcription with speaker & utterance timestamps...")
         val createPayload = JSONObject().apply {
             put("audio_url", uploadUrl)
+            put("speaker_labels", true)
             put("language_detection", true)
         }
         val createReq = Request.Builder()
@@ -178,9 +149,8 @@ class RecapApiClient(
             JSONObject(raw).getString("id")
         }
 
-        // Step C: Poll until completed (using standard for-loop + break, NOT return@repeat!)
-        var transcriptJson: JSONObject? = null
-        for (attempt in 0 until 90) {
+        var completedJson: JSONObject? = null
+        for (attempt in 0 until 120) {
             delay(if (attempt < 5) 1200L else 2000L)
             val pollReq = Request.Builder()
                 .url("https://api.assemblyai.com/v2/transcript/$transcriptId")
@@ -198,7 +168,7 @@ class RecapApiClient(
             onStatus("AssemblyAI status: $status (${attempt + 1})...")
             when (status) {
                 "completed" -> {
-                    transcriptJson = statusObj
+                    completedJson = statusObj
                     break
                 }
                 "error" -> {
@@ -206,78 +176,76 @@ class RecapApiClient(
                 }
             }
         }
-        val completed = transcriptJson
-            ?: throw IllegalStateException("AssemblyAI transcription timed out")
-
-        // Step D: Fetch sentences for clean timed segments
-        onStatus("Fetching timed sentences from AssemblyAI...")
-        val sentencesReq = Request.Builder()
-            .url("https://api.assemblyai.com/v2/transcript/$transcriptId/sentences")
-            .header("Authorization", key)
-            .get()
-            .build()
+        val completed = completedJson ?: throw IllegalStateException("AssemblyAI transcription timed out")
 
         val segments = mutableListOf<TranscriptSegment>()
-        client.newCall(sentencesReq).execute().use { resp ->
-            if (resp.isSuccessful) {
-                val raw = resp.body?.string().orEmpty()
-                val arr = JSONObject(raw).optJSONArray("sentences") ?: JSONArray()
-                for (i in 0 until arr.length()) {
-                    val s = arr.getJSONObject(i)
-                    val text = s.optString("text", "").trim()
-                    if (text.isNotEmpty()) {
-                        val start = s.optLong("start", 0L)
-                        val end = s.optLong("end", start + 1500L)
-                        segments.add(
-                            TranscriptSegment(
-                                index = segments.size,
-                                startMs = start,
-                                endMs = maxOf(end, start + 600L),
-                                originalText = text
-                            )
+
+        // Prefer utterance-level timestamps with internal speaker IDs
+        val utterances = completed.optJSONArray("utterances")
+        if (utterances != null && utterances.length() > 0) {
+            for (i in 0 until utterances.length()) {
+                val u = utterances.getJSONObject(i)
+                val text = u.optString("text", "").trim()
+                if (text.isEmpty()) continue
+                val startMs = u.optLong("start", 0L).coerceAtLeast(0L)
+                val endMs = u.optLong("end", startMs + 1500L)
+                val speaker = u.optString("speaker", "").takeIf { it.isNotBlank() }
+
+                // Split overly long utterances (>6s) using word-level timestamps so subtitles & VO stay crisp
+                val words = u.optJSONArray("words")
+                if (endMs - startMs > 6500L && words != null && words.length() > 4) {
+                    splitWordsIntoTimedSegments(words, speaker, segments)
+                } else {
+                    segments.add(
+                        TranscriptSegment(
+                            index = segments.size,
+                            startMs = startMs,
+                            endMs = maxOf(endMs, startMs + 600L),
+                            originalText = text,
+                            speakerLabel = speaker
                         )
+                    )
+                }
+            }
+        }
+
+        // Fallback to /sentences if utterances were unavailable
+        if (segments.isEmpty()) {
+            onStatus("Fetching sentence timestamps from AssemblyAI...")
+            val sentencesReq = Request.Builder()
+                .url("https://api.assemblyai.com/v2/transcript/$transcriptId/sentences")
+                .header("Authorization", key)
+                .get()
+                .build()
+            client.newCall(sentencesReq).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val arr = JSONObject(resp.body?.string().orEmpty()).optJSONArray("sentences") ?: JSONArray()
+                    for (i in 0 until arr.length()) {
+                        val s = arr.getJSONObject(i)
+                        val text = s.optString("text", "").trim()
+                        if (text.isNotEmpty()) {
+                            val start = s.optLong("start", 0L).coerceAtLeast(0L)
+                            val end = s.optLong("end", start + 1500L)
+                            segments.add(
+                                TranscriptSegment(
+                                    index = segments.size,
+                                    startMs = start,
+                                    endMs = maxOf(end, start + 600L),
+                                    originalText = text,
+                                    speakerLabel = s.optString("speaker", "").takeIf { it.isNotBlank() }
+                                )
+                            )
+                        }
                     }
                 }
             }
         }
 
+        // Final fallback to top-level words
         if (segments.isEmpty()) {
             val words = completed.optJSONArray("words")
             if (words != null && words.length() > 0) {
-                var chunkStart = words.getJSONObject(0).optLong("start", 0L)
-                var chunkEnd = chunkStart
-                val sb = StringBuilder()
-                for (i in 0 until words.length()) {
-                    val w = words.getJSONObject(i)
-                    val wText = w.optString("text", "")
-                    val wStart = w.optLong("start", chunkEnd)
-                    val wEnd = w.optLong("end", wStart + 300L)
-                    if (sb.isNotEmpty() && (wEnd - chunkStart > 4500L || sb.length > 70)) {
-                        segments.add(
-                            TranscriptSegment(
-                                index = segments.size,
-                                startMs = chunkStart,
-                                endMs = maxOf(chunkEnd, chunkStart + 600L),
-                                originalText = sb.toString().trim()
-                            )
-                        )
-                        sb.clear()
-                        chunkStart = wStart
-                    }
-                    if (sb.isNotEmpty()) sb.append(' ')
-                    sb.append(wText)
-                    chunkEnd = wEnd
-                }
-                if (sb.isNotEmpty()) {
-                    segments.add(
-                        TranscriptSegment(
-                            index = segments.size,
-                            startMs = chunkStart,
-                            endMs = maxOf(chunkEnd, chunkStart + 600L),
-                            originalText = sb.toString().trim()
-                        )
-                    )
-                }
+                splitWordsIntoTimedSegments(words, null, segments)
             } else {
                 val text = completed.optString("text", "").trim()
                 if (text.isNotEmpty()) {
@@ -288,8 +256,58 @@ class RecapApiClient(
         segments
     }
 
+    private fun splitWordsIntoTimedSegments(
+        words: JSONArray,
+        speaker: String?,
+        outSegments: MutableList<TranscriptSegment>
+    ) {
+        if (words.length() == 0) return
+        var chunkStart = words.getJSONObject(0).optLong("start", 0L).coerceAtLeast(0L)
+        var chunkEnd = chunkStart
+        val sb = StringBuilder()
+        for (i in 0 until words.length()) {
+            val w = words.getJSONObject(i)
+            val wText = w.optString("text", "").trim()
+            if (wText.isEmpty()) continue
+            val wStart = w.optLong("start", chunkEnd).coerceAtLeast(0L)
+            val wEnd = w.optLong("end", wStart + 300L)
+            val shouldFlush = sb.isNotEmpty() && (
+                (wEnd - chunkStart > 4500L) ||
+                    (sb.length > 65) ||
+                    (wStart - chunkEnd > 900L)
+                )
+            if (shouldFlush) {
+                outSegments.add(
+                    TranscriptSegment(
+                        index = outSegments.size,
+                        startMs = chunkStart,
+                        endMs = maxOf(chunkEnd, chunkStart + 600L),
+                        originalText = sb.toString().trim(),
+                        speakerLabel = speaker
+                    )
+                )
+                sb.clear()
+                chunkStart = wStart
+            }
+            if (sb.isNotEmpty()) sb.append(' ')
+            sb.append(wText)
+            chunkEnd = wEnd
+        }
+        if (sb.isNotEmpty()) {
+            outSegments.add(
+                TranscriptSegment(
+                    index = outSegments.size,
+                    startMs = chunkStart,
+                    endMs = maxOf(chunkEnd, chunkStart + 600L),
+                    originalText = sb.toString().trim(),
+                    speakerLabel = speaker
+                )
+            )
+        }
+    }
+
     // -------------------------------------------------------------------------
-    // 3. Translation + Thumbnail Headline + TikTok Caption & Hashtags
+    // 3. Natural Everyday Spoken Burmese Localization + TikTok Metadata (Groq)
     // -------------------------------------------------------------------------
     suspend fun translateAndGenerateMetadataWithGroq(
         segments: List<TranscriptSegment>,
@@ -298,6 +316,134 @@ class RecapApiClient(
     ): TranslationBundle = withContext(Dispatchers.IO) {
         val key = apiKey.trim()
         val prompt = buildTranslationPrompt(segments, durationMs)
+        val rawContent = executeGroqWithModelFallback(
+            apiKey = key,
+            systemPrompt = "You are a native Burmese movie recap scriptwriter. Localize movie dialogue into natural, everyday spoken Myanmar Unicode. Never include speaker labels. Always output valid JSON only.",
+            userPrompt = prompt,
+            useJsonMode = true
+        )
+        parseTranslationBundle(rawContent, segments)
+    }
+
+    /**
+     * Intelligent concise localization when a Burmese segment's measured TTS duration exceeds its
+     * original dialogue window beyond natural speed bounds.
+     */
+    suspend fun condenseBurmeseSegmentForWindow(
+        segment: TranscriptSegment,
+        maxWindowSec: Double,
+        apiKey: String
+    ): String = withContext(Dispatchers.IO) {
+        val prompt = """
+            Original line: "${segment.originalText}"
+            Current Burmese translation: "${segment.burmeseText}"
+            Available time window: ${String.format(Locale.US, "%.2f", maxWindowSec)} seconds.
+
+            Rewrite the Burmese line so it keeps the exact same meaning and emotion, sounds like natural everyday spoken Myanmar Unicode, has NO speaker labels, and is short enough to be spoken comfortably in ${String.format(Locale.US, "%.2f", maxWindowSec)} seconds.
+            Return strictly JSON: { "burmese": "..." }
+        """.trimIndent()
+
+        val raw = executeGroqWithModelFallback(
+            apiKey = apiKey.trim(),
+            systemPrompt = "You condense Burmese movie dialogue concisely while preserving natural everyday spoken meaning. Return valid JSON only.",
+            userPrompt = prompt,
+            useJsonMode = true
+        )
+        val json = JSONObject(extractJsonObjectText(raw))
+        json.optString("burmese", segment.burmeseText).trim().ifEmpty { segment.burmeseText }
+    }
+
+    /**
+     * Uses Groq Vision to evaluate extracted movie frames alongside story context and pick the most
+     * visually compelling representative frame for the 9:16 thumbnail.
+     */
+    suspend fun selectBestThumbnailFrameWithGroqVision(
+        frameFiles: List<File>,
+        storyContext: String,
+        apiKey: String
+    ): Int = withContext(Dispatchers.IO) {
+        if (frameFiles.isEmpty()) return@withContext 0
+        val key = apiKey.trim()
+        if (key.isEmpty()) return@withContext 0
+
+        val contentParts = JSONArray().apply {
+            put(JSONObject().apply {
+                put("type", "text")
+                put(
+                    "text",
+                    """
+                    Story recap context: ${storyContext.take(600)}
+                    Below are ${frameFiles.size} frames indexed 0 to ${frameFiles.lastIndex} extracted from this movie.
+                    Select the single most dramatic, clear, expressive, and non-blurry frame to use as the 9:16 TikTok movie recap thumbnail background.
+                    Return strictly valid JSON: { "best_index": 0, "reason": "..." }
+                    """.trimIndent()
+                )
+            })
+            frameFiles.forEachIndexed { idx, file ->
+                val bytes = file.readBytes()
+                val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                put(JSONObject().apply {
+                    put("type", "text")
+                    put("text", "Frame index $idx:")
+                })
+                put(JSONObject().apply {
+                    put("type", "image_url")
+                    put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$b64"))
+                })
+            }
+        }
+
+        val visionModels = listOf(
+            "meta-llama/llama-4-scout-17b-16e-instruct",
+            "meta-llama/llama-4-maverick-17b-128e-instruct"
+        )
+        for (model in visionModels) {
+            val payload = JSONObject().apply {
+                put("model", model)
+                put("temperature", 0.2)
+                put("response_format", JSONObject().put("type", "json_object"))
+                put("messages", JSONArray().apply {
+                    put(JSONObject().apply {
+                        put("role", "user")
+                        put("content", contentParts)
+                    })
+                })
+            }
+            val req = Request.Builder()
+                .url("https://api.groq.com/openai/v1/chat/completions")
+                .header("Authorization", "Bearer $key")
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+            val res = runCatching {
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        val raw = resp.body?.string().orEmpty()
+                        throw IllegalStateException("Groq Vision (${resp.code}): ${extractErrorMsg(raw)}")
+                    }
+                    val raw = resp.body?.string().orEmpty()
+                    val text = JSONObject(raw)
+                        .getJSONArray("choices")
+                        .getJSONObject(0)
+                        .getJSONObject("message")
+                        .getString("content")
+                    val idx = JSONObject(extractJsonObjectText(text)).optInt("best_index", -1)
+                    if (idx in frameFiles.indices) idx else -1
+                }
+            }
+            val picked = res.getOrNull()
+            if (picked != null && picked in frameFiles.indices) {
+                return@withContext picked
+            }
+        }
+        0
+    }
+
+    private fun executeGroqWithModelFallback(
+        apiKey: String,
+        systemPrompt: String,
+        userPrompt: String,
+        useJsonMode: Boolean
+    ): String {
         val candidateModels = linkedSetOf(
             "llama-3.3-70b-versatile",
             "meta-llama/llama-4-scout-17b-16e-instruct",
@@ -305,10 +451,8 @@ class RecapApiClient(
             "qwen/qwen3-32b",
             "llama-3.1-8b-instant"
         )
-
         var lastError: Exception? = null
         var discoveredAccountModels = false
-
         val triedModels = mutableSetOf<String>()
         val queue = ArrayDeque(candidateModels)
 
@@ -316,66 +460,56 @@ class RecapApiClient(
             val modelId = queue.removeFirst()
             if (!triedModels.add(modelId)) continue
 
-            val result = tryGroqChatCompletion(key, modelId, prompt, useJsonMode = true)
-            if (result.isSuccess) {
-                return@withContext parseTranslationBundle(result.getOrThrow(), segments)
-            }
+            val result = tryGroqChatCompletion(apiKey, modelId, systemPrompt, userPrompt, useJsonMode)
+            if (result.isSuccess) return result.getOrThrow()
 
             val err = result.exceptionOrNull()!!
             lastError = err as? Exception ?: IllegalStateException(err.message)
             val msg = err.message.orEmpty()
 
-            // If JSON mode caused 400 on this model, retry same model without response_format
-            if (msg.contains("(400)") && !msg.contains("model", ignoreCase = true)) {
-                val noJsonRes = tryGroqChatCompletion(key, modelId, prompt, useJsonMode = false)
-                if (noJsonRes.isSuccess) {
-                    return@withContext parseTranslationBundle(noJsonRes.getOrThrow(), segments)
-                }
+            if (msg.contains("(400)") && useJsonMode && !msg.contains("model", ignoreCase = true)) {
+                val retryNoJson = tryGroqChatCompletion(apiKey, modelId, systemPrompt, userPrompt, false)
+                if (retryNoJson.isSuccess) return retryNoJson.getOrThrow()
             }
 
-            // On 404 / model access error, query account's actual enabled models once
-            if (!discoveredAccountModels && (msg.contains("(404)") || msg.contains("does not exist", ignoreCase = true) || msg.contains("access", ignoreCase = true))) {
+            if (msg.contains("(401)") || msg.contains("(403)") || msg.contains("(429)")) {
+                throw lastError
+            }
+
+            if (!discoveredAccountModels && (msg.contains("(404)") || msg.contains("does not exist", ignoreCase = true))) {
                 discoveredAccountModels = true
-                fetchAvailableGroqChatModels(key).forEach { available ->
-                    if (!triedModels.contains(available)) {
-                        queue.addLast(available)
-                    }
+                fetchAvailableGroqChatModels(apiKey).forEach { avail ->
+                    if (!triedModels.contains(avail)) queue.addLast(avail)
                 }
-            } else if (msg.contains("(401)") || msg.contains("(403)")) {
-                throw lastError!!
             }
         }
-
-        throw lastError ?: IllegalStateException("Groq LLM translation failed")
+        throw lastError ?: IllegalStateException("Groq LLM request failed")
     }
 
     private fun tryGroqChatCompletion(
         apiKey: String,
         modelId: String,
-        prompt: String,
+        systemPrompt: String,
+        userPrompt: String,
         useJsonMode: Boolean
     ): Result<String> {
         val payload = JSONObject().apply {
             put("model", modelId)
-            put("temperature", 0.45)
+            put("temperature", 0.42)
             if (useJsonMode) {
                 put("response_format", JSONObject().put("type", "json_object"))
             }
             put("messages", JSONArray().apply {
                 put(JSONObject().apply {
                     put("role", "system")
-                    put(
-                        "content",
-                        "You are an expert Burmese TikTok movie & story recap writer. Always output valid JSON only."
-                    )
+                    put("content", systemPrompt)
                 })
                 put(JSONObject().apply {
                     put("role", "user")
-                    put("content", prompt)
+                    put("content", userPrompt)
                 })
             })
         }
-
         val req = Request.Builder()
             .url("https://api.groq.com/openai/v1/chat/completions")
             .header("Authorization", "Bearer $apiKey")
@@ -406,151 +540,27 @@ class RecapApiClient(
                 .build()
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return emptyList()
-                val raw = resp.body?.string().orEmpty()
-                val data = JSONObject(raw).optJSONArray("data") ?: return emptyList()
-                val models = mutableListOf<String>()
-                for (i in 0 until data.length()) {
-                    val obj = data.getJSONObject(i)
-                    val id = obj.optString("id", "")
-                    val active = obj.optBoolean("active", true)
-                    val lower = id.lowercase(Locale.US)
-                    val isNonChat = lower.contains("whisper") ||
-                        lower.contains("tts") ||
-                        lower.contains("guard") ||
-                        lower.contains("orpheus") ||
-                        lower.contains("safeguard") ||
-                        lower.contains("tool-use")
-                    if (active && id.isNotBlank() && !isNonChat) {
-                        models.add(id)
+                val data = JSONObject(resp.body?.string().orEmpty()).optJSONArray("data") ?: return emptyList()
+                buildList {
+                    for (i in 0 until data.length()) {
+                        val obj = data.getJSONObject(i)
+                        val id = obj.optString("id", "")
+                        val active = obj.optBoolean("active", true)
+                        val lower = id.lowercase(Locale.US)
+                        val nonChat = lower.contains("whisper") || lower.contains("tts") || lower.contains("guard")
+                        if (active && id.isNotBlank() && !nonChat) add(id)
                     }
-                }
-                // Prefer larger/stronger chat models first
-                models.sortedByDescending { m ->
+                }.sortedByDescending { m ->
                     val l = m.lowercase(Locale.US)
                     when {
                         l.contains("70b") || l.contains("120b") -> 5
                         l.contains("maverick") || l.contains("32b") -> 4
                         l.contains("llama-4") || l.contains("qwen") -> 3
-                        l.contains("llama") -> 2
                         else -> 1
                     }
                 }
             }
         }.getOrDefault(emptyList())
-    }
-
-    suspend fun transcribeWithGemini(
-        audioFile: File,
-        apiKey: String
-    ): List<TranscriptSegment> = withContext(Dispatchers.IO) {
-        val audioBytes = audioFile.readBytes()
-        val base64Audio = android.util.Base64.encodeToString(audioBytes, android.util.Base64.NO_WRAP)
-        val prompt = """
-            Listen to the spoken audio and transcribe it into timed segments.
-            Return strictly valid JSON in this schema:
-            {
-              "segments": [
-                { "start_sec": 0.0, "end_sec": 3.5, "text": "..." }
-              ]
-            }
-        """.trimIndent()
-
-        val payload = JSONObject().apply {
-            put("contents", JSONArray().apply {
-                put(JSONObject().apply {
-                    put("parts", JSONArray().apply {
-                        put(JSONObject().put("text", prompt))
-                        put(JSONObject().apply {
-                            put("inline_data", JSONObject().apply {
-                                put("mime_type", "audio/wav")
-                                put("data", base64Audio)
-                            })
-                        })
-                    })
-                })
-            })
-            put("generationConfig", JSONObject().apply {
-                put("temperature", 0.2)
-                put("responseMimeType", "application/json")
-            })
-        }
-
-        val rawText = callGeminiWithModelFallback(apiKey, payload)
-        val cleaned = extractJsonObjectText(rawText)
-        val json = JSONObject(cleaned)
-        val arr = json.optJSONArray("segments") ?: JSONArray()
-        val list = mutableListOf<TranscriptSegment>()
-        for (i in 0 until arr.length()) {
-            val obj = arr.getJSONObject(i)
-            val startMs = (obj.optDouble("start_sec", 0.0) * 1000.0).toLong().coerceAtLeast(0L)
-            val endMs = (obj.optDouble("end_sec", (startMs + 2000) / 1000.0) * 1000.0).toLong()
-            val text = obj.optString("text", "").trim()
-            if (text.isNotEmpty()) {
-                list.add(
-                    TranscriptSegment(
-                        index = list.size,
-                        startMs = startMs,
-                        endMs = maxOf(endMs, startMs + 600L),
-                        originalText = text
-                    )
-                )
-            }
-        }
-        list
-    }
-
-    suspend fun translateAndGenerateMetadataWithGemini(
-        segments: List<TranscriptSegment>,
-        durationMs: Long,
-        apiKey: String
-    ): TranslationBundle = withContext(Dispatchers.IO) {
-        val prompt = buildTranslationPrompt(segments, durationMs)
-        val payload = JSONObject().apply {
-            put("contents", JSONArray().apply {
-                put(JSONObject().apply {
-                    put("parts", JSONArray().apply {
-                        put(JSONObject().put("text", prompt))
-                    })
-                })
-            })
-            put("generationConfig", JSONObject().apply {
-                put("temperature", 0.45)
-                put("responseMimeType", "application/json")
-            })
-        }
-
-        val content = callGeminiWithModelFallback(apiKey, payload)
-        parseTranslationBundle(content, segments)
-    }
-
-    private fun callGeminiWithModelFallback(apiKey: String, payload: JSONObject): String {
-        val models = listOf("gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-flash-lite")
-        var lastError: Exception? = null
-        val payloadStr = payload.toString()
-        for (model in models) {
-            val req = Request.Builder()
-                .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${apiKey.trim()}")
-                .post(payloadStr.toRequestBody("application/json".toMediaType()))
-                .build()
-            client.newCall(req).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
-                if (resp.isSuccessful) {
-                    return JSONObject(raw)
-                        .getJSONArray("candidates")
-                        .getJSONObject(0)
-                        .getJSONObject("content")
-                        .getJSONArray("parts")
-                        .getJSONObject(0)
-                        .getString("text")
-                }
-                val errMsg = "Gemini API error (${resp.code}): ${extractErrorMsg(raw)}"
-                lastError = IllegalStateException(errMsg)
-                if (resp.code != 404 && resp.code != 400) {
-                    throw lastError!!
-                }
-            }
-        }
-        throw lastError ?: IllegalStateException("Gemini API request failed")
     }
 
     private fun buildTranslationPrompt(
@@ -561,6 +571,7 @@ class RecapApiClient(
         segments.forEach { seg ->
             segArray.put(JSONObject().apply {
                 put("index", seg.index)
+                put("speaker_context", seg.speakerLabel ?: "narrator")
                 put("start_sec", String.format(Locale.US, "%.2f", seg.startMs / 1000.0))
                 put("end_sec", String.format(Locale.US, "%.2f", seg.endMs / 1000.0))
                 put("duration_sec", String.format(Locale.US, "%.2f", (seg.endMs - seg.startMs) / 1000.0))
@@ -570,21 +581,23 @@ class RecapApiClient(
         return """
             Video total duration: ${String.format(Locale.US, "%.1f", durationMs / 1000.0)} seconds.
 
-            Task:
-            1. Translate ONLY the characters' actual spoken dialogue in each segment into natural, everyday spoken Burmese (နေ့စဉ်သုံး မြန်မာစကား). Use pure Myanmar Unicode script (write numbers or foreign words phonetically in Burmese where natural, with NO brackets like [Music] or sound tags). If a segment has no character spoken dialogue, set "burmese" to "".
-            2. Keep each Burmese dialogue line concise enough for the segment's duration_sec so a young Burmese female voiceover speaker can deliver it naturally without rushing.
-            3. Write a curiosity-inducing, viral Burmese thumbnail_headline (5 to 9 Burmese words) summarizing the dramatic core event of the story for the top-center of a 9:16 TikTok cover.
-            4. Write an engaging Burmese tiktok_caption (2-3 catchy lines) that boosts watch time and comments.
-            5. Provide 10 relevant TikTok hashtags (mix of story-specific and Burmese/recap TikTok view-boosting tags, each starting with #).
+            Localize each dialogue segment into natural, everyday spoken Burmese (နေ့စဉ်သုံး မြန်မာစကား):
+            - Preserve exact meaning, character relationships (using speaker_context internally), dialogue chronology, and emotion.
+            - NEVER translate word-by-word, NEVER sound bookish or robotic, and NEVER invent events or dialogue.
+            - NEVER output "Speaker A", "Speaker B", "Speaker 1", headings, or brackets like [Music].
+            - Use pure Myanmar Unicode script (never Zawgyi).
+            - Keep each Burmese line concise so it fits naturally within its duration_sec window.
+            - Also create:
+              1. "thumbnail_headline": Engaging Burmese story title (5-9 words) based strictly on this movie story.
+              2. "tiktok_caption": Natural Burmese 2-3 line engaging TikTok recap caption based strictly on this movie.
+              3. "hashtags": 8-10 story-relevant hashtags (no unrelated generic spam tags).
 
             Input segments JSON:
             $segArray
 
-            Return strictly valid JSON in this exact schema:
+            Return strictly valid JSON:
             {
-              "segments": [
-                { "index": 0, "burmese": "..." }
-              ],
+              "segments": [{ "index": 0, "burmese": "..." }],
               "thumbnail_headline": "...",
               "tiktok_caption": "...",
               "hashtags": ["#tag1", "#tag2"]
@@ -593,8 +606,7 @@ class RecapApiClient(
     }
 
     private fun extractJsonObjectText(rawText: String): String {
-        val stripped = rawText
-            .trim()
+        val stripped = rawText.trim()
             .removePrefix("```json")
             .removePrefix("```")
             .removeSuffix("```")
@@ -620,7 +632,9 @@ class RecapApiClient(
         for (i in 0 until segArr.length()) {
             val item = segArr.getJSONObject(i)
             val idx = item.optInt("index", i)
-            val mm = item.optString("burmese", "").trim()
+            val mm = item.optString("burmese", "")
+                .replace(Regex("^(Speaker\\s*[A-Z0-9]+\\s*:?\\s*)", RegexOption.IGNORE_CASE), "")
+                .trim()
             translatedMap[idx] = mm
         }
 
@@ -650,16 +664,7 @@ class RecapApiClient(
             }
         }
         if (tags.isEmpty()) {
-            tags.addAll(
-                listOf(
-                    "#myanmarrecap",
-                    "#movierecapmm",
-                    "#storyrecap",
-                    "#tiktokmyanmar",
-                    "#fyp",
-                    "#viralmyanmar"
-                )
-            )
+            tags.addAll(listOf("#myanmarrecap", "#movierecapmm", "#burmeserecap", "#storyrecap"))
         }
 
         return TranslationBundle(
@@ -671,14 +676,13 @@ class RecapApiClient(
     }
 
     // -------------------------------------------------------------------------
-    // 4. ElevenLabs Free Plan Usage Check & Voiceover Synthesis (Zero Billing)
+    // 4. ElevenLabs Free Plan Quota & Consistent Female Voice Synthesis
     // -------------------------------------------------------------------------
     override suspend fun fetchElevenLabsUsage(apiKey: String): ElevenLabsUsageInfo = withContext(Dispatchers.IO) {
         val key = apiKey.trim()
         if (key.isEmpty()) {
             throw ElevenLabsQuotaExhaustedException("ElevenLabs API Key is empty.")
         }
-
         val subReq = Request.Builder()
             .url("https://api.elevenlabs.io/v1/user/subscription")
             .header("xi-api-key", key)
@@ -709,9 +713,9 @@ class RecapApiClient(
                 )
             }
             if (resp.code == 429) {
-                throw ElevenLabsQuotaExhaustedException("ElevenLabs rate/quota limit reached (429).")
+                throw ElevenLabsQuotaExhaustedException("ElevenLabs free quota/rate limit reached (429).")
             }
-            throw ProviderTemporarilyUnavailableException("ElevenLabs usage check failed (${resp.code}): ${extractErrorMsg(raw)}")
+            throw ProviderTemporarilyUnavailableException("ElevenLabs check failed (${resp.code}): ${extractErrorMsg(raw)}")
         }
     }
 
@@ -719,328 +723,103 @@ class RecapApiClient(
         text: String,
         language: DetectedLanguage,
         gender: VoiceGender,
+        preferredVoiceId: String,
         speakingSpeed: Float,
         apiKey: String,
         outputMp3File: File
     ): String = withContext(Dispatchers.IO) {
         val key = apiKey.trim()
         val cleanText = text.trim()
-        if (cleanText.isEmpty()) {
-            throw InvalidVoiceInputException("Voiceover segment text cannot be empty.")
-        }
-        if (key.isEmpty()) {
-            throw ElevenLabsQuotaExhaustedException("ElevenLabs API key is empty.")
-        }
+        if (cleanText.isEmpty()) throw InvalidVoiceInputException("Voiceover segment text cannot be empty.")
+        if (key.isEmpty()) throw ElevenLabsQuotaExhaustedException("ElevenLabs API key is empty.")
 
-        val voiceCandidates = resolveElevenLabsVoicesFor(key, language, gender)
-        val modelId = when (language) {
-            DetectedLanguage.MYANMAR -> "eleven_v3"
-            DetectedLanguage.AMERICAN_ENGLISH,
-            DetectedLanguage.BRITISH_ENGLISH -> "eleven_flash_v2_5"
-        }
-        val clampedSpeed = speakingSpeed.coerceIn(0.75f, 1.20f)
+        // Always use the consistent selected adult female voice ID across all segments
+        val voiceId = preferredVoiceId.ifBlank { "EXAVITQu4vr4xnSDxMaL" }
+        val modelId = "eleven_multilingual_v2"
+        val clampedSpeed = speakingSpeed.coerceIn(0.80f, 1.20f)
         val isNormalSpeed = kotlin.math.abs(clampedSpeed - 1.0f) < 0.03f
 
         val payloadTemplates = buildList {
-            if (!isNormalSpeed && language != DetectedLanguage.MYANMAR) {
-                add(
-                    JSONObject().apply {
-                        put("text", cleanText)
-                        put("model_id", modelId)
-                        put("voice_settings", JSONObject().apply {
-                            put("stability", 0.5)
-                            put("similarity_boost", 0.78)
-                            put("speed", clampedSpeed.toDouble())
-                        })
-                    }
-                )
-            }
-            add(
-                JSONObject().apply {
+            if (!isNormalSpeed) {
+                add(JSONObject().apply {
                     put("text", cleanText)
                     put("model_id", modelId)
                     put("voice_settings", JSONObject().apply {
-                        put("stability", 0.5)
-                        put("similarity_boost", 0.78)
+                        put("stability", 0.52)
+                        put("similarity_boost", 0.80)
+                        put("speed", clampedSpeed.toDouble())
                     })
-                }
-            )
-            add(
-                JSONObject().apply {
-                    put("text", cleanText)
-                    put("model_id", modelId)
-                }
-            )
-            if (language != DetectedLanguage.MYANMAR) {
-                // Fallback to eleven_multilingual_v2 for Free Plan accounts that prefer classic English model
-                add(
-                    JSONObject().apply {
-                        put("text", cleanText)
-                        put("model_id", "eleven_multilingual_v2")
-                    }
-                )
+                })
             }
+            add(JSONObject().apply {
+                put("text", cleanText)
+                put("model_id", modelId)
+                put("voice_settings", JSONObject().apply {
+                    put("stability", 0.52)
+                    put("similarity_boost", 0.80)
+                })
+            })
         }
 
         var lastError: Exception? = null
-        for (voiceId in voiceCandidates) {
-            for (payload in payloadTemplates) {
-                val req = Request.Builder()
-                    .url("https://api.elevenlabs.io/v1/text-to-speech/$voiceId")
-                    .header("xi-api-key", key)
-                    .header("Accept", "audio/mpeg")
-                    .post(payload.toString().toRequestBody("application/json".toMediaType()))
-                    .build()
+        for (payload in payloadTemplates) {
+            val req = Request.Builder()
+                .url("https://api.elevenlabs.io/v1/text-to-speech/$voiceId")
+                .header("xi-api-key", key)
+                .header("Accept", "audio/mpeg")
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                .build()
 
-                try {
-                    client.newCall(req).execute().use { resp ->
-                        if (resp.isSuccessful) {
-                            val bytes = resp.body?.bytes()
-                                ?: throw ProviderTemporarilyUnavailableException("ElevenLabs returned empty audio")
-                            if (bytes.isEmpty()) {
-                                throw ProviderTemporarilyUnavailableException("ElevenLabs returned 0 bytes")
-                            }
-                            FileOutputStream(outputMp3File).use { it.write(bytes) }
-                            return@withContext voiceId
+            try {
+                client.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val bytes = resp.body?.bytes()
+                            ?: throw ProviderTemporarilyUnavailableException("ElevenLabs returned empty audio")
+                        if (bytes.isEmpty()) {
+                            throw ProviderTemporarilyUnavailableException("ElevenLabs returned 0 bytes")
                         }
+                        FileOutputStream(outputMp3File).use { it.write(bytes) }
+                        return@withContext voiceId
+                    }
 
-                        val errBody = resp.body?.string().orEmpty()
-                        val errMsg = extractErrorMsg(errBody)
-                        val lowerErr = (errBody + " " + errMsg).lowercase(Locale.US)
+                    val errBody = resp.body?.string().orEmpty()
+                    val errMsg = extractErrorMsg(errBody)
+                    val lowerErr = (errBody + " " + errMsg).lowercase(Locale.US)
 
-                        when {
-                            resp.code == 401 || resp.code == 402 || resp.code == 429 ||
-                                lowerErr.contains("quota_exceeded") ||
-                                lowerErr.contains("character_limit") ||
-                                lowerErr.contains("insufficient_quota") ||
-                                lowerErr.contains("credit") ||
-                                lowerErr.contains("exceeds your quota") -> {
-                                throw ElevenLabsQuotaExhaustedException("ElevenLabs Free quota/auth limit (${resp.code}): $errMsg")
-                            }
-                            lowerErr.contains("unsupported_language") ||
-                                lowerErr.contains("invalid_parameters") && lowerErr.contains("text") -> {
-                                throw InvalidVoiceInputException("ElevenLabs invalid input (${resp.code}): $errMsg")
-                            }
-                            resp.code in 500..599 -> {
-                                lastError = ProviderTemporarilyUnavailableException("ElevenLabs server error (${resp.code}): $errMsg")
-                            }
-                            else -> {
-                                lastError = IllegalStateException("ElevenLabs TTS error (${resp.code}): $errMsg")
-                            }
+                    when {
+                        resp.code == 401 || resp.code == 402 || resp.code == 429 ||
+                            lowerErr.contains("quota_exceeded") ||
+                            lowerErr.contains("character_limit") ||
+                            lowerErr.contains("insufficient_quota") ||
+                            lowerErr.contains("credit") ||
+                            lowerErr.contains("exceeds your quota") -> {
+                            throw ElevenLabsQuotaExhaustedException("ElevenLabs Free quota/auth limit (${resp.code}): $errMsg")
+                        }
+                        lowerErr.contains("unsupported_language") ||
+                            (lowerErr.contains("invalid_parameters") && lowerErr.contains("text")) -> {
+                            throw InvalidVoiceInputException("ElevenLabs invalid input (${resp.code}): $errMsg")
+                        }
+                        resp.code in 500..599 -> {
+                            lastError = ProviderTemporarilyUnavailableException("ElevenLabs server error (${resp.code}): $errMsg")
+                        }
+                        else -> {
+                            lastError = IllegalStateException("ElevenLabs TTS error (${resp.code}): $errMsg")
                         }
                     }
-                } catch (e: ElevenLabsQuotaExhaustedException) {
-                    throw e
-                } catch (e: InvalidVoiceInputException) {
-                    throw e
-                } catch (io: IOException) {
-                    lastError = ProviderTemporarilyUnavailableException("ElevenLabs network unavailable: ${io.message}", io)
                 }
+            } catch (e: ElevenLabsQuotaExhaustedException) {
+                throw e
+            } catch (e: InvalidVoiceInputException) {
+                throw e
+            } catch (io: IOException) {
+                lastError = ProviderTemporarilyUnavailableException("ElevenLabs network unavailable: ${io.message}", io)
             }
         }
         throw lastError ?: ProviderTemporarilyUnavailableException("ElevenLabs Free TTS failed")
     }
 
-    suspend fun synthesizeElevenLabsVoiceover(
-        text: String,
-        apiKey: String,
-        outputMp3File: File
-    ) {
-        synthesizeWithElevenLabsFree(
-            text = text,
-            language = DetectedLanguage.MYANMAR,
-            gender = VoiceGender.FEMALE,
-            speakingSpeed = 1.0f,
-            apiKey = apiKey,
-            outputMp3File = outputMp3File
-        )
-    }
-
-    private fun resolveElevenLabsVoicesFor(
-        apiKey: String,
-        language: DetectedLanguage,
-        gender: VoiceGender
-    ): List<String> {
-        val cacheKey = "$apiKey|${language.name}|${gender.name}"
-        cachedVoiceIdByKey[cacheKey]?.let { cached ->
-            return listOf(cached, defaultElevenLabsFallbackVoice(language, gender)).distinct()
-        }
-
-        if (language == DetectedLanguage.MYANMAR) {
-            val myanmarId = resolveElevenLabsMyanmarVoiceId(apiKey, gender)
-            cachedVoiceIdByKey[cacheKey] = myanmarId
-            return listOf(myanmarId, "EXAVITQu4vr4xnSDxMaL").distinct()
-        }
-
-        // Native English pre-made voices available on ElevenLabs Free Plan:
-        // US Female: Sarah (EXAVITQu4vr4xnSDxMaL), Rachel (21m00Tcm4TlvDq8ikWAM)
-        // US Male: Brian (nPczCjzI2devNBz1zQrb), Adam (pNInz6obpgDQGcFmaJgB)
-        // UK Female: Alice (Xb7hH8MSUJpSbSDYk0k2), Dorothy (ThT5KcBeYPX3keUQqHPh)
-        // UK Male: George (JBFqnCBsd6RMkjVDRZtx), Daniel (onwK4e9ZLuTAKqWW03F9)
-        val preferredIds = when (language) {
-            DetectedLanguage.AMERICAN_ENGLISH -> when (gender) {
-                VoiceGender.FEMALE -> listOf("EXAVITQu4vr4xnSDxMaL", "21m00Tcm4TlvDq8ikWAM")
-                VoiceGender.MALE -> listOf("nPczCjzI2devNBz1zQrb", "pNInz6obpgDQGcFmaJgB")
-            }
-            DetectedLanguage.BRITISH_ENGLISH -> when (gender) {
-                VoiceGender.FEMALE -> listOf("Xb7hH8MSUJpSbSDYk0k2", "ThT5KcBeYPX3keUQqHPh")
-                VoiceGender.MALE -> listOf("JBFqnCBsd6RMkjVDRZtx", "onwK4e9ZLuTAKqWW03F9")
-            }
-            DetectedLanguage.MYANMAR -> listOf("EXAVITQu4vr4xnSDxMaL")
-        }
-
-        // Check user's available account voices so we only pick voices actually accessible on Free Plan
-        val accountIds = cachedAccountVoiceIdsByKey[apiKey] ?: runCatching {
-            val req = Request.Builder()
-                .url("https://api.elevenlabs.io/v1/voices")
-                .header("xi-api-key", apiKey)
-                .get()
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) emptySet()
-                else {
-                    val arr = JSONObject(resp.body?.string().orEmpty()).optJSONArray("voices") ?: JSONArray()
-                    buildSet {
-                        for (i in 0 until arr.length()) {
-                            arr.optJSONObject(i)?.optString("voice_id")?.takeIf { it.isNotBlank() }?.let(::add)
-                        }
-                    }
-                }
-            }
-        }.getOrDefault(emptySet()).also {
-            if (it.isNotEmpty()) cachedAccountVoiceIdsByKey[apiKey] = it
-        }
-
-        val matching = preferredIds.filter { accountIds.isEmpty() || accountIds.contains(it) }
-        val resolved = (matching + preferredIds + accountIds.take(2)).distinct()
-        resolved.firstOrNull()?.let { cachedVoiceIdByKey[cacheKey] = it }
-        return resolved
-    }
-
-    private fun defaultElevenLabsFallbackVoice(language: DetectedLanguage, gender: VoiceGender): String {
-        return when (language) {
-            DetectedLanguage.AMERICAN_ENGLISH -> if (gender == VoiceGender.MALE) "nPczCjzI2devNBz1zQrb" else "EXAVITQu4vr4xnSDxMaL"
-            DetectedLanguage.BRITISH_ENGLISH -> if (gender == VoiceGender.MALE) "JBFqnCBsd6RMkjVDRZtx" else "Xb7hH8MSUJpSbSDYk0k2"
-            DetectedLanguage.MYANMAR -> "EXAVITQu4vr4xnSDxMaL"
-        }
-    }
-
-    private fun resolveElevenLabsMyanmarVoiceId(apiKey: String, gender: VoiceGender): String {
-        val searchName = if (gender == VoiceGender.FEMALE) "Su" else ""
-        // 1. Check user's own ElevenLabs Voices for "Su" (female) or Burmese voice matching gender
-        runCatching {
-            val req = Request.Builder()
-                .url("https://api.elevenlabs.io/v1/voices")
-                .header("xi-api-key", apiKey)
-                .get()
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) {
-                    val raw = resp.body?.string().orEmpty()
-                    val arr = JSONObject(raw).optJSONArray("voices") ?: JSONArray()
-                    val best = pickBestBurmeseVoice(arr, gender)
-                    if (best != null) {
-                        return best.first
-                    }
-                }
-            }
-        }
-
-        // 2. Search ElevenLabs Shared Voice Library (Free library lookup; never triggers paid billing)
-        val searchUrls = buildList {
-            if (searchName.isNotEmpty()) {
-                add("https://api.elevenlabs.io/v1/shared-voices?search=${URLEncoder.encode(searchName, "UTF-8")}&language=my&page_size=25")
-            }
-            add("https://api.elevenlabs.io/v1/shared-voices?language=my&page_size=30")
-            if (searchName.isNotEmpty()) {
-                add("https://api.elevenlabs.io/v1/shared-voices?search=${URLEncoder.encode(searchName, "UTF-8")}&page_size=25")
-            }
-        }
-        for (url in searchUrls) {
-            runCatching {
-                val req = Request.Builder()
-                    .url(url)
-                    .header("xi-api-key", apiKey)
-                    .get()
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        val raw = resp.body?.string().orEmpty()
-                        val arr = JSONObject(raw).optJSONArray("voices") ?: JSONArray()
-                        val best = pickBestBurmeseVoice(arr, gender)
-                        if (best != null) {
-                            val (voiceId, publicOwnerId) = best
-                            if (!publicOwnerId.isNullOrBlank()) {
-                                addSharedVoiceToAccount(apiKey, publicOwnerId, voiceId, if (gender == VoiceGender.FEMALE) "Su" else "Myanmar Voice")
-                            }
-                            return voiceId
-                        }
-                    }
-                }
-            }
-        }
-
-        return "EXAVITQu4vr4xnSDxMaL"
-    }
-
-    private fun pickBestBurmeseVoice(arr: JSONArray, desiredGender: VoiceGender): Pair<String, String?>? {
-        var bestScore = -1
-        var bestVoiceId: String? = null
-        var bestOwnerId: String? = null
-
-        for (i in 0 until arr.length()) {
-            val v = arr.optJSONObject(i) ?: continue
-            val vid = v.optString("voice_id", "").trim()
-            if (vid.isEmpty()) continue
-            val name = v.optString("name", "").trim()
-            val lowerName = name.lowercase(Locale.US)
-            val labels = v.optJSONObject("labels")
-            val lang = (v.optString("language", "") + " " + (labels?.optString("language", "") ?: "")).lowercase(Locale.US)
-            val genderStr = (v.optString("gender", "") + " " + (labels?.optString("gender", "") ?: "")).lowercase(Locale.US)
-            val desc = v.optString("description", "").lowercase(Locale.US)
-
-            val isBurmese = lang.contains("my") || lang.contains("burm") || lang.contains("myanmar") ||
-                desc.contains("burmese") || desc.contains("myanmar") || lowerName.contains("burmese")
-            val isSuExact = lowerName == "su" || lowerName.startsWith("su ") || lowerName.startsWith("su-") || lowerName.startsWith("su_")
-            val matchesGender = when (desiredGender) {
-                VoiceGender.FEMALE -> genderStr.contains("female") || isSuExact
-                VoiceGender.MALE -> genderStr.contains("male") && !genderStr.contains("female")
-            }
-
-            var score = 0
-            if (desiredGender == VoiceGender.FEMALE && isSuExact && isBurmese) score += 120
-            else if (desiredGender == VoiceGender.FEMALE && isSuExact) score += 70
-            else if (isBurmese && matchesGender) score += 60
-            else if (isBurmese) score += 20
-
-            if (score > bestScore && score >= 20) {
-                bestScore = score
-                bestVoiceId = vid
-                bestOwnerId = v.optString("public_owner_id", "").takeIf { it.isNotBlank() }
-            }
-        }
-        return bestVoiceId?.let { it to bestOwnerId }
-    }
-
-    private fun addSharedVoiceToAccount(
-        apiKey: String,
-        publicOwnerId: String,
-        voiceId: String,
-        newName: String
-    ) {
-        runCatching {
-            val payload = JSONObject().put("new_name", newName).toString()
-            val req = Request.Builder()
-                .url("https://api.elevenlabs.io/v1/voices/add/$publicOwnerId/$voiceId")
-                .header("xi-api-key", apiKey)
-                .post(payload.toRequestBody("application/json".toMediaType()))
-                .build()
-            client.newCall(req).execute().close()
-        }
-    }
-
     // -------------------------------------------------------------------------
-    // 5. Voiceover Synthesis: Microsoft Edge TTS Free (English US/UK & Myanmar)
+    // 5. Voiceover Synthesis: Edge TTS Universal Free (my-MM-NilarNeural)
     // -------------------------------------------------------------------------
     override suspend fun synthesizeWithEdgeTtsFree(
         text: String,
@@ -1087,19 +866,7 @@ class RecapApiClient(
                 }
             }
         }
-        throw lastError ?: ProviderTemporarilyUnavailableException("Edge TTS Free connection failed")
-    }
-
-    suspend fun synthesizeEdgeTtsUniversal(
-        text: String,
-        outputMp3File: File
-    ) {
-        synthesizeWithEdgeTtsFree(
-            text = text,
-            voice = com.example.model.EdgeVoiceCatalog.myanmarVoices[0],
-            speakingSpeed = 1.0f,
-            outputMp3File = outputMp3File
-        )
+        throw lastError ?: ProviderTemporarilyUnavailableException("Edge TTS Universal connection failed")
     }
 
     private class EdgeTtsClockSkewException(message: String) : IllegalStateException(message)
@@ -1202,7 +969,7 @@ class RecapApiClient(
                     }
 
                     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                        Log.e("EdgeTTS", "WebSocket error (${response?.code}): ${t.message}", t)
+                        Log.e("EdgeTTS", "WebSocket error (${response?.code}): ${t.message}")
                         if (cont.isActive) {
                             if (response?.code == 403) {
                                 val dateHeader = response.header("Date")
@@ -1252,7 +1019,7 @@ class RecapApiClient(
         ticks -= (ticks % 300L)
         ticks *= 10_000_000L
         val strToHash = "${ticks}$trustedToken"
-        val digest = MessageDigest.getInstance("SHA-256").digest(strToHash.toByteArray(Charsets.US_ASCII))
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(strToHash.toByteArray(Charsets.US_ASCII))
         return digest.joinToString("") { "%02X".format(it) }
     }
 

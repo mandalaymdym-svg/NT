@@ -17,7 +17,18 @@ val StudioDisplayFont = FontFamily(
 
 val MyanmarFont = FontFamily(
     Font(R.font.noto_sans_myanmar, FontWeight.Normal),
+    Font(R.font.noto_sans_myanmar, FontWeight.Medium),
     Font(R.font.noto_sans_myanmar, FontWeight.Bold)
+)
+
+val PadaukFont = FontFamily(
+    Font(R.font.padauk, FontWeight.Normal),
+    Font(R.font.padauk, FontWeight.Bold)
+)
+
+val NotoSerifMyanmarFont = FontFamily(
+    Font(R.font.noto_serif_myanmar, FontWeight.Normal),
+    Font(R.font.noto_serif_myanmar, FontWeight.Bold)
 )
 
 // Tuned compact studio typography scale for crisp 6.7" handheld displays

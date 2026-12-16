@@ -39,8 +39,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+            statusBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
         )
         setContent {
             NTRecapTheme {
@@ -76,8 +76,9 @@ class MainActivity : ComponentActivity() {
                                 onUpdateBlur = studioViewModel::updateBlurConfig,
                                 onUpdateLogo = studioViewModel::updateLogoConfig,
                                 onUpdateWatermark = studioViewModel::updateWatermarkConfig,
-                                onQuickSwitchApi = studioViewModel::quickSwitchApiSettings,
+                                onUpdateOriginalAudioMix = studioViewModel::updateOriginalAudioMix,
                                 onOpenSettings = { navController.navigate(ROUTE_SETTINGS) },
+                                onResumeActiveJob = { navController.navigate(ROUTE_PROCESS) },
                                 onStartPipeline = {
                                     val error = studioViewModel.validateKeysBeforeStart()
                                     if (error != null) {
@@ -98,7 +99,7 @@ class MainActivity : ComponentActivity() {
                                 currentSettings = apiSettings,
                                 diagnosticState = diagnosticState,
                                 onSaveAndChange = { updated ->
-                                    studioViewModel.saveApiSettings(updated, "Keys & voice settings saved")
+                                    studioViewModel.saveApiSettings(updated, "Keys & female voice settings saved")
                                 },
                                 onTestConnections = studioViewModel::testProviderConnections,
                                 onRefreshUsage = studioViewModel::refreshElevenLabsUsage,
@@ -112,10 +113,11 @@ class MainActivity : ComponentActivity() {
                             ProcessExportScreen(
                                 uiState = uiState,
                                 onCancel = studioViewModel::cancelPipeline,
-                                onRetry = studioViewModel::startRecapPipeline,
+                                onRetry = studioViewModel::retryFailedPipeline,
                                 onDownloadVideo = studioViewModel::downloadVideoToGallery,
                                 onDownloadThumbnail = studioViewModel::downloadThumbnailToGallery,
-                                onRegenerateHeadline = studioViewModel::updateThumbnailHeadlineAndRegenerate,
+                                onCustomizeThumbnail = studioViewModel::updateThumbnailCustomization,
+                                onUpdateTikTokMeta = studioViewModel::updateTikTokCaptionAndHashtags,
                                 onCopyNotice = { msg ->
                                     scope.launch { snackbarHostState.showSnackbar(msg) }
                                 },

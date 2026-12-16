@@ -15,5 +15,11 @@
 .cxx
 local.properties
 .env
+.env.*
+!.env.example
+*.keystore
+*.jks
+*.enc
+*encrypted_keys*
 debug.keystore
 .android-preview/

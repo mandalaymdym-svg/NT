@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.media.Image
@@ -25,6 +26,7 @@ import android.opengl.EGLExt
 import android.opengl.EGLSurface
 import android.opengl.GLES20
 import android.opengl.GLUtils
+import android.os.Build
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
@@ -34,9 +36,12 @@ import com.example.R
 import com.example.model.BlurOverlayConfig
 import com.example.model.LogoConfig
 import com.example.model.SubtitleConfig
+import com.example.model.SubtitleFontFamily
+import com.example.model.SubtitleTextAlign
 import com.example.model.TranscriptSegment
 import com.example.model.VideoMeta
 import com.example.model.WatermarkConfig
+import com.example.model.WatermarkFontWeight
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -45,13 +50,14 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 object GlVideoRenderer {
 
-    private const val OUT_WIDTH = 720
-    private const val OUT_HEIGHT = 1280
+    const val OUT_WIDTH = 1080
+    const val OUT_HEIGHT = 1920
     private const val FPS = 30
-    private const val VIDEO_BITRATE = 3_600_000
+    private const val VIDEO_BITRATE = 6_500_000
     private const val AUDIO_SAMPLE_RATE = 44100
     private const val AUDIO_BITRATE = 128_000
 
@@ -196,7 +202,6 @@ object GlVideoRenderer {
         val totalDurationMs = max(1000L, videoMeta.durationMs)
         val totalFrames = max(30L, (totalDurationMs * FPS) / 1000L)
 
-        // Setup Video Encoder
         val encFormat = MediaFormat.createVideoFormat(
             MediaFormat.MIMETYPE_VIDEO_AVC,
             OUT_WIDTH,
@@ -220,7 +225,6 @@ object GlVideoRenderer {
         var videoTrackIdx = -1
         var muxerStarted = false
 
-        // Setup EGL on encoder input surface
         val eglHelper = EglSurfaceContext(encoderInputSurface)
         eglHelper.makeCurrent()
         GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1)
@@ -231,7 +235,6 @@ object GlVideoRenderer {
         val rgbaFallbackTexId = create2dRgbaTexture()
         val overlayTexId = create2dRgbaTexture()
 
-        // Setup Video Extractor & YUV420Flexible Decoder (NO SurfaceTexture/OES driver quirks!)
         val extractor = MediaExtractor()
         extractor.setDataSource(context, videoMeta.uri, null)
         var srcVideoTrack = -1
@@ -259,18 +262,25 @@ object GlVideoRenderer {
         decoder.configure(srcFormat, null, null, 0)
         decoder.start()
 
-        // Compute effective display aspect ratio
         val effectiveW = if (containerRotation == 90 || containerRotation == 270) videoMeta.height else videoMeta.width
         val effectiveH = if (containerRotation == 90 || containerRotation == 270) videoMeta.width else videoMeta.height
         val srcAspect = effectiveW.toFloat() / max(1, effectiveH).toFloat()
 
         val glProgram = YuvRecapGlProgram()
 
-        // Prepare CPU Overlay Bitmap (Circular Logo + Watermark + Active Subtitle)
         val logoBitmap = loadLogoBitmap(context, logoConfig.imageUri)
-        val myanmarTypeface = runCatching {
+        val subtitleFontRes = when (subtitleConfig.fontFamily) {
+            SubtitleFontFamily.NOTO_SANS_MYANMAR -> R.font.noto_sans_myanmar
+            SubtitleFontFamily.PADAUK -> R.font.padauk
+            SubtitleFontFamily.NOTO_SERIF_MYANMAR -> R.font.noto_serif_myanmar
+        }
+        val subtitleTypeface = runCatching {
+            ResourcesCompat.getFont(context, subtitleFontRes)
+        }.getOrNull() ?: Typeface.DEFAULT
+        val watermarkTypeface = runCatching {
             ResourcesCompat.getFont(context, R.font.noto_sans_myanmar)
         }.getOrNull() ?: Typeface.DEFAULT
+
         val overlayBitmap = Bitmap.createBitmap(OUT_WIDTH, OUT_HEIGHT, Bitmap.Config.ARGB_8888)
         val overlayCanvas = Canvas(overlayBitmap)
         var lastRenderedSub: String? = "__INIT__"
@@ -295,7 +305,6 @@ object GlVideoRenderer {
                 val currentMs = targetPtsUs / 1000L
 
                 if (!useRgbaFallback) {
-                    // Decode frames sequentially until we reach targetPtsUs (or hit EOS)
                     var decTryAgainCount = 0
                     while (!decOutputDone && (!uploadedFirstFrame || lastDecodedPtsUs < targetPtsUs)) {
                         if (!decInputDone) {
@@ -371,7 +380,6 @@ object GlVideoRenderer {
                             setDataSource(context, videoMeta.uri)
                         }
                     }
-                    // Sample via retriever (~10 fps keyframes/interpolated) if device MediaCodec getOutputImage was unavailable
                     if (!uploadedFirstFrame || currentMs - lastFallbackSampleMs >= 100L) {
                         val rawFrame = fallbackRetriever?.getFrameAtTime(
                             targetPtsUs,
@@ -391,7 +399,6 @@ object GlVideoRenderer {
                     }
                 }
 
-                // Update overlay texture whenever subtitle text changes
                 val activeSub = segments.firstOrNull { currentMs in it.startMs..it.endMs }?.burmeseText.orEmpty()
                 if (activeSub != lastRenderedSub) {
                     drawOverlayBitmap(
@@ -399,9 +406,10 @@ object GlVideoRenderer {
                         logoBitmap = logoBitmap,
                         logoConfig = logoConfig,
                         watermarkConfig = watermarkConfig,
+                        watermarkTypeface = watermarkTypeface,
                         subtitleText = activeSub,
                         subtitleConfig = subtitleConfig,
-                        myanmarTypeface = myanmarTypeface
+                        subtitleTypeface = subtitleTypeface
                     )
                     GLES20.glActiveTexture(GLES20.GL_TEXTURE3)
                     GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, overlayTexId)
@@ -409,7 +417,6 @@ object GlVideoRenderer {
                     lastRenderedSub = activeSub
                 }
 
-                // Draw GL Frame (Y/U/V Video + Rotation + Frosted Blur + Overlay Texture)
                 GLES20.glViewport(0, 0, OUT_WIDTH, OUT_HEIGHT)
                 glProgram.drawFrame(
                     yTexId = yTexId,
@@ -423,7 +430,6 @@ object GlVideoRenderer {
                     blurConfig = blurConfig
                 )
 
-                // Exact presentation timestamp for full duration MP4
                 eglHelper.setPresentationTime(targetPtsNs)
                 eglHelper.swapBuffers()
 
@@ -494,7 +500,6 @@ object GlVideoRenderer {
 
         val holder = if (prev.width == w && prev.height == h) prev else YuvPlaneBuffers(w, h)
 
-        // Plane 0: Y
         copyPlane(
             plane = image.planes[0],
             cropLeft = crop.left,
@@ -503,7 +508,6 @@ object GlVideoRenderer {
             height = h,
             dest = holder.yBytes
         )
-        // Plane 1: U (Cb)
         copyPlane(
             plane = image.planes[1],
             cropLeft = crop.left / 2,
@@ -512,7 +516,6 @@ object GlVideoRenderer {
             height = ch,
             dest = holder.uBytes
         )
-        // Plane 2: V (Cr)
         copyPlane(
             plane = image.planes[2],
             cropLeft = crop.left / 2,
@@ -737,84 +740,164 @@ object GlVideoRenderer {
         logoBitmap: Bitmap?,
         logoConfig: LogoConfig,
         watermarkConfig: WatermarkConfig,
+        watermarkTypeface: Typeface,
         subtitleText: String,
         subtitleConfig: SubtitleConfig,
-        myanmarTypeface: Typeface
+        subtitleTypeface: Typeface
     ) {
         canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
 
-        // 1. Circular Logo
+        // 1. Circular Non-Stretched Logo with Opacity
         if (logoBitmap != null) {
-            val diameter = (OUT_WIDTH * logoConfig.sizeFraction).coerceIn(48f, 240f)
+            val diameter = (OUT_WIDTH * logoConfig.sizeFraction).coerceIn(64f, OUT_WIDTH * 0.36f)
             val cx = (OUT_WIDTH * logoConfig.xFraction).coerceIn(diameter / 2f, OUT_WIDTH - diameter / 2f)
             val cy = (OUT_HEIGHT * logoConfig.yFraction).coerceIn(diameter / 2f, OUT_HEIGHT - diameter / 2f)
-            val rect = RectF(cx - diameter / 2f, cy - diameter / 2f, cx + diameter / 2f, cy + diameter / 2f)
+            val destRect = RectF(cx - diameter / 2f, cy - diameter / 2f, cx + diameter / 2f, cy + diameter / 2f)
+
+            // Center-crop square source rect so circular crop never stretches or distorts aspect ratio
+            val side = min(logoBitmap.width, logoBitmap.height)
+            val srcLeft = (logoBitmap.width - side) / 2
+            val srcTop = (logoBitmap.height - side) / 2
+            val srcRect = Rect(srcLeft, srcTop, srcLeft + side, srcTop + side)
+
+            val logoAlpha = (logoConfig.opacity * 255f).roundToInt().coerceIn(25, 255)
+            val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                alpha = logoAlpha
+            }
 
             canvas.save()
-            val clipPath = Path().apply { addOval(rect, Path.Direction.CW) }
+            val clipPath = Path().apply { addOval(destRect, Path.Direction.CW) }
             canvas.clipPath(clipPath)
-            canvas.drawBitmap(logoBitmap, null, rect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+            canvas.drawBitmap(logoBitmap, srcRect, destRect, bmpPaint)
             canvas.restore()
 
             val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
-                strokeWidth = 4f
-                color = Color.argb(210, 255, 255, 255)
+                strokeWidth = 5f
+                color = Color.argb((logoAlpha * 0.85f).roundToInt(), 255, 255, 255)
             }
-            canvas.drawOval(rect, ringPaint)
+            canvas.drawOval(destRect, ringPaint)
         }
 
-        // 2. Watermark Name
+        // 2. Watermark Name (Text, Color, Size, Opacity, Weight, Outline, Shadow, X/Y Position)
         if (watermarkConfig.text.isNotBlank()) {
-            val scaleFactor = OUT_WIDTH / 360f
+            val scaleFactor = OUT_WIDTH / 250f
+            val wmAlpha = (watermarkConfig.opacity * 255f).roundToInt().coerceIn(25, 255)
+            val wmTypeface = when (watermarkConfig.fontWeight) {
+                WatermarkFontWeight.BOLD -> Typeface.create(watermarkTypeface, Typeface.BOLD)
+                WatermarkFontWeight.MEDIUM -> if (Build.VERSION.SDK_INT >= 28) {
+                    Typeface.create(watermarkTypeface, 500, false)
+                } else {
+                    Typeface.create(watermarkTypeface, Typeface.NORMAL)
+                }
+                WatermarkFontWeight.NORMAL -> Typeface.create(watermarkTypeface, Typeface.NORMAL)
+            }
+
             val wmPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = watermarkConfig.textColorArgb
-                alpha = (watermarkConfig.opacity * 255).toInt().coerceIn(30, 255)
+                alpha = wmAlpha
                 textSize = watermarkConfig.fontSizeSp * scaleFactor
-                typeface = Typeface.create(myanmarTypeface, Typeface.BOLD)
+                typeface = wmTypeface
                 textAlign = Paint.Align.CENTER
-                setShadowLayer(6f, 0f, 2f, Color.argb(170, 0, 0, 0))
+                if (watermarkConfig.fontWeight == WatermarkFontWeight.MEDIUM && Build.VERSION.SDK_INT < 28) {
+                    isFakeBoldText = true
+                }
+                if (watermarkConfig.shadowEnabled) {
+                    setShadowLayer(8f, 0f, 3f, Color.argb((wmAlpha * 0.72f).roundToInt(), 0, 0, 0))
+                }
             }
-            val wx = (OUT_WIDTH * watermarkConfig.xFraction).coerceIn(80f, OUT_WIDTH - 80f)
-            val wy = (OUT_HEIGHT * watermarkConfig.yFraction).coerceIn(40f, OUT_HEIGHT - 30f)
+
+            val wx = (OUT_WIDTH * watermarkConfig.xFraction).coerceIn(100f, OUT_WIDTH - 100f)
+            val wy = (OUT_HEIGHT * watermarkConfig.yFraction).coerceIn(50f, OUT_HEIGHT - 40f)
+
+            if (watermarkConfig.outlineEnabled) {
+                val wmStroke = Paint(wmPaint).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = 6f
+                    strokeJoin = Paint.Join.ROUND
+                    color = Color.BLACK
+                    alpha = (wmAlpha * 0.80f).roundToInt()
+                    clearShadowLayer()
+                }
+                canvas.drawText(watermarkConfig.text, wx, wy, wmStroke)
+            }
             canvas.drawText(watermarkConfig.text, wx, wy, wmPaint)
         }
 
-        // 3. Timed Burmese Subtitle
+        // 3. Timed Burmese Subtitle (Full Card 1 Styling Parity)
         if (subtitleText.isNotBlank()) {
-            val scaleFactor = OUT_WIDTH / 360f
+            val scaleFactor = OUT_WIDTH / 320f
             val weightStyle = if (subtitleConfig.isBold) Typeface.BOLD else Typeface.NORMAL
+            val layoutAlign = when (subtitleConfig.textAlignment) {
+                SubtitleTextAlign.LEFT -> Layout.Alignment.ALIGN_NORMAL
+                SubtitleTextAlign.CENTER -> Layout.Alignment.ALIGN_CENTER
+                SubtitleTextAlign.RIGHT -> Layout.Alignment.ALIGN_OPPOSITE
+            }
+
             val fillPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = subtitleConfig.textColorArgb
                 textSize = subtitleConfig.fontSizeSp * scaleFactor
-                typeface = Typeface.create(myanmarTypeface, weightStyle)
-                setShadowLayer(8f, 0f, 3f, Color.argb(180, 0, 0, 0))
+                typeface = Typeface.create(subtitleTypeface, weightStyle)
+                if (subtitleConfig.shadowEnabled) {
+                    setShadowLayer(10f, 0f, 4f, Color.argb(210, 0, 0, 0))
+                }
             }
             val strokePaint = TextPaint(fillPaint).apply {
                 style = Paint.Style.STROKE
-                strokeWidth = subtitleConfig.outlineThickness * 2.2f
+                strokeWidth = subtitleConfig.outlineThickness * 2.8f
                 strokeJoin = Paint.Join.ROUND
                 color = subtitleConfig.outlineColorArgb
+                clearShadowLayer()
             }
 
-            val boxWidth = (OUT_WIDTH * 0.86f).toInt()
+            val boxWidth = (OUT_WIDTH * subtitleConfig.maxWidthFraction.coerceIn(0.45f, 0.94f)).toInt()
             val fillLayout = StaticLayout.Builder.obtain(
                 subtitleText, 0, subtitleText.length, fillPaint, boxWidth
-            ).setAlignment(Layout.Alignment.ALIGN_CENTER)
-                .setLineSpacing(4f, 1.12f)
+            ).setAlignment(layoutAlign)
+                .setLineSpacing(0f, subtitleConfig.lineSpacingMultiplier.coerceIn(1.0f, 1.6f))
                 .build()
 
             val strokeLayout = StaticLayout.Builder.obtain(
                 subtitleText, 0, subtitleText.length, strokePaint, boxWidth
-            ).setAlignment(Layout.Alignment.ALIGN_CENTER)
-                .setLineSpacing(4f, 1.12f)
+            ).setAlignment(layoutAlign)
+                .setLineSpacing(0f, subtitleConfig.lineSpacingMultiplier.coerceIn(1.0f, 1.6f))
                 .build()
 
+            val drawX = ((OUT_WIDTH * subtitleConfig.horizontalPosition) - boxWidth / 2f)
+                .coerceIn(20f, (OUT_WIDTH - boxWidth - 20).toFloat())
             val drawY = (OUT_HEIGHT * subtitleConfig.verticalPosition - fillLayout.height / 2f)
-                .coerceIn(40f, (OUT_HEIGHT - fillLayout.height - 40).toFloat())
+                .coerceIn(48f, (OUT_HEIGHT - fillLayout.height - 48).toFloat())
+
+            if (subtitleConfig.backgroundOpacity > 0.01f) {
+                var minLineLeft = boxWidth.toFloat()
+                var maxLineRight = 0f
+                for (line in 0 until fillLayout.lineCount) {
+                    minLineLeft = min(minLineLeft, fillLayout.getLineLeft(line))
+                    maxLineRight = max(maxLineRight, fillLayout.getLineRight(line))
+                }
+                if (maxLineRight > minLineLeft) {
+                    val padH = 22f
+                    val padV = 14f
+                    val bgRect = RectF(
+                        drawX + minLineLeft - padH,
+                        drawY - padV,
+                        drawX + maxLineRight + padH,
+                        drawY + fillLayout.height + padV
+                    )
+                    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.argb(
+                            (subtitleConfig.backgroundOpacity.coerceIn(0f, 0.85f) * 255f).roundToInt(),
+                            0,
+                            0,
+                            0
+                        )
+                    }
+                    canvas.drawRoundRect(bgRect, 18f, 18f, bgPaint)
+                }
+            }
 
             canvas.save()
-            canvas.translate((OUT_WIDTH - boxWidth) / 2f, drawY)
+            canvas.translate(drawX, drawY)
             if (Color.alpha(subtitleConfig.outlineColorArgb) > 0) {
                 strokeLayout.draw(canvas)
             }
@@ -865,7 +948,7 @@ private class EglSurfaceContext(surface: Surface) {
             EGL14.EGL_BLUE_SIZE, 8,
             EGL14.EGL_ALPHA_SIZE, 8,
             EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
-            0x3142, 1, // EGL_RECORDABLE_ANDROID
+            0x3142, 1,
             EGL14.EGL_NONE
         )
         val configs = arrayOfNulls<EGLConfig>(1)
@@ -932,6 +1015,8 @@ private class YuvRecapGlProgram {
     private val uBlurEnabled: Int
     private val uBlurRect: Int
     private val uFrostIntensity: Int
+    private val uBlurOpacity: Int
+    private val uBlurCornerRadius: Int
 
     init {
         val vs = """
@@ -944,7 +1029,6 @@ private class YuvRecapGlProgram {
             }
         """.trimIndent()
 
-        // Pure standard GLSL ES 1.00 using GL_TEXTURE_2D Y/U/V planes (plus RGBA fallback) — zero OES quirks!
         val fs = """
             precision mediump float;
             varying vec2 vScreenUv;
@@ -959,6 +1043,8 @@ private class YuvRecapGlProgram {
             uniform float uBlurEnabled;
             uniform vec4 uBlurRect;
             uniform float uFrostIntensity;
+            uniform float uBlurOpacity;
+            uniform float uBlurCornerRadius;
 
             vec2 mapDisplayToRawUv(vec2 uiUv, float tAspect, float sAspect, float rot) {
                 vec2 dispUv = uiUv;
@@ -1007,7 +1093,6 @@ private class YuvRecapGlProgram {
 
             void main() {
                 float targetAspect = 0.5625;
-                // uiUv: (0,0) = top-left, (1,1) = bottom-right
                 vec2 uiUv = vec2(vScreenUv.x, 1.0 - vScreenUv.y);
                 vec2 rawUv = mapDisplayToRawUv(uiUv, targetAspect, uSrcAspect, uRotation);
                 vec3 baseColor = sampleVideoRgb(rawUv);
@@ -1022,9 +1107,19 @@ private class YuvRecapGlProgram {
                 }
 
                 if (uBlurEnabled > 0.5) {
-                    if (uiUv.x >= uBlurRect.x && uiUv.x <= uBlurRect.z &&
-                        uiUv.y >= uBlurRect.y && uiUv.y <= uBlurRect.w) {
-                        float stepX = mix(0.008, 0.022, uFrostIntensity);
+                    vec2 center = (uBlurRect.xy + uBlurRect.zw) * 0.5;
+                    vec2 halfSize = (uBlurRect.zw - uBlurRect.xy) * 0.5;
+                    vec2 aspectScale = vec2(0.5625, 1.0);
+                    vec2 p = (uiUv - center) * aspectScale;
+                    vec2 b = halfSize * aspectScale;
+                    float radius = min(b.x, b.y) * clamp(uBlurCornerRadius * 1.8, 0.0, 0.95);
+                    vec2 q = abs(p) - b + vec2(radius);
+                    float sdf = min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - radius;
+                    float feather = mix(0.004, 0.018, uBlurCornerRadius);
+                    float mask = 1.0 - smoothstep(-feather, feather, sdf);
+
+                    if (mask > 0.005) {
+                        float stepX = mix(0.008, 0.026, uFrostIntensity);
                         float stepY = stepX * 0.5625;
                         vec3 blurSum = vec3(0.0);
                         for (int ix = -1; ix <= 1; ix++) {
@@ -1035,14 +1130,9 @@ private class YuvRecapGlProgram {
                             }
                         }
                         vec3 blurred = blurSum / 9.0;
-                        baseColor = mix(blurred, vec3(0.92, 0.95, 1.0), 0.16 * uFrostIntensity);
-                        float edgeDist = min(
-                            min(uiUv.x - uBlurRect.x, uBlurRect.z - uiUv.x),
-                            min(uiUv.y - uBlurRect.y, uBlurRect.w - uiUv.y)
-                        );
-                        if (edgeDist < 0.003) {
-                            baseColor = mix(baseColor, vec3(1.0), 0.24);
-                        }
+                        vec3 frosted = mix(blurred, vec3(0.88, 0.95, 1.0), 0.14 + 0.24 * uBlurOpacity);
+                        float blendAmt = mask * clamp(0.32 + uBlurOpacity * 0.65, 0.15, 0.96);
+                        baseColor = mix(baseColor, frosted, blendAmt);
                     }
                 }
 
@@ -1079,6 +1169,8 @@ private class YuvRecapGlProgram {
         uBlurEnabled = GLES20.glGetUniformLocation(programId, "uBlurEnabled")
         uBlurRect = GLES20.glGetUniformLocation(programId, "uBlurRect")
         uFrostIntensity = GLES20.glGetUniformLocation(programId, "uFrostIntensity")
+        uBlurOpacity = GLES20.glGetUniformLocation(programId, "uBlurOpacity")
+        uBlurCornerRadius = GLES20.glGetUniformLocation(programId, "uBlurCornerRadius")
     }
 
     fun drawFrame(
@@ -1115,6 +1207,8 @@ private class YuvRecapGlProgram {
         val maxY = (blurConfig.centerY + blurConfig.heightFraction / 2f).coerceIn(0f, 1f)
         GLES20.glUniform4f(uBlurRect, minX, minY, maxX, maxY)
         GLES20.glUniform1f(uFrostIntensity, blurConfig.frostIntensity)
+        GLES20.glUniform1f(uBlurOpacity, blurConfig.opacity)
+        GLES20.glUniform1f(uBlurCornerRadius, blurConfig.cornerRadiusFraction)
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, yTexId)

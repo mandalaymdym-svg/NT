@@ -1,12 +1,12 @@
 <resources>
-    <string name="app_name">NT Recap Studio</string>
-    <string name="studio_tagline">9:16 Burmese Recap &amp; Voiceover</string>
+    <string name="app_name">NauntToe AI Movie Recap Studio</string>
+    <string name="studio_tagline">9:16 Burmese AI Movie Recap Studio</string>
     <string name="upload_video_cta">Upload Video</string>
     <string name="change_video_cta">Change Video</string>
-    <string name="start_recap_cta">Start Recap Export</string>
+    <string name="start_recap_cta">Start Processing</string>
     <string name="save_and_change">Save and Change</string>
     <string name="get_key">Get Key</string>
-    <string name="download_video">Video Download</string>
+    <string name="download_video">Download MP4</string>
     <string name="download_thumbnail">Download 9:16 Thumbnail</string>
     <string name="copy_all">Copy All</string>
     <string name="settings_title">API &amp; Voice Settings</string>
