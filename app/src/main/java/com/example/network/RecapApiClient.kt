@@ -1,11 +1,13 @@
 package com.example.network
 
-import android.util.Base64
 import com.example.audio.InvalidVoiceInputException
 import com.example.audio.VoiceProviderUnavailableException
 import com.example.audio.VoiceSynthesizerGateway
+import com.example.model.NARA_MINI_MODEL_ID
+import com.example.model.NaraVoicePreset
 import com.example.model.TranscriptSegment
 import com.example.model.VoiceGender
+import com.example.model.WordTimestamp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -22,6 +24,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 class RecapApiClient(
     private val client: OkHttpClient = OkHttpClient.Builder()
@@ -32,8 +35,13 @@ class RecapApiClient(
         .build()
 ) : VoiceSynthesizerGateway {
 
+    companion object {
+        const val NARA_PRIMARY_SPACE_URL = "https://ethanaung1-nara-tts.hf.space"
+        const val NARA_MIRROR_SPACE_URL = "https://hugging-apps-nara-mini-v1-tts.hf.space"
+    }
+
     // -------------------------------------------------------------------------
-    // 1. Provider Connection Checks (Groq + AssemblyAI)
+    // 1. Provider Connection Checks (AssemblyAI + Groq + Nara Mini v1)
     // -------------------------------------------------------------------------
     suspend fun testGroqConnection(apiKey: String): String = withContext(Dispatchers.IO) {
         val key = apiKey.trim()
@@ -70,8 +78,28 @@ class RecapApiClient(
         }
     }
 
+    suspend fun testNaraMiniConnection(
+        huggingFaceToken: String = "",
+        baseUrlOverride: String = ""
+    ): String = withContext(Dispatchers.IO) {
+        val baseUrl = baseUrlOverride.trim().trimEnd('/').ifBlank { NARA_PRIMARY_SPACE_URL }
+        val reqBuilder = Request.Builder()
+            .url("$baseUrl/gradio_api/info")
+            .get()
+        if (huggingFaceToken.isNotBlank()) {
+            reqBuilder.header("Authorization", "Bearer ${huggingFaceToken.trim()}")
+        }
+        client.newCall(reqBuilder.build()).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful || !raw.contains("generate")) {
+                throw IllegalStateException("Nara Mini v1 Endpoint (${resp.code}) မရနိုင်ပါ။")
+            }
+            "ချိတ်ဆက်ပြီး ($NARA_MINI_MODEL_ID)"
+        }
+    }
+
     // -------------------------------------------------------------------------
-    // 2. Speech-to-Text: AssemblyAI
+    // 2. Speech-to-Text: AssemblyAI (Speaker IDs + Utterances + Word Timestamps)
     // -------------------------------------------------------------------------
     suspend fun transcribeWithAssemblyAi(
         audioFile: File,
@@ -80,7 +108,7 @@ class RecapApiClient(
     ): List<TranscriptSegment> = withContext(Dispatchers.IO) {
         val key = apiKey.trim()
         if (key.isEmpty()) {
-            throw IllegalStateException("AssemblyAI API Key မရှိသေးပါ။ Backend .env သို့မဟုတ် Secure Vault တွင် ထည့်သွင်းပါ။")
+            throw IllegalStateException("AssemblyAI API Key မရှိသေးပါ။ Backend Secrets (.env) တွင် ထည့်သွင်းပါ။")
         }
 
         onStatus("AssemblyAI သို့ အသံဖိုင် (${audioFile.length() / 1024} KB) ပေးပို့နေသည်...")
@@ -98,7 +126,7 @@ class RecapApiClient(
             JSONObject(raw).getString("upload_url")
         }
 
-        onStatus("စကားပြောချိန်နှင့် Dialogue များ စတင်ဖတ်ရှုနေသည်...")
+        onStatus("စကားပြောချိန်နှင့် Speaker များ စတင်ဖတ်ရှုနေသည်...")
         val createPayload = JSONObject().apply {
             put("audio_url", uploadUrl)
             put("speaker_labels", true)
@@ -147,8 +175,19 @@ class RecapApiClient(
         }
         val completed = completedJson ?: throw IllegalStateException("AssemblyAI စောင့်ဆိုင်းချိန် ကျော်လွန်သွားပါသည်။")
 
+        parseAssemblyAiTranscript(completed, transcriptId, key, onStatus)
+    }
+
+    internal fun parseAssemblyAiTranscript(
+        completed: JSONObject,
+        transcriptId: String,
+        apiKey: String,
+        onStatus: (String) -> Unit = {}
+    ): List<TranscriptSegment> {
         val segments = mutableListOf<TranscriptSegment>()
+        val topLevelWords = parseWordArray(completed.optJSONArray("words"))
         val utterances = completed.optJSONArray("utterances")
+
         if (utterances != null && utterances.length() > 0) {
             for (i in 0 until utterances.length()) {
                 val u = utterances.getJSONObject(i)
@@ -158,48 +197,61 @@ class RecapApiClient(
                 val endMs = u.optLong("end", startMs + 1500L)
                 val speaker = u.optString("speaker", "").takeIf { it.isNotBlank() }
 
-                val words = u.optJSONArray("words")
-                if (endMs - startMs > 6500L && words != null && words.length() > 4) {
-                    splitWordsIntoTimedSegments(words, speaker, segments)
+                val utteranceWordsArr = u.optJSONArray("words")
+                val uWords = if (utteranceWordsArr != null && utteranceWordsArr.length() > 0) {
+                    parseWordArray(utteranceWordsArr, defaultSpeaker = speaker)
+                } else {
+                    topLevelWords.filter { it.startMs >= startMs - 40L && it.endMs <= endMs + 40L }
+                }
+
+                if (endMs - startMs > 6500L && uWords.size > 4) {
+                    splitWordsIntoTimedSegments(uWords, speaker, segments)
                 } else {
                     segments.add(
                         TranscriptSegment(
                             index = segments.size,
                             startMs = startMs,
-                            endMs = maxOf(endMs, startMs + 600L),
+                            endMs = maxOf(endMs, startMs + 400L),
                             originalText = text,
-                            speakerLabel = speaker
+                            speakerLabel = speaker,
+                            words = uWords
                         )
                     )
                 }
             }
         }
 
-        if (segments.isEmpty()) {
+        if (segments.isEmpty() && transcriptId.isNotBlank() && apiKey.isNotBlank()) {
             onStatus("စာကြောင်းအချိန်မှတ်တမ်းများ ရယူနေသည်...")
             val sentencesReq = Request.Builder()
                 .url("https://api.assemblyai.com/v2/transcript/$transcriptId/sentences")
-                .header("Authorization", key)
+                .header("Authorization", apiKey)
                 .get()
                 .build()
-            client.newCall(sentencesReq).execute().use { resp ->
-                if (resp.isSuccessful) {
-                    val arr = JSONObject(resp.body?.string().orEmpty()).optJSONArray("sentences") ?: JSONArray()
-                    for (i in 0 until arr.length()) {
-                        val s = arr.getJSONObject(i)
-                        val text = s.optString("text", "").trim()
-                        if (text.isNotEmpty()) {
-                            val start = s.optLong("start", 0L).coerceAtLeast(0L)
-                            val end = s.optLong("end", start + 1500L)
-                            segments.add(
-                                TranscriptSegment(
-                                    index = segments.size,
-                                    startMs = start,
-                                    endMs = maxOf(end, start + 600L),
-                                    originalText = text,
-                                    speakerLabel = s.optString("speaker", "").takeIf { it.isNotBlank() }
+            runCatching {
+                client.newCall(sentencesReq).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val arr = JSONObject(resp.body?.string().orEmpty()).optJSONArray("sentences") ?: JSONArray()
+                        for (i in 0 until arr.length()) {
+                            val s = arr.getJSONObject(i)
+                            val text = s.optString("text", "").trim()
+                            if (text.isNotEmpty()) {
+                                val start = s.optLong("start", 0L).coerceAtLeast(0L)
+                                val end = s.optLong("end", start + 1500L)
+                                val speaker = s.optString("speaker", "").takeIf { it.isNotBlank() }
+                                val sWords = parseWordArray(s.optJSONArray("words"), defaultSpeaker = speaker)
+                                    .ifEmpty { topLevelWords.filter { it.startMs >= start - 40L && it.endMs <= end + 40L } }
+                                segments.add(
+                                    TranscriptSegment(
+                                        index = segments.size,
+                                        startMs = start,
+                                        endMs = maxOf(end, start + 400L),
+                                        originalText = text,
+                                        speakerLabel = speaker,
+                                        words = sWords
+                                    )
                                 )
-                            )
+                            }
                         }
                     }
                 }
@@ -207,9 +259,8 @@ class RecapApiClient(
         }
 
         if (segments.isEmpty()) {
-            val words = completed.optJSONArray("words")
-            if (words != null && words.length() > 0) {
-                splitWordsIntoTimedSegments(words, null, segments)
+            if (topLevelWords.isNotEmpty()) {
+                splitWordsIntoTimedSegments(topLevelWords, null, segments)
             } else {
                 val text = completed.optString("text", "").trim()
                 if (text.isNotEmpty()) {
@@ -217,54 +268,70 @@ class RecapApiClient(
                 }
             }
         }
-        segments
+        return segments
+    }
+
+    private fun parseWordArray(arr: JSONArray?, defaultSpeaker: String? = null): List<WordTimestamp> {
+        if (arr == null || arr.length() == 0) return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val w = arr.getJSONObject(i)
+                val text = w.optString("text", "").trim()
+                if (text.isEmpty()) continue
+                val wStart = w.optLong("start", 0L).coerceAtLeast(0L)
+                val wEnd = w.optLong("end", wStart + 250L).coerceAtLeast(wStart)
+                val spk = w.optString("speaker", "").takeIf { it.isNotBlank() } ?: defaultSpeaker
+                add(WordTimestamp(text = text, startMs = wStart, endMs = wEnd, speakerLabel = spk))
+            }
+        }
     }
 
     private fun splitWordsIntoTimedSegments(
-        words: JSONArray,
+        words: List<WordTimestamp>,
         speaker: String?,
         outSegments: MutableList<TranscriptSegment>
     ) {
-        if (words.length() == 0) return
-        var chunkStart = words.getJSONObject(0).optLong("start", 0L).coerceAtLeast(0L)
+        if (words.isEmpty()) return
+        var chunkStart = words.first().startMs
         var chunkEnd = chunkStart
+        val chunkWords = mutableListOf<WordTimestamp>()
         val sb = StringBuilder()
-        for (i in 0 until words.length()) {
-            val w = words.getJSONObject(i)
-            val wText = w.optString("text", "").trim()
-            if (wText.isEmpty()) continue
-            val wStart = w.optLong("start", chunkEnd).coerceAtLeast(0L)
-            val wEnd = w.optLong("end", wStart + 300L)
+
+        for (w in words) {
             val shouldFlush = sb.isNotEmpty() && (
-                (wEnd - chunkStart > 4500L) ||
+                (w.endMs - chunkStart > 4500L) ||
                     (sb.length > 65) ||
-                    (wStart - chunkEnd > 900L)
+                    (w.startMs - chunkEnd > 900L)
                 )
             if (shouldFlush) {
                 outSegments.add(
                     TranscriptSegment(
                         index = outSegments.size,
                         startMs = chunkStart,
-                        endMs = maxOf(chunkEnd, chunkStart + 600L),
+                        endMs = maxOf(chunkEnd, chunkStart + 400L),
                         originalText = sb.toString().trim(),
-                        speakerLabel = speaker
+                        speakerLabel = speaker ?: chunkWords.firstNotNullOfOrNull { it.speakerLabel },
+                        words = chunkWords.toList()
                     )
                 )
                 sb.clear()
-                chunkStart = wStart
+                chunkWords.clear()
+                chunkStart = w.startMs
             }
             if (sb.isNotEmpty()) sb.append(' ')
-            sb.append(wText)
-            chunkEnd = wEnd
+            sb.append(w.text)
+            chunkWords.add(w)
+            chunkEnd = w.endMs
         }
         if (sb.isNotEmpty()) {
             outSegments.add(
                 TranscriptSegment(
                     index = outSegments.size,
                     startMs = chunkStart,
-                    endMs = maxOf(chunkEnd, chunkStart + 600L),
+                    endMs = maxOf(chunkEnd, chunkStart + 400L),
                     originalText = sb.toString().trim(),
-                    speakerLabel = speaker
+                    speakerLabel = speaker ?: chunkWords.firstNotNullOfOrNull { it.speakerLabel },
+                    words = chunkWords.toList()
                 )
             )
         }
@@ -282,7 +349,17 @@ class RecapApiClient(
         val prompt = buildTranslationPrompt(segments, durationMs)
         val rawContent = executeGroqWithModelFallback(
             apiKey = key,
-            systemPrompt = "You are a native Burmese movie dialogue translator. Translate dialogue into natural, everyday spoken Myanmar Unicode. Never output speaker labels. Output valid JSON only.",
+            systemPrompt = """
+                You are a native Burmese movie dialogue translator.
+                Translate movie character dialogue into natural, everyday spoken Myanmar Unicode.
+                Rules:
+                - Preserve exact meaning and character emotion (anger, sadness, fear, humor, affection).
+                - NEVER sound literary/bookish (no stiff formal endings like သည်/၏/၌), and NEVER sound robotic.
+                - Use natural spoken particles (ပါ၊ နော်၊ လေ၊ ပေါ့၊ လား၊ လဲ) ONLY where genuinely natural.
+                - NEVER invent new narration or content not in the original line.
+                - NEVER output speaker names, Speaker A/B labels, headings, markdown, or explanations.
+                - Output valid JSON with pure Myanmar Unicode dialogue strings ONLY.
+            """.trimIndent(),
             userPrompt = prompt,
             useJsonMode = true
         )
@@ -297,20 +374,25 @@ class RecapApiClient(
         val prompt = """
             Original line: "${segment.originalText}"
             Current Burmese translation: "${segment.burmeseText}"
-            Available time window: ${String.format(Locale.US, "%.2f", maxWindowSec)} seconds.
+            Strict maximum speaking time window: ${String.format(Locale.US, "%.2f", maxWindowSec)} seconds.
 
-            Rewrite the Burmese line so it keeps the exact meaning and emotion, sounds like natural everyday spoken Myanmar Unicode, has NO speaker labels, and fits cleanly within ${String.format(Locale.US, "%.2f", maxWindowSec)} seconds.
+            Rewrite this Burmese dialogue line so that:
+            - It is concise enough to be spoken comfortably within ${String.format(Locale.US, "%.2f", maxWindowSec)} seconds.
+            - It keeps the exact original meaning and emotion.
+            - It sounds like natural, everyday spoken Myanmar Unicode (not cut off mid-word, not robotic).
+            - It has NO speaker labels, NO markdown, NO headings, NO explanation.
             Return strictly JSON: { "burmese": "..." }
         """.trimIndent()
 
         val raw = executeGroqWithModelFallback(
             apiKey = apiKey.trim(),
-            systemPrompt = "You condense Burmese movie dialogue concisely in natural everyday spoken Myanmar Unicode. Return valid JSON only.",
+            systemPrompt = "You condense Burmese movie dialogue naturally in everyday spoken Myanmar Unicode without cutting words or adding speaker labels. Return valid JSON only.",
             userPrompt = prompt,
             useJsonMode = true
         )
         val json = JSONObject(extractJsonObjectText(raw))
-        json.optString("burmese", segment.burmeseText).trim().ifEmpty { segment.burmeseText }
+        sanitizeBurmeseOutput(json.optString("burmese", segment.burmeseText))
+            .ifEmpty { segment.burmeseText }
     }
 
     private fun executeGroqWithModelFallback(
@@ -369,7 +451,7 @@ class RecapApiClient(
     ): Result<String> {
         val payload = JSONObject().apply {
             put("model", modelId)
-            put("temperature", 0.40)
+            put("temperature", 0.35)
             if (useJsonMode) {
                 put("response_format", JSONObject().put("type", "json_object"))
             }
@@ -437,7 +519,7 @@ class RecapApiClient(
         segments.forEach { seg ->
             segArray.put(JSONObject().apply {
                 put("index", seg.index)
-                put("speaker_context", seg.speakerLabel ?: "narrator")
+                put("speaker_context", seg.speakerLabel ?: "character")
                 put("start_sec", String.format(Locale.US, "%.2f", seg.startMs / 1000.0))
                 put("end_sec", String.format(Locale.US, "%.2f", seg.endMs / 1000.0))
                 put("duration_sec", String.format(Locale.US, "%.2f", (seg.endMs - seg.startMs) / 1000.0))
@@ -448,10 +530,11 @@ class RecapApiClient(
             Video duration: ${String.format(Locale.US, "%.1f", durationMs / 1000.0)} seconds.
 
             Translate each movie dialogue segment into natural, everyday spoken Myanmar Unicode:
-            - Preserve exact meaning, emotion, and dialogue order.
-            - NEVER include speaker labels like Speaker A or brackets like [Music].
-            - Output pure Myanmar Unicode script ONLY (never Zawgyi).
-            - Keep each line concise so it fits cleanly within its duration_sec window.
+            - Keep exact original meaning, dialogue sequence, and emotion (anger, sadness, fear, humor, affection).
+            - Use everyday Burmese speech (not literary/textbook prose, not robotic). Use "ပါ၊ နော်၊ လေ၊ ပေါ့၊ လား၊ လဲ" only where natural.
+            - Trim only redundant filler words so it fits duration_sec naturally; NEVER invent new scenes or narration.
+            - NEVER include speaker names, Speaker A/B labels, headings, markdown, or brackets.
+            - Pure Myanmar Unicode ONLY.
 
             Segments JSON:
             $segArray
@@ -478,6 +561,15 @@ class RecapApiClient(
         }
     }
 
+    private fun sanitizeBurmeseOutput(raw: String): String {
+        return raw
+            .replace(Regex("^(Speaker\\s*[A-Za-z0-9]+\\s*:?\\s*|Character\\s*[A-Za-z0-9]+\\s*:?\\s*)", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("^[#*`>-]+\\s*"), "")
+            .replace("**", "")
+            .replace("`", "")
+            .trim()
+    }
+
     private fun parseTranslatedSegments(
         rawJson: String,
         originalSegments: List<TranscriptSegment>
@@ -490,9 +582,7 @@ class RecapApiClient(
         for (i in 0 until segArr.length()) {
             val item = segArr.getJSONObject(i)
             val idx = item.optInt("index", i)
-            val mm = item.optString("burmese", "")
-                .replace(Regex("^(Speaker\\s*[A-Z0-9]+\\s*:?\\s*)", RegexOption.IGNORE_CASE), "")
-                .trim()
+            val mm = sanitizeBurmeseOutput(item.optString("burmese", ""))
             translatedMap[idx] = mm
         }
 
@@ -507,107 +597,209 @@ class RecapApiClient(
     }
 
     // -------------------------------------------------------------------------
-    // 4. Designated Voiceover Provider: Gemini TTS (Part 2 Voice Synthesis Gateway)
-    //    Strictly reserved for TTS speech synthesis; never used for LLM text/translation.
+    // 4. Nara Mini v1 Myanmar TTS (YeeNyunn/nara-mini-v1 ONLY)
+    //    No Gemini TTS, Edge TTS, StableTTS, or any other TTS fallback.
     // -------------------------------------------------------------------------
-    override suspend fun synthesizeWithGeminiTts(
+    override suspend fun synthesizeWithNaraMiniV1(
         text: String,
         gender: VoiceGender,
         speakingSpeed: Float,
-        apiKey: String,
+        huggingFaceToken: String,
+        baseUrlOverride: String,
         outputAudioFile: File
     ): String = withContext(Dispatchers.IO) {
         val cleanText = text.trim()
         if (cleanText.isEmpty()) {
             throw InvalidVoiceInputException("Voiceover စာသား ဗလာဖြစ်နေပါသည်။")
         }
-        val key = apiKey.trim()
-        if (key.isEmpty()) {
-            throw VoiceProviderUnavailableException(
-                "Gemini TTS API Key မရှိသေးပါ။ Gemini TTS Voiceover ကို Backend Secrets / .env တွင် ချိတ်ဆက်ပြီး ထပ်မံစမ်းသပ်ပါ။"
-            )
+
+        val preset = NaraVoicePreset.forGender(gender)
+        val clampedSpeed = speakingSpeed.coerceIn(0.75f, 1.35f)
+        val primaryBase = baseUrlOverride.trim().trimEnd('/').ifBlank { NARA_PRIMARY_SPACE_URL }
+
+        val candidateEndpoints = buildList {
+            // Primary: YeeNyunn/nara-mini-v1 Gradio /generate_full (supports voice, normalize_numbers, and speed)
+            add(Triple(primaryBase, "/generate_full", true))
+            if (primaryBase != NARA_MIRROR_SPACE_URL) {
+                // Mirror running the EXACT same YeeNyunn/nara-mini-v1 model (/generate)
+                add(Triple(NARA_MIRROR_SPACE_URL, "/generate", false))
+            }
         }
 
-        val voiceName = when (gender) {
-            VoiceGender.FEMALE -> "Kore"
-            VoiceGender.MALE -> "Puck"
-        }
-        val payload = JSONObject().apply {
-            put("contents", JSONArray().apply {
-                put(JSONObject().apply {
-                    put("parts", JSONArray().apply {
-                        put(JSONObject().put("text", cleanText))
-                    })
-                })
-            })
-            put("generationConfig", JSONObject().apply {
-                put("responseModalities", JSONArray().put("AUDIO"))
-                put("speechConfig", JSONObject().apply {
-                    put("voiceConfig", JSONObject().apply {
-                        put("prebuiltVoiceConfig", JSONObject().apply {
-                            put("voiceName", voiceName)
-                        })
-                    })
-                })
-            })
+        var lastError: Exception? = null
+        for ((baseUrl, endpointPath, supportsSpeed) in candidateEndpoints) {
+            try {
+                val wavBytes = invokeNaraGradioEndpoint(
+                    baseUrl = baseUrl,
+                    endpointPath = endpointPath,
+                    text = cleanText,
+                    voiceId = preset.voiceId,
+                    speed = clampedSpeed,
+                    supportsSpeed = supportsSpeed,
+                    huggingFaceToken = huggingFaceToken
+                )
+                validateNonSilentAudioBytes(wavBytes)
+                outputAudioFile.parentFile?.mkdirs()
+                FileOutputStream(outputAudioFile).use { it.write(wavBytes) }
+                return@withContext preset.voiceId
+            } catch (e: Exception) {
+                lastError = e
+            }
         }
 
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=$key"
-        val req = Request.Builder()
-            .url(url)
+        throw VoiceProviderUnavailableException(
+            "Nara Mini v1 ($NARA_MINI_MODEL_ID) မှ အသံထုတ်လုပ်၍ မရပါ - ${lastError?.message ?: "Server မအောင်မြင်ပါ"}",
+            lastError
+        )
+    }
+
+    private fun invokeNaraGradioEndpoint(
+        baseUrl: String,
+        endpointPath: String,
+        text: String,
+        voiceId: String,
+        speed: Float,
+        supportsSpeed: Boolean,
+        huggingFaceToken: String
+    ): ByteArray {
+        val dataArray = JSONArray().apply {
+            put(text)
+            put(voiceId)
+            put(true) // normalize_numbers
+            if (supportsSpeed) {
+                put("") // custom_rules
+                put(speed.toDouble())
+                put("TikTok (55 လုံး)")
+                put(false)
+            }
+        }
+        val payload = JSONObject().put("data", dataArray)
+        val postReqBuilder = Request.Builder()
+            .url("$baseUrl/gradio_api/call$endpointPath")
             .post(payload.toString().toRequestBody("application/json".toMediaType()))
-            .build()
+        if (huggingFaceToken.isNotBlank()) {
+            postReqBuilder.header("Authorization", "Bearer ${huggingFaceToken.trim()}")
+        }
 
-        client.newCall(req).execute().use { resp ->
+        val eventId = client.newCall(postReqBuilder.build()).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
-                throw VoiceProviderUnavailableException("Gemini TTS (${resp.code}): ${extractErrorMsg(raw)}")
+                throw IllegalStateException("Nara Mini v1 HTTP ${resp.code}: ${extractErrorMsg(raw)}")
             }
-            val root = JSONObject(raw)
-            val part = root.optJSONArray("candidates")
-                ?.optJSONObject(0)
-                ?.optJSONObject("content")
-                ?.optJSONArray("parts")
-                ?.optJSONObject(0)
-            val inlineData = part?.optJSONObject("inlineData")
-                ?: throw VoiceProviderUnavailableException("Gemini TTS မှ အသံဒေတာ ပြန်မရရှိပါ။")
-            val b64 = inlineData.optString("data", "")
-            if (b64.isBlank()) {
-                throw VoiceProviderUnavailableException("Gemini TTS မှ ဗလာအသံဒေတာ ပြန်လာပါသည်။")
+            JSONObject(raw).optString("event_id", "").ifBlank {
+                throw IllegalStateException("Nara Mini v1 event_id ပြန်မရရှိပါ။")
             }
-            val decoded = Base64.decode(b64, Base64.DEFAULT)
-            val mimeType = inlineData.optString("mimeType", "audio/L16")
-            if (mimeType.contains("L16", ignoreCase = true) || mimeType.contains("pcm", ignoreCase = true)) {
-                writePcmBytesAsWav(outputAudioFile, decoded, sampleRate = 24000)
-            } else {
-                FileOutputStream(outputAudioFile).use { it.write(decoded) }
+        }
+
+        val sseReqBuilder = Request.Builder()
+            .url("$baseUrl/gradio_api/call$endpointPath/$eventId")
+            .get()
+        if (huggingFaceToken.isNotBlank()) {
+            sseReqBuilder.header("Authorization", "Bearer ${huggingFaceToken.trim()}")
+        }
+
+        val sseBody = client.newCall(sseReqBuilder.build()).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw IllegalStateException("Nara Mini v1 Stream HTTP ${resp.code}: ${extractErrorMsg(raw)}")
             }
-            voiceName
+            raw
+        }
+
+        val audioUrl = parseGradioSseAudioUrl(sseBody, baseUrl)
+        val dlReqBuilder = Request.Builder().url(audioUrl).get()
+        if (huggingFaceToken.isNotBlank()) {
+            dlReqBuilder.header("Authorization", "Bearer ${huggingFaceToken.trim()}")
+        }
+        return client.newCall(dlReqBuilder.build()).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw IllegalStateException("Nara Mini v1 Audio Download HTTP ${resp.code}")
+            }
+            resp.body?.bytes() ?: throw IllegalStateException("Nara Mini v1 Audio bytes ဗလာဖြစ်နေပါသည်။")
         }
     }
 
-    private fun writePcmBytesAsWav(file: File, pcmLittleEndian: ByteArray, sampleRate: Int) {
-        val dataSize = pcmLittleEndian.size
-        val byteRate = sampleRate * 2
-        FileOutputStream(file).use { fos ->
-            val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
-                put("RIFF".toByteArray(Charsets.US_ASCII))
-                putInt(36 + dataSize)
-                put("WAVE".toByteArray(Charsets.US_ASCII))
-                put("fmt ".toByteArray(Charsets.US_ASCII))
-                putInt(16)
-                putShort(1)
-                putShort(1)
-                putInt(sampleRate)
-                putInt(byteRate)
-                putShort(2)
-                putShort(16)
-                put("data".toByteArray(Charsets.US_ASCII))
-                putInt(dataSize)
+    internal fun parseGradioSseAudioUrl(sseBody: String, baseUrl: String): String {
+        var currentEvent = ""
+        var completeDataJson: String? = null
+        var errorData: String? = null
+
+        for (line in sseBody.lineSequence()) {
+            val trimmed = line.trim()
+            when {
+                trimmed.startsWith("event:") -> currentEvent = trimmed.removePrefix("event:").trim()
+                trimmed.startsWith("data:") -> {
+                    val dataVal = trimmed.removePrefix("data:").trim()
+                    if (currentEvent == "complete") {
+                        completeDataJson = dataVal
+                    } else if (currentEvent == "error") {
+                        errorData = dataVal
+                    }
+                }
             }
-            fos.write(header.array())
-            fos.write(pcmLittleEndian)
         }
+
+        if (errorData != null) {
+            throw IllegalStateException("Nara Mini v1 Inference အမှား - $errorData")
+        }
+        val jsonText = completeDataJson
+            ?: throw IllegalStateException("Nara Mini v1 မှ အပြီးသတ် အသံရလဒ် မရရှိပါ။")
+
+        val arr = JSONArray(jsonText)
+        val firstObj = arr.optJSONObject(0)
+            ?: throw IllegalStateException("Nara Mini v1 မှ FileData JSON မမှန်ကန်ပါ။")
+        val directUrl = firstObj.optString("url", "").trim()
+        if (directUrl.isNotBlank()) return directUrl
+        val path = firstObj.optString("path", "").trim()
+        if (path.isNotBlank()) return "${baseUrl.trimEnd('/')}/gradio_api/file=$path"
+        throw IllegalStateException("Nara Mini v1 Audio URL မတွေ့ရှိပါ။")
+    }
+
+    internal fun validateNonSilentAudioBytes(bytes: ByteArray) {
+        if (bytes.size <= 44) {
+            throw IllegalStateException("Nara Mini v1 မှ ဗလာအသံဖိုင် (${bytes.size} bytes) ပြန်လာပါသည်။")
+        }
+        val isWav = bytes.size >= 44 &&
+            bytes[0] == 'R'.code.toByte() &&
+            bytes[1] == 'I'.code.toByte() &&
+            bytes[2] == 'F'.code.toByte() &&
+            bytes[3] == 'F'.code.toByte()
+        if (!isWav) {
+            // Non-WAV compressed audio must still have meaningful size
+            if (bytes.size < 512) {
+                throw IllegalStateException("Nara Mini v1 အသံဖိုင် အရွယ်အစား မလုံလောက်ပါ။")
+            }
+            return
+        }
+
+        val dataOffset = findWavDataOffset(bytes) ?: 44
+        val pcmLen = (bytes.size - dataOffset).coerceAtLeast(0)
+        if (pcmLen < 400) {
+            throw IllegalStateException("Nara Mini v1 WAV အသံဒေတာ တိုလွန်းပါသည်။")
+        }
+        val bb = ByteBuffer.wrap(bytes, dataOffset, pcmLen - (pcmLen % 2)).order(ByteOrder.LITTLE_ENDIAN)
+        var peak = 0
+        while (bb.hasRemaining()) {
+            val s = abs(bb.short.toInt())
+            if (s > peak) peak = s
+        }
+        if (peak < 50) {
+            throw IllegalStateException("Nara Mini v1 မှ အသံမပါသော Silence Output ထွက်လာပါသည်။")
+        }
+    }
+
+    private fun findWavDataOffset(bytes: ByteArray): Int? {
+        var pos = 12
+        while (pos + 8 <= bytes.size) {
+            val id = String(bytes, pos, 4, Charsets.US_ASCII)
+            val chunkSize = ByteBuffer.wrap(bytes, pos + 4, 4).order(ByteOrder.LITTLE_ENDIAN).int
+            if (id == "data") {
+                return pos + 8
+            }
+            if (chunkSize < 0) break
+            pos += 8 + chunkSize + (chunkSize and 1)
+        }
+        return null
     }
 
     private fun extractErrorMsg(raw: String): String {

@@ -11,12 +11,14 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import com.example.model.DetectedLanguage
+import com.example.model.NARA_MINI_MODEL_ID
 import com.example.model.PipelineStepStatus
 import com.example.model.PipelineStepType
 import com.example.model.PipelineStepUi
 import com.example.model.TranscriptSegment
 import com.example.model.VideoAspectRatioOption
 import com.example.model.VideoQualityOption
+import com.example.model.WordTimestamp
 import kotlinx.coroutines.flow.Flow
 import org.json.JSONArray
 import org.json.JSONObject
@@ -40,6 +42,9 @@ data class RecapJobEntity(
     val errorMessage: String? = null,
     val extractedWavPath: String? = null,
     val segmentsJson: String = "[]",
+    val preparedAudioPath: String? = null,
+    val timelineJsonPath: String? = null,
+    val timingConflictCount: Int = 0,
     val aspectRatioName: String = VideoAspectRatioOption.ORIGINAL.name,
     val qualityName: String = VideoQualityOption.FHD_1080P.name,
     val outputVideoPath: String? = null,
@@ -47,7 +52,7 @@ data class RecapJobEntity(
     val outputHeight: Int = 0,
     val outputFileSizeBytes: Long = 0L,
     val outputDurationMs: Long = 0L,
-    val voiceoverSummary: String = "Gemini TTS",
+    val voiceoverSummary: String = "Nara Mini v1 ($NARA_MINI_MODEL_ID)",
     val savedVideoUri: String? = null,
     val updatedAtMs: Long = System.currentTimeMillis()
 )
@@ -76,7 +81,7 @@ interface RecapJobDao {
     suspend fun deleteExpiredJobs(cutoffMs: Long)
 }
 
-@Database(entities = [RecapJobEntity::class], version = 2, exportSchema = false)
+@Database(entities = [RecapJobEntity::class], version = 3, exportSchema = false)
 abstract class StudioDatabase : RoomDatabase() {
     abstract fun recapJobDao(): RecapJobDao
 
@@ -153,9 +158,23 @@ class RecapJobRepository(private val dao: RecapJobDao) {
                     put("burmeseText", s.burmeseText)
                     put("voiceAudioPath", s.voiceAudioPath ?: "")
                     put("measuredAudioDurationMs", s.measuredAudioDurationMs)
+                    put("finalStartMs", s.finalStartMs)
+                    put("finalEndMs", s.finalEndMs)
+                    put("hasTimingConflict", s.hasTimingConflict)
+                    put("timingConflictReason", s.timingConflictReason ?: "")
                     put("detectedLanguage", s.detectedLanguage.name)
                     put("providerUsed", s.providerUsed)
                     put("voiceIdUsed", s.voiceIdUsed)
+                    val wordsArr = JSONArray()
+                    s.words.forEach { w ->
+                        wordsArr.put(JSONObject().apply {
+                            put("text", w.text)
+                            put("startMs", w.startMs)
+                            put("endMs", w.endMs)
+                            put("speakerLabel", w.speakerLabel ?: "")
+                        })
+                    }
+                    put("words", wordsArr)
                 })
             }
             return arr.toString()
@@ -167,16 +186,39 @@ class RecapJobRepository(private val dao: RecapJobDao) {
                 buildList {
                     for (i in 0 until arr.length()) {
                         val o = arr.getJSONObject(i)
+                        val startMs = o.optLong("startMs", 0L)
+                        val endMs = o.optLong("endMs", 1000L)
+                        val wordsArr = o.optJSONArray("words")
+                        val wordsList = buildList {
+                            if (wordsArr != null) {
+                                for (wi in 0 until wordsArr.length()) {
+                                    val wo = wordsArr.getJSONObject(wi)
+                                    add(
+                                        WordTimestamp(
+                                            text = wo.optString("text", ""),
+                                            startMs = wo.optLong("startMs", startMs),
+                                            endMs = wo.optLong("endMs", endMs),
+                                            speakerLabel = wo.optString("speakerLabel", "").takeIf { it.isNotBlank() }
+                                        )
+                                    )
+                                }
+                            }
+                        }
                         add(
                             TranscriptSegment(
                                 index = o.optInt("index", i),
-                                startMs = o.optLong("startMs", 0L),
-                                endMs = o.optLong("endMs", 1000L),
+                                startMs = startMs,
+                                endMs = endMs,
                                 originalText = o.optString("originalText", ""),
                                 speakerLabel = o.optString("speakerLabel", "").takeIf { it.isNotBlank() },
                                 burmeseText = o.optString("burmeseText", ""),
                                 voiceAudioPath = o.optString("voiceAudioPath", "").takeIf { it.isNotBlank() },
                                 measuredAudioDurationMs = o.optLong("measuredAudioDurationMs", 0L),
+                                finalStartMs = o.optLong("finalStartMs", startMs),
+                                finalEndMs = o.optLong("finalEndMs", endMs),
+                                hasTimingConflict = o.optBoolean("hasTimingConflict", false),
+                                timingConflictReason = o.optString("timingConflictReason", "").takeIf { it.isNotBlank() },
+                                words = wordsList,
                                 detectedLanguage = o.optString("detectedLanguage", "MYANMAR")
                                     .let { name -> runCatching { DetectedLanguage.valueOf(name) }.getOrDefault(DetectedLanguage.MYANMAR) },
                                 providerUsed = o.optString("providerUsed", ""),

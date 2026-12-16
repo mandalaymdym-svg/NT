@@ -1,8 +1,10 @@
 package com.example
 
 import android.net.Uri
+import com.example.audio.DialogueSelector
 import com.example.audio.InvalidVoiceInputException
 import com.example.audio.LanguageAndVoiceRouter
+import com.example.audio.VoiceProviderUnavailableException
 import com.example.audio.VoiceSynthesizerGateway
 import com.example.audio.VoiceoverRouter
 import com.example.data.RecapJobEntity
@@ -12,6 +14,8 @@ import com.example.media.GlVideoRenderer
 import com.example.media.VideoProcessor
 import com.example.model.ApiSettings
 import com.example.model.DetectedLanguage
+import com.example.model.NARA_MINI_MODEL_ID
+import com.example.model.NaraVoicePreset
 import com.example.model.PipelineStepType
 import com.example.model.SubtitleFontFamily
 import com.example.model.TranscriptSegment
@@ -20,6 +24,7 @@ import com.example.model.VideoMeta
 import com.example.model.VideoQualityOption
 import com.example.model.VoiceEngine
 import com.example.model.VoiceGender
+import com.example.model.WordTimestamp
 import com.example.network.RecapApiClient
 import kotlinx.coroutines.test.runTest
 import okhttp3.Interceptor
@@ -28,6 +33,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -39,6 +45,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -68,7 +76,6 @@ class VoiceoverEngineUpgradeTest {
         }
         assertTrue(sizeError.contains("0 bytes"))
 
-        // Valid descriptor passes without throwing
         VideoProcessor.validateVideoDescriptor("movie_scene.mkv", 2_500_000L, "video/x-matroska")
     }
 
@@ -98,89 +105,227 @@ class VoiceoverEngineUpgradeTest {
     }
 
     @Test
-    fun `voiceover router routes exclusively to Gemini TTS and validates empty input`() = runTest {
+    fun `dialogue selector filters music noise fillers and preserves speaker chronological dialogue`() {
+        val raw = listOf(
+            TranscriptSegment(index = 0, startMs = 200L, endMs = 900L, originalText = "[Music] ♪ dramatic ♪", speakerLabel = "A"),
+            TranscriptSegment(index = 1, startMs = 1000L, endMs = 2400L, originalText = "Wait! [sigh] Don't open that door yet.", speakerLabel = "A"),
+            TranscriptSegment(index = 2, startMs = 2450L, endMs = 2600L, originalText = "hmm", speakerLabel = "B"),
+            TranscriptSegment(index = 3, startMs = 2500L, endMs = 2700L, originalText = "Wait! Don't open that door yet.", speakerLabel = "A"),
+            TranscriptSegment(index = 4, startMs = 3100L, endMs = 4500L, originalText = "We have no choice right now.", speakerLabel = "B")
+        )
+        val selected = DialogueSelector.selectSpokenDialogue(raw)
+        assertEquals(2, selected.size)
+        assertEquals("Wait! Don't open that door yet.", selected[0].originalText)
+        assertEquals("A", selected[0].speakerLabel)
+        assertEquals("We have no choice right now.", selected[1].originalText)
+        assertEquals("B", selected[1].speakerLabel)
+    }
+
+    @Test
+    fun `assemblyai parser extracts speaker labels utterance bounds and word timestamps`() {
+        val json = JSONObject(
+            """
+            {
+              "utterances": [
+                {
+                  "speaker": "A",
+                  "start": 400,
+                  "end": 1850,
+                  "text": "Who is there?",
+                  "words": [
+                    {"text": "Who", "start": 400, "end": 700, "speaker": "A"},
+                    {"text": "is", "start": 750, "end": 950, "speaker": "A"},
+                    {"text": "there?", "start": 1000, "end": 1850, "speaker": "A"}
+                  ]
+                },
+                {
+                  "speaker": "B",
+                  "start": 2100,
+                  "end": 3500,
+                  "text": "It is me.",
+                  "words": [
+                    {"text": "It", "start": 2100, "end": 2300, "speaker": "B"},
+                    {"text": "is", "start": 2350, "end": 2600, "speaker": "B"},
+                    {"text": "me.", "start": 2650, "end": 3500, "speaker": "B"}
+                  ]
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+        val client = RecapApiClient()
+        val segments = client.parseAssemblyAiTranscript(json, transcriptId = "tx_1", apiKey = "")
+        assertEquals(2, segments.size)
+        assertEquals("A", segments[0].speakerLabel)
+        assertEquals(400L, segments[0].startMs)
+        assertEquals(1850L, segments[0].endMs)
+        assertEquals(3, segments[0].words.size)
+        assertEquals("there?", segments[0].words[2].text)
+        assertEquals(1850L, segments[0].words[2].endMs)
+        assertEquals("B", segments[1].speakerLabel)
+    }
+
+    @Test
+    fun `voiceover router routes exclusively to Nara Mini v1 respects gender speed and fails without fallback`() = runTest {
         var capturedGender: VoiceGender? = null
         var capturedSpeed = 0f
 
         val gateway = object : VoiceSynthesizerGateway {
-            override suspend fun synthesizeWithGeminiTts(
+            override suspend fun synthesizeWithNaraMiniV1(
                 text: String,
                 gender: VoiceGender,
                 speakingSpeed: Float,
-                apiKey: String,
+                huggingFaceToken: String,
+                baseUrlOverride: String,
                 outputAudioFile: File
             ): String {
                 capturedGender = gender
                 capturedSpeed = speakingSpeed
-                outputAudioFile.writeBytes(byteArrayOf(1, 2, 3, 4))
-                return "gemini-tts-${gender.name.lowercase()}"
+                val samples = ShortArray(2400) { i -> (12000.0 * sin(2.0 * Math.PI * 300.0 * i / 24000)).roundToInt().toShort() }
+                VideoProcessor.writeMonoPcmToWav(outputAudioFile, samples, sampleRate = 24000)
+                return NaraVoicePreset.forGender(gender).voiceId
             }
         }
 
         val router = VoiceoverRouter(gateway)
         val settings = ApiSettings(
-            geminiTtsKey = "gemini-tts-key",
-            voiceEngine = VoiceEngine.GEMINI_TTS,
+            voiceEngine = VoiceEngine.NARA_MINI_V1,
             voiceGender = VoiceGender.MALE,
-            speakingSpeed = 1.15f,
+            speakingSpeed = 1.20f,
             subtitleFont = SubtitleFontFamily.ZAWGYI_ONE
         )
-        val outFile = tempFolder.newFile("vo_test.wav")
-        val outcome = router.synthesizeSegment("ဒီဇာတ်ကွက်က အရမ်းစိတ်လှုပ်ရှားစရာပါ။", settings, outFile)
+        val outFile = tempFolder.newFile("vo_nara_test.wav")
+        val outcome = router.synthesizeSegment(
+            text = "ဒီဇာတ်ကွက်က အရမ်းစိတ်လှုပ်ရှားစရာပါ။",
+            settings = settings,
+            outputAudioFile = outFile
+        )
 
-        assertEquals("Gemini TTS", outcome.providerUsed)
+        assertTrue(outcome.providerUsed.contains("Nara Mini v1"))
+        assertTrue(outcome.providerUsed.contains(NARA_MINI_MODEL_ID))
+        assertEquals("ko-banyar", outcome.voiceIdUsed)
         assertEquals(VoiceGender.MALE, capturedGender)
-        assertEquals(1.15f, capturedSpeed, 0.001f)
+        assertEquals(1.20f, capturedSpeed, 0.001f)
         assertEquals(DetectedLanguage.MYANMAR, outcome.detectedLanguage)
         assertEquals(SubtitleFontFamily.ZAWGYI_ONE, settings.subtitleFont)
 
         var threwEmpty = false
         try {
-            router.synthesizeSegment("   ", settings, tempFolder.newFile("empty.wav"))
+            router.synthesizeSegment(
+                text = "   ",
+                settings = settings,
+                outputAudioFile = tempFolder.newFile("empty.wav")
+            )
         } catch (_: InvalidVoiceInputException) {
             threwEmpty = true
         }
         assertTrue(threwEmpty)
+
+        // When Nara Mini v1 fails, router MUST stop cleanly without switching to another TTS
+        val failingRouter = VoiceoverRouter(object : VoiceSynthesizerGateway {
+            override suspend fun synthesizeWithNaraMiniV1(
+                text: String,
+                gender: VoiceGender,
+                speakingSpeed: Float,
+                huggingFaceToken: String,
+                baseUrlOverride: String,
+                outputAudioFile: File
+            ): String {
+                throw VoiceProviderUnavailableException("Nara Mini v1 down")
+            }
+        })
+        var threwUnavailable = false
+        try {
+            failingRouter.synthesizeSegment(
+                text = "မင်္ဂလာပါ",
+                settings = settings,
+                outputAudioFile = tempFolder.newFile("fail.wav")
+            )
+        } catch (_: VoiceProviderUnavailableException) {
+            threwUnavailable = true
+        }
+        assertTrue(threwUnavailable)
     }
 
     @Test
-    fun `timeline assembly respects voice volume prevents overlap and attenuates original bgm`() {
+    fun `nara sse parser and audio validation reject silent or empty wav and measure actual wav duration`() = runTest {
+        val client = RecapApiClient()
+        val sse = """
+            event: generating
+            data: [null]
+
+            event: complete
+            data: [{"path": "/tmp/gradio/out.wav", "url": "https://ethanaung1-nara-tts.hf.space/gradio_api/file=/tmp/gradio/out.wav"}]
+        """.trimIndent()
+        val parsedUrl = client.parseGradioSseAudioUrl(sse, "https://ethanaung1-nara-tts.hf.space")
+        assertTrue(parsedUrl.endsWith("/out.wav"))
+
+        // Silent WAV must be rejected
+        val silentFile = tempFolder.newFile("silent.wav")
+        VideoProcessor.writeMonoPcmToWav(silentFile, ShortArray(24000) { 0 }, sampleRate = 24000)
+        var silentRejected = false
+        try {
+            client.validateNonSilentAudioBytes(silentFile.readBytes())
+        } catch (_: IllegalStateException) {
+            silentRejected = true
+        }
+        assertTrue(silentRejected)
+
+        // Valid 1.5s non-silent WAV must pass and measure exact 1500ms from RIFF header
+        val validFile = tempFolder.newFile("valid_1500ms.wav")
+        val validSamples = ShortArray(36000) { i ->
+            (15000.0 * sin(2.0 * Math.PI * 440.0 * i / 24000)).roundToInt().toShort()
+        }
+        VideoProcessor.writeMonoPcmToWav(validFile, validSamples, sampleRate = 24000)
+        client.validateNonSilentAudioBytes(validFile.readBytes())
+        val measuredMs = VideoProcessor.measureAudioDurationMs(validFile.absolutePath)
+        assertEquals(1500L, measuredMs)
+    }
+
+    @Test
+    fun `timeline assembly removes 100pct original audio respects voice volume and flags timing conflicts without mid-word truncation`() {
         val sampleRate = 44100
-        val clip1 = ShortArray((sampleRate * 1.5).toInt()) { i ->
+        val clip1 = ShortArray((sampleRate * 1.8).toInt()) { i ->
             (18000.0 * sin(2.0 * Math.PI * 440.0 * i / sampleRate)).roundToInt().toShort()
         }
         val clip2 = ShortArray((sampleRate * 1.2).toInt()) { i ->
-            (1800.0 * sin(2.0 * Math.PI * 520.0 * i / sampleRate)).roundToInt().toShort()
+            (18000.0 * sin(2.0 * Math.PI * 520.0 * i / sampleRate)).roundToInt().toShort()
         }
-        val bgm = ShortArray(sampleRate * 5) { 4000 }
 
-        val seg1 = TranscriptSegment(0, startMs = 0L, endMs = 1500L, originalText = "Line 1", burmeseText = "စာကြောင်း ၁")
-        val seg2 = TranscriptSegment(1, startMs = 1000L, endMs = 2200L, originalText = "Line 2", burmeseText = "စာကြောင်း ၂")
+        // seg1 original window is only 1100ms, while clip1 actual audio is 1800ms -> conflict flagged, never cut
+        val seg1 = TranscriptSegment(0, startMs = 0L, endMs = 1100L, originalText = "Line 1", burmeseText = "စာကြောင်း ၁")
+        val seg2 = TranscriptSegment(1, startMs = 1200L, endMs = 2600L, originalText = "Line 2", burmeseText = "စာကြောင်း ၂")
 
-        val result = VideoProcessor.assembleTimelineFromDecodedClips(
+        val fullVol = VideoProcessor.assembleTimelineFromDecodedClips(
             durationMs = 5000L,
             clips = listOf(seg1 to clip1, seg2 to clip2),
             sampleRate = sampleRate,
-            originalAudioPcm = bgm,
-            originalAudioMixLevel = 0.15f,
-            voiceVolumeLevel = 0.9f
+            voiceVolumeLevel = 1.0f
+        )
+        val lowVol = VideoProcessor.assembleTimelineFromDecodedClips(
+            durationMs = 5000L,
+            clips = listOf(seg1 to clip1, seg2 to clip2),
+            sampleRate = sampleRate,
+            voiceVolumeLevel = 0.35f
         )
 
-        assertEquals(2, result.syncedSegments.size)
-        val s1 = result.syncedSegments[0]
-        val s2 = result.syncedSegments[1]
+        assertEquals(2, fullVol.syncedSegments.size)
+        val s1 = fullVol.syncedSegments[0]
+        val s2 = fullVol.syncedSegments[1]
 
-        assertTrue("Expected s2.startMs (${s2.startMs}) > s1.endMs (${s1.endMs})", s2.startMs > s1.endMs)
-        assertTrue((s2.endMs - s2.startMs) >= 1150L)
+        // Segment 1 preserved full 1800ms without mid-word truncation and flagged timing conflict
+        assertTrue(s1.hasTimingConflict)
+        assertTrue((s1.finalEndMs - s1.finalStartMs) >= 1700L)
+        assertTrue("Expected s2.finalStartMs (${s2.finalStartMs}) > s1.finalEndMs (${s1.finalEndMs})", s2.finalStartMs > s1.finalEndMs)
 
-        val tailSample = result.pcm[(sampleRate * 4.5).toInt()]
-        assertEquals(600, tailSample.toInt())
+        // Tail region with no speech is pure 0 silence (100% original movie audio removed)
+        val tailSample = fullVol.pcm[(sampleRate * 4.5).toInt()]
+        assertEquals(0, tailSample.toInt())
 
-        val norm1 = VideoProcessor.normalizeLoudness(clip1)
-        val norm2 = VideoProcessor.normalizeLoudness(clip2)
-        val rms1 = kotlin.math.sqrt(norm1.map { it.toDouble() * it }.average())
-        val rms2 = kotlin.math.sqrt(norm2.map { it.toDouble() * it }.average())
-        assertTrue(abs(rms1 - rms2) / rms1 < 0.15)
+        // Voice volume control measurably changes PCM amplitude
+        val peakFull = fullVol.pcm.maxOf { abs(it.toInt()) }
+        val peakLow = lowVol.pcm.maxOf { abs(it.toInt()) }
+        assertTrue("Expected peakFull ($peakFull) > peakLow ($peakLow) * 2", peakFull > peakLow * 2)
     }
 
     @Test
@@ -196,34 +341,47 @@ class VoiceoverEngineUpgradeTest {
     }
 
     @Test
-    fun `recap job stage bitmask and json serialization preserve project state cleanly`() {
+    fun `recap job stage bitmask and json serialization preserve word timestamps and timing conflict fields`() {
         var mask = 0
         mask = RecapJobRepository.markStageCompleted(mask, PipelineStepType.UPLOAD)
-        mask = RecapJobRepository.markStageCompleted(mask, PipelineStepType.EXTRACT_AUDIO)
         mask = RecapJobRepository.markStageCompleted(mask, PipelineStepType.TRANSCRIBE)
+        mask = RecapJobRepository.markStageCompleted(mask, PipelineStepType.SELECT_DIALOGUE)
 
         assertTrue(RecapJobRepository.isStageCompleted(mask, PipelineStepType.UPLOAD))
-        assertTrue(RecapJobRepository.isStageCompleted(mask, PipelineStepType.EXTRACT_AUDIO))
         assertTrue(RecapJobRepository.isStageCompleted(mask, PipelineStepType.TRANSCRIBE))
+        assertTrue(RecapJobRepository.isStageCompleted(mask, PipelineStepType.SELECT_DIALOGUE))
         assertFalse(RecapJobRepository.isStageCompleted(mask, PipelineStepType.TRANSLATE))
 
         val segs = listOf(
             TranscriptSegment(
                 index = 0,
                 startMs = 0L,
-                endMs = 2400L,
+                endMs = 2000L,
                 originalText = "Watch closely",
                 speakerLabel = "A",
                 burmeseText = "သေချာကြည့်ထားနော်",
-                measuredAudioDurationMs = 2100L,
-                providerUsed = "Gemini TTS"
+                measuredAudioDurationMs = 2300L,
+                finalStartMs = 0L,
+                finalEndMs = 2300L,
+                hasTimingConflict = true,
+                timingConflictReason = "မူရင်း Dialogue အချိန်ထက် ပိုရှည်နေသည်",
+                words = listOf(
+                    WordTimestamp("Watch", 0L, 900L, "A"),
+                    WordTimestamp("closely", 950L, 2000L, "A")
+                ),
+                providerUsed = "Nara Mini v1 ($NARA_MINI_MODEL_ID)",
+                voiceIdUsed = "shoon"
             )
         )
         val encoded = RecapJobRepository.encodeSegments(segs)
         val decoded = RecapJobRepository.decodeSegments(encoded)
         assertEquals(1, decoded.size)
         assertEquals("သေချာကြည့်ထားနော်", decoded[0].burmeseText)
-        assertEquals(2100L, decoded[0].measuredAudioDurationMs)
+        assertEquals(2300L, decoded[0].measuredAudioDurationMs)
+        assertEquals(2300L, decoded[0].finalEndMs)
+        assertTrue(decoded[0].hasTimingConflict)
+        assertEquals(2, decoded[0].words.size)
+        assertEquals("shoon", decoded[0].voiceIdUsed)
 
         val steps = RecapJobRepository.buildStepUiList(
             RecapJobEntity(
@@ -242,7 +400,7 @@ class VoiceoverEngineUpgradeTest {
     }
 
     @Test
-    fun `groq and assemblyai connection checks return Burmese ready messages`() = runTest {
+    fun `groq assemblyai and nara connection checks return Burmese ready messages`() = runTest {
         val client = OkHttpClient.Builder()
             .addInterceptor(Interceptor { chain ->
                 val req = chain.request()
@@ -250,6 +408,7 @@ class VoiceoverEngineUpgradeTest {
                 val json = when {
                     url.contains("api.groq.com") -> """{"data":[{"id":"llama-3.3-70b-versatile"}]}"""
                     url.contains("api.assemblyai.com") -> """{"transcripts":[]}"""
+                    url.contains("gradio_api/info") -> """{"named_endpoints":{"/generate_full":{}}}"""
                     else -> error("Unexpected URL: $url")
                 }
                 Response.Builder()
@@ -265,8 +424,11 @@ class VoiceoverEngineUpgradeTest {
         val apiClient = RecapApiClient(client = client)
         val groqStatus = apiClient.testGroqConnection("gsk_test")
         val asmStatus = apiClient.testAssemblyAiConnection("asm_test")
+        val naraStatus = apiClient.testNaraMiniConnection()
         assertTrue(groqStatus.contains("ချိတ်ဆက်ပြီး"))
         assertTrue(asmStatus.contains("ချိတ်ဆက်ပြီး"))
+        assertTrue(naraStatus.contains("ချိတ်ဆက်ပြီး"))
+        assertTrue(naraStatus.contains(NARA_MINI_MODEL_ID))
         assertEquals(DetectedLanguage.MYANMAR, LanguageAndVoiceRouter.detectLanguage("သဘာဝကျသော မြန်မာစကား"))
     }
 }

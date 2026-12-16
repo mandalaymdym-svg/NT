@@ -2,6 +2,8 @@ package com.example.audio
 
 import com.example.model.ApiSettings
 import com.example.model.DetectedLanguage
+import com.example.model.NARA_MINI_MODEL_ID
+import com.example.model.NaraVoicePreset
 import com.example.model.TranscriptSegment
 import com.example.model.VoiceGender
 import java.io.File
@@ -18,13 +20,83 @@ data class SynthesizedSegmentOutcome(
 )
 
 interface VoiceSynthesizerGateway {
-    suspend fun synthesizeWithGeminiTts(
+    suspend fun synthesizeWithNaraMiniV1(
         text: String,
         gender: VoiceGender,
         speakingSpeed: Float,
-        apiKey: String,
+        huggingFaceToken: String,
+        baseUrlOverride: String,
         outputAudioFile: File
     ): String
+}
+
+/**
+ * Selects real character spoken dialogue from raw STT segments while excluding
+ * background music, ambient noise tags, silent intervals, and non-lexical artifacts.
+ * Preserves speaker attribution, timestamps, and chronological order strictly.
+ */
+object DialogueSelector {
+
+    private val bracketNoiseRegex = Regex("""(\[[^\]]*\]|\([^)]*\)|♪[^♪]*♪|\*[^*]*\*)""")
+    private val pureFillerWords = setOf(
+        "uh", "um", "hmm", "hm", "ah", "oh", "eh", "er", "mhm",
+        "music", "applause", "laughter", "noise", "silence", "inaudible", "unintelligible",
+        "sigh", "cough", "breathing", "groan", "panting", "screaming", "cheering"
+    )
+
+    fun selectSpokenDialogue(rawSegments: List<TranscriptSegment>): List<TranscriptSegment> {
+        val sorted = rawSegments.sortedBy { it.startMs }
+        val selected = mutableListOf<TranscriptSegment>()
+
+        for (seg in sorted) {
+            val cleanedText = stripNonSpeechMarkers(seg.originalText)
+            if (cleanedText.isBlank()) continue
+            if (isNonDialogueCue(cleanedText)) continue
+
+            val validDuration = (seg.endMs - seg.startMs).coerceAtLeast(0L)
+            if (validDuration < 180L && cleanedText.split(Regex("\\s+")).size <= 1) continue
+
+            val prev = selected.lastOrNull()
+            if (prev != null &&
+                prev.originalText.equals(cleanedText, ignoreCase = true) &&
+                seg.startMs - prev.endMs < 350L
+            ) {
+                continue
+            }
+
+            selected.add(
+                seg.copy(
+                    index = selected.size,
+                    originalText = cleanedText,
+                    endMs = maxOf(seg.endMs, seg.startMs + 400L)
+                )
+            )
+        }
+        return selected
+    }
+
+    private fun stripNonSpeechMarkers(raw: String): String {
+        return raw
+            .replace(bracketNoiseRegex, " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+    }
+
+    private fun isNonDialogueCue(cleaned: String): Boolean {
+        val lower = cleaned.lowercase().trim().trim('.', ',', '!', '?', '-', '—', '"', '\'')
+        if (lower.isEmpty()) return true
+        val words = lower.split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (words.isEmpty()) return true
+        if (words.all { it in pureFillerWords }) return true
+        val hasLetterOrMyanmar = cleaned.any { it.isLetterOrDigit() || isMyanmarChar(it) }
+        return !hasLetterOrMyanmar
+    }
+
+    private fun isMyanmarChar(ch: Char): Boolean {
+        return ch in '\u1000'..'\u109F' ||
+            ch in '\uAA60'..'\uAA7F' ||
+            ch in '\uA9E0'..'\uA9FF'
+    }
 }
 
 object LanguageAndVoiceRouter {
@@ -74,8 +146,8 @@ object LanguageAndVoiceRouter {
 }
 
 /**
- * Coordinates Gemini TTS synthesis (designated TTS provider for Part 2).
- * Uses only Gemini TTS for voiceover; never calls Gemini for text translation or story analysis.
+ * Coordinates Burmese/English TTS strictly via Nara Mini v1 (YeeNyunn/nara-mini-v1).
+ * Never silently switches to any other TTS engine (no Gemini TTS, Edge TTS, StableTTS, or SM Myanmar TTS).
  */
 class VoiceoverRouter(
     private val gateway: VoiceSynthesizerGateway
@@ -83,6 +155,8 @@ class VoiceoverRouter(
     suspend fun synthesizeSegment(
         text: String,
         settings: ApiSettings,
+        huggingFaceToken: String = settings.huggingFaceToken,
+        baseUrlOverride: String = "",
         outputAudioFile: File
     ): SynthesizedSegmentOutcome {
         val cleanText = text.trim()
@@ -92,17 +166,19 @@ class VoiceoverRouter(
 
         val speed = settings.speakingSpeed.coerceIn(0.75f, 1.35f)
         val lang = LanguageAndVoiceRouter.detectLanguage(cleanText)
-        val voiceId = gateway.synthesizeWithGeminiTts(
+        val preset = NaraVoicePreset.forGender(settings.voiceGender)
+        val voiceId = gateway.synthesizeWithNaraMiniV1(
             text = cleanText,
             gender = settings.voiceGender,
             speakingSpeed = speed,
-            apiKey = settings.geminiTtsKey,
+            huggingFaceToken = huggingFaceToken,
+            baseUrlOverride = baseUrlOverride,
             outputAudioFile = outputAudioFile
         )
 
         return SynthesizedSegmentOutcome(
-            providerUsed = "Gemini TTS",
-            voiceIdUsed = voiceId,
+            providerUsed = "Nara Mini v1 ($NARA_MINI_MODEL_ID)",
+            voiceIdUsed = voiceId.ifBlank { preset.voiceId },
             detectedLanguage = lang
         )
     }

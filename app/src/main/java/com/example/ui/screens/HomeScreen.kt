@@ -122,7 +122,7 @@ fun HomeScreen(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "ဗီဒီယိုတစ်ခုကို ရွေးချယ်ပြီး AssemblyAI • Groq • Gemini TTS တို့ဖြင့် သဘာဝကျသော မြန်မာစာတန်းနှင့် Voiceover MP4 ဗီဒီယို ဖန်တီးနိုင်ပါသည်။",
+                    text = "ဗီဒီယိုတစ်ခုကို ရွေးချယ်ပြီး AssemblyAI • Groq • Nara Mini v1 တို့ဖြင့် သဘာဝကျသော မြန်မာစာတန်းနှင့် Voiceover ဖန်တီးနိုင်ပါသည်။",
                     style = MaterialTheme.typography.bodyMedium,
                     color = SoftBlueText
                 )
@@ -210,21 +210,21 @@ fun HomeScreen(
                 }
                 StatusLine(
                     label = "AssemblyAI (Speech-to-Text)",
-                    ready = apiSettings.assemblyKey.isNotBlank(),
+                    ready = apiSettings.hasEnvAssemblyKey || apiSettings.assemblyKey.isNotBlank(),
                     readyText = "အသင့်ဖြစ်သည်",
-                    missingText = "Secure Vault တွင် ချိတ်ဆက်ရန်"
+                    missingText = "Secrets တွင် ချိတ်ဆက်ရန်"
                 )
                 StatusLine(
                     label = "Groq (မြန်မာ Unicode ဘာသာပြန်)",
-                    ready = apiSettings.activeGroqKey().isNotBlank(),
+                    ready = apiSettings.hasEnvGroqKey || apiSettings.activeGroqKey().isNotBlank(),
                     readyText = "အသင့်ဖြစ်သည်",
-                    missingText = "Secure Vault တွင် ချိတ်ဆက်ရန်"
+                    missingText = "Secrets တွင် ချိတ်ဆက်ရန်"
                 )
                 StatusLine(
-                    label = "Gemini TTS (မြန်မာ Voiceover)",
-                    ready = apiSettings.geminiTtsKey.isNotBlank(),
-                    readyText = "အသင့်ဖြစ်သည်",
-                    missingText = "Part 2 တွင် ချိတ်ဆက်ရန်"
+                    label = "Nara Mini v1 (မြန်မာ Voiceover)",
+                    ready = true,
+                    readyText = "YeeNyunn/nara-mini-v1",
+                    missingText = ""
                 )
             }
         }

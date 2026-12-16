@@ -10,6 +10,7 @@ import com.example.data.RecapJobEntity
 import com.example.model.APP_BRAND_NAME
 import com.example.model.ApiSettings
 import com.example.model.AppTab
+import com.example.model.NARA_MINI_MODEL_ID
 import com.example.model.ProviderDiagnosticState
 import com.example.model.RecapExportResult
 import com.example.model.StudioOverlayConfig
@@ -73,7 +74,7 @@ class VoiceoverUiRobolectricTest {
     }
 
     @Test
-    fun `studio home displays sticky preview four Burmese tool cards and no logo upload card`() {
+    fun `studio home displays sticky preview four Burmese tool cards and no Burmese Dialogue Segment UI`() {
         var selectedTab: StudioToolTab? = null
         composeTestRule.setContent {
             NTRecapTheme {
@@ -107,7 +108,7 @@ class VoiceoverUiRobolectricTest {
         composeTestRule.onNodeWithTag("tile_video_output").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("tile_watermark").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("tile_logo").assertDoesNotExist()
-        // Sticky preview remains pinned at top after scrolling settings below
+        composeTestRule.onNodeWithText("Burmese Dialogue Segment").assertDoesNotExist()
         composeTestRule.onNodeWithTag("sticky_live_preview").assertIsDisplayed()
 
         composeTestRule.onNodeWithTag("tile_blur").performScrollTo().performClick()
@@ -116,7 +117,7 @@ class VoiceoverUiRobolectricTest {
     }
 
     @Test
-    fun `settings screen shows Burmese voice subtitle Zawgyi-One default and output controls without ElevenLabs`() {
+    fun `settings screen shows Nara Mini v1 voice subtitle Zawgyi-One default and excludes forbidden TTS controls`() {
         var savedSettings: ApiSettings? = null
         var tested = false
 
@@ -132,8 +133,12 @@ class VoiceoverUiRobolectricTest {
         }
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithTag("voice_gender_${VoiceGender.FEMALE.name}").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("voice_gender_${VoiceGender.MALE.name}").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("nara_tts_status").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("toggle_secure_vault_button").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("hf_token_input").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("voice_gender_${VoiceGender.FEMALE.name}").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("voice_gender_${VoiceGender.MALE.name}").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("subtitle_font_${SubtitleFontFamily.ZAWGYI_ONE.name}").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("subtitle_font_${SubtitleFontFamily.NOTO_SANS_MYANMAR.name}").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("subtitle_font_${SubtitleFontFamily.PADAUK.name}").performScrollTo().assertIsDisplayed()
@@ -141,9 +146,11 @@ class VoiceoverUiRobolectricTest {
         composeTestRule.onNodeWithTag("video_quality_${VideoQualityOption.HD_720P.name}").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("video_quality_${VideoQualityOption.FHD_1080P.name}").performScrollTo().assertIsDisplayed()
 
-        // Ensure ElevenLabs and Edge TTS UI controls are completely absent
+        // Forbidden TTS inputs & Burmese Dialogue Segment UI must not exist
         composeTestRule.onNodeWithTag("elevenlabs_key_1_input").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("gemini_tts_key_input").assertDoesNotExist()
         composeTestRule.onNodeWithTag("tts_mode_EDGE_TTS_ONLY").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Burmese Dialogue Segment").assertDoesNotExist()
 
         composeTestRule.onNodeWithTag("test_connections_button").performScrollTo().performClick()
         assertTrue(tested)
@@ -155,20 +162,22 @@ class VoiceoverUiRobolectricTest {
     }
 
     @Test
-    fun `export screen displays MP4 download and excludes forbidden thumbnail and tiktok tools`() {
+    fun `process screen displays prepared AI voiceover audio player Part 3 ready badge and excludes Burmese Dialogue Segment UI`() {
         val state = StudioUiState(
             overallProgress = 1.0f,
-            statusHeadline = "ပြီးစီးပါပြီ • 1080×1920 MP4",
+            statusHeadline = "AI Voiceover Audio Pipeline အသင့်ဖြစ်ပါပြီ (မူရင်းအသံ 0%)",
             exportResult = RecapExportResult(
                 jobId = "job_1",
-                outputVideoPath = "/tmp/nonexistent_preview.mp4",
+                outputVideoPath = "",
+                preparedAudioPath = "/tmp/nonexistent_voiceover_master.wav",
                 durationMs = 15_000L,
-                fileSizeBytes = 4_200_000L,
+                fileSizeBytes = 1_323_000L,
                 videoWidth = 1080,
                 videoHeight = 1920,
-                codecSummary = "H.264 / AAC MP4",
+                codecSummary = "WAV Audio Only • Original Audio 0%",
                 segments = emptyList(),
-                voiceoverProviderSummary = "Gemini TTS"
+                timingConflictCount = 1,
+                voiceoverProviderSummary = "Nara Mini v1 ($NARA_MINI_MODEL_ID)"
             )
         )
 
@@ -186,10 +195,13 @@ class VoiceoverUiRobolectricTest {
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("export_provider_badge").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithTag("download_video_button").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("timing_conflict_badge").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("prepared_audio_player").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("prepared_audio_play_pause").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("part3_ready_badge").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Burmese Dialogue Segment").assertDoesNotExist()
         composeTestRule.onNodeWithTag("thumbnail_headline_input").assertDoesNotExist()
         composeTestRule.onNodeWithTag("tiktok_caption_input").assertDoesNotExist()
-        composeTestRule.onNodeWithTag("copy_all_button").assertDoesNotExist()
     }
 
     @Test

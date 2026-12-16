@@ -442,21 +442,31 @@ fun SettingsScreen(
 
                     ProviderStatusRow(
                         name = "AssemblyAI (STT)",
-                        status = if (draft.assemblyKey.isNotBlank()) diagnosticState.assemblyStatus else "Secrets မထည့်ရသေးပါ",
-                        connected = diagnosticState.assemblyConnected ?: draft.assemblyKey.isNotBlank(),
+                        status = when {
+                            diagnosticState.assemblyConnected != null -> diagnosticState.assemblyStatus
+                            draft.hasEnvAssemblyKey -> "Environment Secrets (.env) ချိတ်ဆက်ပြီး"
+                            draft.assemblyKey.isNotBlank() -> "Secure Vault ချိတ်ဆက်ပြီး"
+                            else -> "Secrets မထည့်ရသေးပါ"
+                        },
+                        connected = diagnosticState.assemblyConnected ?: (draft.hasEnvAssemblyKey || draft.assemblyKey.isNotBlank()),
                         tag = "assembly_status"
                     )
                     ProviderStatusRow(
                         name = "Groq (မြန်မာ ဘာသာပြန်)",
-                        status = if (draft.activeGroqKey().isNotBlank()) diagnosticState.groqStatus else "Secrets မထည့်ရသေးပါ",
-                        connected = diagnosticState.groqConnected ?: draft.activeGroqKey().isNotBlank(),
+                        status = when {
+                            diagnosticState.groqConnected != null -> diagnosticState.groqStatus
+                            draft.hasEnvGroqKey -> "Environment Secrets (.env) ချိတ်ဆက်ပြီး"
+                            draft.activeGroqKey().isNotBlank() -> "Secure Vault ချိတ်ဆက်ပြီး"
+                            else -> "Secrets မထည့်ရသေးပါ"
+                        },
+                        connected = diagnosticState.groqConnected ?: (draft.hasEnvGroqKey || draft.activeGroqKey().isNotBlank()),
                         tag = "groq_status"
                     )
                     ProviderStatusRow(
-                        name = "Gemini TTS (Part 2 Voice)",
-                        status = if (draft.geminiTtsKey.isNotBlank()) "အသင့်ဖြစ်သည်" else diagnosticState.geminiTtsStatus,
-                        connected = diagnosticState.geminiTtsConnected ?: draft.geminiTtsKey.isNotBlank(),
-                        tag = "gemini_tts_status"
+                        name = "Nara Mini v1 (မြန်မာ TTS)",
+                        status = diagnosticState.naraStatus,
+                        connected = diagnosticState.naraConnected ?: true,
+                        tag = "nara_tts_status"
                     )
 
                     Button(
@@ -518,10 +528,10 @@ fun SettingsScreen(
                                 tag = "groq_key_2_input"
                             )
                             MaskedSecretField(
-                                label = "Gemini TTS Secret (Part 2 - Masked)",
-                                value = draft.geminiTtsKey,
-                                onValueChange = { draft = draft.copy(geminiTtsKey = it) },
-                                tag = "gemini_tts_key_input"
+                                label = "Hugging Face Token (Optional - Masked)",
+                                value = draft.huggingFaceToken,
+                                onValueChange = { draft = draft.copy(huggingFaceToken = it) },
+                                tag = "hf_token_input"
                             )
                         }
                     }

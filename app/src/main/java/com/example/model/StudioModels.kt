@@ -4,6 +4,7 @@ import android.net.Uri
 
 const val APP_BRAND_NAME = "NT Recap"
 const val APP_VERSION_LABEL = "v1.0.0"
+const val NARA_MINI_MODEL_ID = "YeeNyunn/nara-mini-v1"
 
 enum class AppTab(val route: String, val label: String) {
     HOME("home", "ပင်မစာမျက်နှာ"),
@@ -21,9 +22,27 @@ enum class LlmEngine(val label: String) {
     GROQ_LLAMA("Groq Llama")
 }
 
-// Gemini TTS is the designated Part 2 TTS provider; no ElevenLabs, Edge TTS, or Nara TTS.
-enum class VoiceEngine(val label: String) {
-    GEMINI_TTS("Gemini TTS")
+// Nara Mini v1 (YeeNyunn/nara-mini-v1) is the ONLY TTS engine for NT Recap.
+enum class VoiceEngine(val label: String, val modelId: String) {
+    NARA_MINI_V1("Nara Mini v1", NARA_MINI_MODEL_ID)
+}
+
+enum class NaraVoicePreset(
+    val voiceId: String,
+    val displayName: String,
+    val gender: VoiceGender
+) {
+    SHOON("shoon", "Shoon (အမျိုးသမီး)", VoiceGender.FEMALE),
+    THAZIN("thazin", "Thazin (အမျိုးသမီး)", VoiceGender.FEMALE),
+    KO_BANYAR("ko-banyar", "Ko Banyar (အမျိုးသား)", VoiceGender.MALE),
+    HTET_MYAT("htet-myat", "Htet Myat (အမျိုးသား)", VoiceGender.MALE);
+
+    companion object {
+        fun forGender(gender: VoiceGender): NaraVoicePreset = when (gender) {
+            VoiceGender.FEMALE -> SHOON
+            VoiceGender.MALE -> KO_BANYAR
+        }
+    }
 }
 
 enum class VoiceGender(val label: String) {
@@ -71,19 +90,21 @@ data class ProviderDiagnosticState(
     val groqStatus: String = "စစ်ဆေးမထားပါ",
     val assemblyConnected: Boolean? = null,
     val assemblyStatus: String = "စစ်ဆေးမထားပါ",
-    val geminiTtsConnected: Boolean? = null,
-    val geminiTtsStatus: String = "Part 2 တွင် ချိတ်ဆက်ရန် အသင့်ဖြစ်သည်",
+    val naraConnected: Boolean? = null,
+    val naraStatus: String = "စစ်ဆေးမထားပါ ($NARA_MINI_MODEL_ID)",
     val isTesting: Boolean = false
 )
 
 data class ApiSettings(
+    val hasEnvAssemblyKey: Boolean = false,
+    val hasEnvGroqKey: Boolean = false,
     val groqKey1: String = "",
     val groqKey2: String = "",
     val assemblyKey: String = "",
-    val geminiTtsKey: String = "",
+    val huggingFaceToken: String = "",
     val sttEngine: SttEngine = SttEngine.ASSEMBLY_AI,
     val llmEngine: LlmEngine = LlmEngine.GROQ_LLAMA,
-    val voiceEngine: VoiceEngine = VoiceEngine.GEMINI_TTS,
+    val voiceEngine: VoiceEngine = VoiceEngine.NARA_MINI_V1,
     val voiceGender: VoiceGender = VoiceGender.FEMALE,
     val speakingSpeed: Float = 1.0f,
     val voiceVolume: Float = 1.0f,
@@ -147,7 +168,8 @@ data class StudioOverlayConfig(
     val subtitleConfig: SubtitleConfig = SubtitleConfig(),
     val blurConfig: BlurOverlayConfig = BlurOverlayConfig(),
     val watermarkConfig: WatermarkConfig = WatermarkConfig(),
-    val originalAudioMixLevel: Float = 0.15f,
+    // Part 2 Section 10: Original movie audio is completely removed (0%) in the final audio pipeline
+    val originalAudioMixLevel: Float = 0.0f,
     val voiceVolumeLevel: Float = 1.0f,
     val aspectRatioOption: VideoAspectRatioOption = VideoAspectRatioOption.ORIGINAL,
     val qualityOption: VideoQualityOption = VideoQualityOption.FHD_1080P
@@ -193,13 +215,13 @@ data class VideoMeta(
 }
 
 enum class PipelineStepType(val label: String, val subtitle: String) {
-    UPLOAD("ဗီဒီယို စစ်ဆေးခြင်း", "ရွေးချယ်ထားသော ဗီဒီယိုဖိုင်နှင့် Metadata စစ်ဆေးနေသည်"),
-    EXTRACT_AUDIO("အသံဖိုင် ထုတ်ယူခြင်း", "ဗီဒီယိုမှ 16kHz WAV အသံဖိုင် ထုတ်ယူနေသည်"),
-    TRANSCRIBE("Dialogue ဖတ်ရှုခြင်း", "AssemblyAI ဖြင့် စကားပြောချိန်နှင့် စာသားများ ဖမ်းယူနေသည်"),
-    TRANSLATE("မြန်မာဘာသာပြန်ခြင်း", "Groq ဖြင့် သဘာဝကျသော မြန်မာ Unicode စာသားပြောင်းနေသည်"),
-    VOICEOVER("မြန်မာ Voiceover ဖန်တီးခြင်း", "Gemini TTS ဖြင့် မြန်မာအသံ ဖန်တီးနေသည်"),
-    SYNC_TIMELINE("Subtitle နှင့် အသံချိန်ညှိခြင်း", "စာတန်းနှင့် Voiceover အချိန်ကိုက် ညှိနှိုင်းနေသည်"),
-    RENDER_VIDEO("MP4 Video ထုတ်လုပ်ခြင်း", "H.264 / AAC MP4 ဗီဒီယို ထုတ်လုပ်စစ်ဆေးနေသည်")
+    UPLOAD("ဗီဒီယို Upload", "ရွေးချယ်ထားသော ဗီဒီယိုဖိုင်နှင့် Metadata စစ်ဆေးနေသည်"),
+    TRANSCRIBE("အသံမှ စာသားပြောင်းခြင်း", "အသံထုတ်ယူပြီး AssemblyAI ဖြင့် Speaker နှင့် Timestamp ဖမ်းယူနေသည်"),
+    SELECT_DIALOGUE("Dialogue ရွေးချယ်ခြင်း", "ဇာတ်ကောင်စကားပြောများကိုသာ စစ်ထုတ်ရွေးချယ်နေသည်"),
+    TRANSLATE("မြန်မာဘာသာ ပြောင်းလဲခြင်း", "Groq ဖြင့် သဘာဝကျသော မြန်မာ Unicode စကားပြော ပြောင်းနေသည်"),
+    VOICEOVER("မြန်မာအသံ ထုတ်လုပ်ခြင်း", "Nara Mini v1 ($NARA_MINI_MODEL_ID) ဖြင့် မြန်မာအသံ ဖန်တီးနေသည်"),
+    SYNC_TIMELINE("စာတန်းထိုး ပြင်ဆင်ခြင်း", "တကယ့် Audio Duration ဖြင့် Timeline နှင့် Timing တိုက်စစ်နေသည်"),
+    PREPARE_RENDER("ဗီဒီယို Render အတွက် ပြင်ဆင်ခြင်း", "မူရင်းအသံဖယ်ရှားပြီး AI Voiceover Audio Pipeline အဆင်သင့်ပြင်နေသည်")
 }
 
 enum class PipelineStepStatus {
@@ -215,6 +237,13 @@ data class PipelineStepUi(
     val detail: String = type.subtitle
 )
 
+data class WordTimestamp(
+    val text: String,
+    val startMs: Long,
+    val endMs: Long,
+    val speakerLabel: String? = null
+)
+
 data class TranscriptSegment(
     val index: Int,
     val startMs: Long,
@@ -224,6 +253,11 @@ data class TranscriptSegment(
     val burmeseText: String = "",
     val voiceAudioPath: String? = null,
     val measuredAudioDurationMs: Long = 0L,
+    val finalStartMs: Long = startMs,
+    val finalEndMs: Long = endMs,
+    val hasTimingConflict: Boolean = false,
+    val timingConflictReason: String? = null,
+    val words: List<WordTimestamp> = emptyList(),
     val detectedLanguage: DetectedLanguage = DetectedLanguage.MYANMAR,
     val providerUsed: String = "",
     val voiceIdUsed: String = ""
@@ -231,15 +265,18 @@ data class TranscriptSegment(
 
 data class RecapExportResult(
     val jobId: String = "",
-    val outputVideoPath: String,
+    val outputVideoPath: String = "",
+    val preparedAudioPath: String = "",
+    val timelineJsonPath: String = "",
     val durationMs: Long,
     val fileSizeBytes: Long = 0L,
     val videoWidth: Int = 1080,
     val videoHeight: Int = 1920,
-    val codecSummary: String = "H.264 / AAC MP4",
+    val codecSummary: String = "24kHz/44.1kHz AI Voiceover WAV (Original Audio Removed)",
     val aspectRatioOption: VideoAspectRatioOption = VideoAspectRatioOption.ORIGINAL,
     val qualityOption: VideoQualityOption = VideoQualityOption.FHD_1080P,
     val segments: List<TranscriptSegment> = emptyList(),
-    val voiceoverProviderSummary: String = "Gemini TTS",
+    val timingConflictCount: Int = 0,
+    val voiceoverProviderSummary: String = "Nara Mini v1 ($NARA_MINI_MODEL_ID)",
     val savedVideoUri: String? = null
 )

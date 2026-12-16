@@ -157,6 +157,11 @@ object VideoProcessor {
     suspend fun measureAudioDurationMs(path: String): Long = withContext(Dispatchers.IO) {
         val file = File(path)
         if (!file.exists() || file.length() == 0L) return@withContext 0L
+
+        readWavDurationMs(file)?.let { wavMs ->
+            if (wavMs > 0L) return@withContext wavMs
+        }
+
         val retriever = MediaMetadataRetriever()
         val retrieved = try {
             retriever.setDataSource(path)
@@ -172,6 +177,36 @@ object VideoProcessor {
         if (pcm != null && pcm.isNotEmpty()) {
             (pcm.size.toLong() * 1000L) / 16000L
         } else 0L
+    }
+
+    internal fun readWavDurationMs(file: File): Long? {
+        return runCatching {
+            val bytes = file.readBytes()
+            if (bytes.size < 44) return@runCatching null
+            if (String(bytes, 0, 4, Charsets.US_ASCII) != "RIFF" ||
+                String(bytes, 8, 4, Charsets.US_ASCII) != "WAVE"
+            ) {
+                return@runCatching null
+            }
+            var byteRate = 0
+            var dataSize = 0
+            var pos = 12
+            while (pos + 8 <= bytes.size) {
+                val chunkId = String(bytes, pos, 4, Charsets.US_ASCII)
+                val chunkSize = ByteBuffer.wrap(bytes, pos + 4, 4).order(ByteOrder.LITTLE_ENDIAN).int
+                if (chunkSize < 0 || pos + 8 + chunkSize > bytes.size) break
+                if (chunkId == "fmt " && chunkSize >= 16) {
+                    byteRate = ByteBuffer.wrap(bytes, pos + 16, 4).order(ByteOrder.LITTLE_ENDIAN).int
+                } else if (chunkId == "data") {
+                    dataSize = chunkSize
+                    break
+                }
+                pos += 8 + chunkSize + (chunkSize and 1)
+            }
+            if (byteRate > 0 && dataSize > 0) {
+                (dataSize.toLong() * 1000L) / byteRate.toLong()
+            } else null
+        }.getOrNull()
     }
 
     suspend fun extractAudioToWav(
@@ -322,57 +357,103 @@ object VideoProcessor {
         sourceVideoUri: Uri,
         durationMs: Long,
         segments: List<TranscriptSegment>,
-        originalAudioMixLevel: Float = 0.15f,
         voiceVolumeLevel: Float = 1.0f
     ): TimelineAudioResult = withContext(Dispatchers.IO) {
         val sampleRate = 44100
         val decodedClips = segments.mapNotNull { seg ->
             val path = seg.voiceAudioPath ?: return@mapNotNull null
-            if (!File(path).exists()) return@mapNotNull null
-            val rawClip = decodeAudioTrackToMonoPcm(
-                context = null,
-                uri = null,
-                filePath = path,
-                targetSampleRate = sampleRate
-            ) ?: return@mapNotNull null
+            val f = File(path)
+            if (!f.exists()) return@mapNotNull null
+            val rawClip = decodeWavFileToMonoPcm(f, targetSampleRate = sampleRate)
+                ?: decodeAudioTrackToMonoPcm(
+                    context = null,
+                    uri = null,
+                    filePath = path,
+                    targetSampleRate = sampleRate
+                )
+                ?: return@mapNotNull null
             seg to rawClip
         }
 
-        val backgroundPcm = if (originalAudioMixLevel > 0.005f) {
-            decodeAudioTrackToMonoPcm(
-                context = context,
-                uri = sourceVideoUri,
-                filePath = null,
-                targetSampleRate = sampleRate
-            )
-        } else null
-
+        // Part 2 Section 10: Original video audio (BGM & ambient sound) is 100% removed.
+        // Only AI Voiceover audio is placed on the timeline.
         assembleTimelineFromDecodedClips(
             durationMs = durationMs,
             clips = decodedClips,
             sampleRate = sampleRate,
-            originalAudioPcm = backgroundPcm,
-            originalAudioMixLevel = originalAudioMixLevel,
             voiceVolumeLevel = voiceVolumeLevel
         )
+    }
+
+    internal fun decodeWavFileToMonoPcm(file: File, targetSampleRate: Int): ShortArray? {
+        return runCatching {
+            val bytes = file.readBytes()
+            if (bytes.size < 44) return@runCatching null
+            if (String(bytes, 0, 4, Charsets.US_ASCII) != "RIFF" ||
+                String(bytes, 8, 4, Charsets.US_ASCII) != "WAVE"
+            ) {
+                return@runCatching null
+            }
+            var channels = 1
+            var sampleRate = targetSampleRate
+            var bitsPerSample = 16
+            var dataOffset = -1
+            var dataSize = 0
+            var pos = 12
+            while (pos + 8 <= bytes.size) {
+                val id = String(bytes, pos, 4, Charsets.US_ASCII)
+                val size = ByteBuffer.wrap(bytes, pos + 4, 4).order(ByteOrder.LITTLE_ENDIAN).int
+                if (size < 0 || pos + 8 + size > bytes.size) break
+                if (id == "fmt " && size >= 16) {
+                    channels = ByteBuffer.wrap(bytes, pos + 10, 2).order(ByteOrder.LITTLE_ENDIAN).short.toInt().coerceAtLeast(1)
+                    sampleRate = ByteBuffer.wrap(bytes, pos + 12, 4).order(ByteOrder.LITTLE_ENDIAN).int.coerceAtLeast(8000)
+                    bitsPerSample = ByteBuffer.wrap(bytes, pos + 22, 2).order(ByteOrder.LITTLE_ENDIAN).short.toInt()
+                } else if (id == "data") {
+                    dataOffset = pos + 8
+                    dataSize = size
+                    break
+                }
+                pos += 8 + size + (size and 1)
+            }
+            if (dataOffset < 0 || dataSize <= 0 || bitsPerSample != 16) return@runCatching null
+            val totalShorts = dataSize / 2
+            val allShorts = ShortArray(totalShorts)
+            ByteBuffer.wrap(bytes, dataOffset, totalShorts * 2)
+                .order(ByteOrder.LITTLE_ENDIAN)
+                .asShortBuffer()
+                .get(allShorts)
+            val mono = if (channels == 1) {
+                allShorts
+            } else {
+                val frames = totalShorts / channels
+                ShortArray(frames) { f ->
+                    var sum = 0
+                    for (c in 0 until channels) sum += allShorts[f * channels + c]
+                    (sum / channels).toShort()
+                }
+            }
+            resampleMonoPcm(mono, sampleRate, targetSampleRate)
+        }.getOrNull()
     }
 
     internal fun assembleTimelineFromDecodedClips(
         durationMs: Long,
         clips: List<Pair<TranscriptSegment, ShortArray>>,
         sampleRate: Int = 44100,
-        originalAudioPcm: ShortArray? = null,
-        originalAudioMixLevel: Float = 0.15f,
         voiceVolumeLevel: Float = 1.0f
     ): TimelineAudioResult {
-        val totalSamples = max(sampleRate, ((durationMs * sampleRate) / 1000L).toInt())
+        val lastRequiredSample = clips.maxOfOrNull { (seg, clip) ->
+            ((seg.startMs * sampleRate) / 1000L).toInt() + clip.size
+        } ?: 0
+        val baseTotalSamples = max(sampleRate, ((durationMs * sampleRate) / 1000L).toInt())
+        val totalSamples = max(baseTotalSamples, lastRequiredSample)
+
         val timeline = ShortArray(totalSamples)
         val voiceTimeline = IntArray(totalSamples)
-        val voiceActiveMask = BooleanArray(totalSamples)
         val syncedSegments = mutableListOf<TranscriptSegment>()
 
-        val minPauseSamples = (sampleRate * 0.080).roundToInt()
-        val voiceGain = voiceVolumeLevel.coerceIn(0f, 1.25f)
+        val minPauseSamples = (sampleRate * 0.050).roundToInt()
+        val voiceGain = voiceVolumeLevel.coerceIn(0f, 1.0f)
         var prevEndSample = 0
 
         for (i in clips.indices) {
@@ -380,34 +461,16 @@ object VideoProcessor {
             val trimmed = trimSilence(rawClip, threshold = 48, keepMarginSamples = sampleRate / 40)
             if (trimmed.isEmpty()) continue
 
-            var normalized = normalizeLoudness(trimmed)
+            // Never truncate mid-word and never compress unnaturally; keep full natural speech.
+            val normalized = normalizeLoudness(trimmed)
 
             val desiredStart = ((seg.startMs * sampleRate) / 1000L).toInt()
                 .coerceIn(0, max(0, totalSamples - 1))
-            var startSample = if (prevEndSample > 0) {
+            val startSample = if (prevEndSample > 0) {
                 max(desiredStart, prevEndSample + minPauseSamples)
             } else {
                 desiredStart
             }
-
-            val nextDesiredStart = clips.getOrNull(i + 1)?.first?.startMs?.let {
-                ((it * sampleRate) / 1000L).toInt()
-            } ?: totalSamples
-            val availableWindow = max(sampleRate / 2, nextDesiredStart - startSample - minPauseSamples)
-            if (normalized.size > availableWindow) {
-                val ratio = normalized.size.toDouble() / availableWindow.toDouble()
-                if (ratio <= 1.15) {
-                    normalized = timeStretchToLength(normalized, availableWindow, sampleRate)
-                }
-            }
-
-            val overflow = (startSample + normalized.size) - totalSamples
-            if (overflow > 0) {
-                val earliestAllowed = if (prevEndSample > 0) prevEndSample + minPauseSamples else 0
-                startSample = max(earliestAllowed, startSample - overflow)
-            }
-
-            if (startSample >= totalSamples - (sampleRate / 12)) break
 
             val writeLen = min(normalized.size, totalSamples - startSample)
             if (writeLen <= 0) continue
@@ -421,31 +484,41 @@ object VideoProcessor {
                     else -> 1f
                 }.coerceIn(0f, 1f)
                 voiceTimeline[dst] += (normalized[k] * env * voiceGain).roundToInt()
-                voiceActiveMask[dst] = true
             }
 
-            val actualStartMs = (startSample.toLong() * 1000L) / sampleRate
-            val actualEndMs = ((startSample + writeLen).toLong() * 1000L) / sampleRate
+            val actualDurationMs = (rawClip.size.toLong() * 1000L) / sampleRate.toLong()
+            val finalStartMs = (startSample.toLong() * 1000L) / sampleRate.toLong()
+            val finalEndMs = ((startSample + writeLen).toLong() * 1000L) / sampleRate.toLong()
+            val originalWindowMs = (seg.endMs - seg.startMs).coerceAtLeast(400L)
+            val nextOriginalStartMs = clips.getOrNull(i + 1)?.first?.startMs
+
+            val conflictReasons = buildList {
+                if (actualDurationMs > originalWindowMs + 120L) {
+                    add("မူရင်း Dialogue အချိန် (${originalWindowMs}ms) ထက် Voiceover (${actualDurationMs}ms) ပိုရှည်နေသည်")
+                }
+                if (nextOriginalStartMs != null && finalEndMs > nextOriginalStartMs) {
+                    add("နောက်စာကြောင်း စတင်ချိန် (${nextOriginalStartMs}ms) ထက် ကျော်လွန်နေသည်")
+                }
+            }
+
+            val hasConflict = conflictReasons.isNotEmpty() || seg.hasTimingConflict
+            val conflictReason = conflictReasons.joinToString("; ").ifBlank { seg.timingConflictReason }
+
             syncedSegments.add(
                 seg.copy(
-                    startMs = actualStartMs,
-                    endMs = max(actualStartMs + 250L, actualEndMs),
-                    measuredAudioDurationMs = max(250L, actualEndMs - actualStartMs)
+                    measuredAudioDurationMs = seg.measuredAudioDurationMs.takeIf { it > 0L } ?: actualDurationMs,
+                    finalStartMs = finalStartMs,
+                    finalEndMs = max(finalStartMs + 200L, finalEndMs),
+                    hasTimingConflict = hasConflict,
+                    timingConflictReason = conflictReason
                 )
             )
             prevEndSample = startSample + writeLen
         }
 
-        val clampedMix = originalAudioMixLevel.coerceIn(0f, 0.5f)
-        val hasBg = originalAudioPcm != null && originalAudioPcm.isNotEmpty() && clampedMix > 0.005f
-
+        // Pure AI Voiceover only — ZERO original movie audio / BGM / environmental sound
         for (i in 0 until totalSamples) {
-            var mixed = voiceTimeline[i]
-            if (hasBg && i < originalAudioPcm!!.size) {
-                val duckFactor = if (voiceActiveMask[i]) clampedMix * 0.65f else clampedMix
-                mixed += (originalAudioPcm[i] * duckFactor).roundToInt()
-            }
-            timeline[i] = mixed
+            timeline[i] = voiceTimeline[i]
                 .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
                 .toShort()
         }
@@ -593,6 +666,10 @@ object VideoProcessor {
             out[i] = v.roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
         }
         return out
+    }
+
+    fun writeMonoPcmToWav(file: File, samples: ShortArray, sampleRate: Int = 44100) {
+        writeWavFile(file, samples, sampleRate)
     }
 
     private fun writeWavFile(file: File, samples: ShortArray, sampleRate: Int) {

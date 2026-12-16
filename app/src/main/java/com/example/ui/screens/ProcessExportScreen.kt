@@ -262,7 +262,7 @@ fun ProcessExportScreen(
             }
         }
 
-        // Exported MP4 Preview & Download (Zero Thumbnail / Zero TikTok Captions)
+        // Prepared Voiceover / Exported MP4 Preview (No Burmese Dialogue Segment UI)
         val result = uiState.exportResult
         if (result != null) {
             Card(
@@ -282,7 +282,11 @@ fun ProcessExportScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "ထုတ်လုပ်ပြီး MP4 ဗီဒီယို",
+                                text = if (result.outputVideoPath.isNotBlank()) {
+                                    "ထုတ်လုပ်ပြီး MP4 ဗီဒီယို"
+                                } else {
+                                    "AI Voiceover Audio Pipeline အသင့်ဖြစ်ပါပြီ"
+                                },
                                 style = MaterialTheme.typography.titleMedium,
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold
@@ -298,43 +302,74 @@ fun ProcessExportScreen(
                                 color = NeonCyan,
                                 modifier = Modifier.testTag("export_provider_badge")
                             )
+                            if (result.timingConflictCount > 0) {
+                                Text(
+                                    text = "Timing Conflict: ${result.timingConflictCount} ခု (မူရင်းအချိန်ထက် ပိုရှည်နေသည်)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ErrorCrimson,
+                                    modifier = Modifier.testTag("timing_conflict_badge")
+                                )
+                            }
                         }
-                        Icon(Icons.Rounded.CheckCircle, contentDescription = "MP4 အသင့်ဖြစ်သည်", tint = EmeraldSuccess)
+                        Icon(Icons.Rounded.CheckCircle, contentDescription = "အသင့်ဖြစ်သည်", tint = EmeraldSuccess)
                     }
 
-                    ExportedVideoPreviewPlayer(
-                        videoPath = result.outputVideoPath,
-                        durationMs = result.durationMs,
-                        videoAspect = (result.videoWidth.toFloat() / result.videoHeight.coerceAtLeast(1).toFloat())
-                            .coerceIn(0.45f, 2.0f)
-                    )
+                    if (result.outputVideoPath.isNotBlank()) {
+                        ExportedVideoPreviewPlayer(
+                            videoPath = result.outputVideoPath,
+                            durationMs = result.durationMs,
+                            videoAspect = (result.videoWidth.toFloat() / result.videoHeight.coerceAtLeast(1).toFloat())
+                                .coerceIn(0.45f, 2.0f)
+                        )
 
-                    Button(
-                        onClick = onDownloadVideo,
-                        enabled = !uiState.isSavingVideo,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("download_video_button"),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue)
-                    ) {
-                        if (uiState.isSavingVideo) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                color = Color.White,
-                                strokeWidth = 2.dp
-                            )
-                        } else {
-                            Icon(Icons.Rounded.Download, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = onDownloadVideo,
+                            enabled = !uiState.isSavingVideo,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("download_video_button"),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue)
+                        ) {
+                            if (uiState.isSavingVideo) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    color = Color.White,
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(Icons.Rounded.Download, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = if (result.savedVideoUri != null) {
+                                        "Gallery ထဲသို့ သိမ်းပြီးပါပြီ (${result.videoWidth}×${result.videoHeight})"
+                                    } else {
+                                        "MP4 သိမ်းမည် (${formatMs(result.durationMs)})"
+                                    },
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    } else if (result.preparedAudioPath.isNotBlank()) {
+                        PreparedVoiceoverAudioPlayer(
+                            audioPath = result.preparedAudioPath,
+                            durationMs = result.durationMs
+                        )
+                        Surface(
+                            color = DeepNavy,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, OutlineCyanGlow),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("part3_ready_badge")
+                        ) {
                             Text(
-                                text = if (result.savedVideoUri != null) {
-                                    "Gallery ထဲသို့ သိမ်းပြီးပါပြီ (${result.videoWidth}×${result.videoHeight})"
-                                } else {
-                                    "MP4 သိမ်းမည် (${formatMs(result.durationMs)})"
-                                },
-                                fontWeight = FontWeight.Bold
+                                text = "မူရင်း ဗီဒီယိုအသံ 100% ဖယ်ရှားပြီး AI Voiceover WAV နှင့် Timeline Data များကို Part 3 Final Render အတွက် သိမ်းဆည်းပြီးပါပြီ။",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SoftBlueText,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(12.dp)
                             )
                         }
                     }
@@ -685,3 +720,188 @@ private fun ExportedVideoPreviewPlayer(
         }
     }
 }
+
+@Composable
+private fun PreparedVoiceoverAudioPlayer(
+    audioPath: String,
+    durationMs: Long
+) {
+    var isPlaying by remember(audioPath) { mutableStateOf(false) }
+    var isMuted by remember(audioPath) { mutableStateOf(false) }
+    var isPrepared by remember(audioPath) { mutableStateOf(false) }
+    var playbackError by remember(audioPath) { mutableStateOf<String?>(null) }
+    var currentPosMs by remember(audioPath) { mutableLongStateOf(0L) }
+    var totalDurationMs by remember(audioPath, durationMs) {
+        mutableLongStateOf(durationMs.coerceAtLeast(1000L))
+    }
+
+    val playerRef = remember(audioPath) { mutableStateOf<MediaPlayer?>(null) }
+
+    LaunchedEffect(audioPath) {
+        runCatching {
+            playerRef.value?.release()
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .build()
+                )
+                setDataSource(audioPath)
+                setOnPreparedListener { prepared ->
+                    isPrepared = true
+                    playbackError = null
+                    if (prepared.duration > 0) {
+                        totalDurationMs = prepared.duration.toLong()
+                    }
+                    val vol = if (isMuted) 0f else 1f
+                    prepared.setVolume(vol, vol)
+                }
+                setOnCompletionListener {
+                    isPlaying = false
+                    currentPosMs = 0L
+                }
+                setOnErrorListener { _, what, extra ->
+                    playbackError = "အသံဖိုင် ဖွင့်၍မရပါ ($what/$extra)"
+                    isPlaying = false
+                    true
+                }
+                prepareAsync()
+            }
+            playerRef.value = mp
+        }.onFailure { err ->
+            playbackError = err.message ?: "အသံဖိုင် ဖွင့်၍မရပါ"
+        }
+    }
+
+    LaunchedEffect(isPlaying, isPrepared, audioPath) {
+        while (isPlaying && isPrepared) {
+            val mp = playerRef.value
+            if (mp != null) {
+                runCatching {
+                    if (mp.isPlaying) {
+                        currentPosMs = mp.currentPosition.toLong()
+                    }
+                }
+            }
+            delay(180L)
+        }
+    }
+
+    LaunchedEffect(isMuted, isPrepared) {
+        val vol = if (isMuted) 0f else 1f
+        runCatching { playerRef.value?.setVolume(vol, vol) }
+    }
+
+    LaunchedEffect(isPlaying, isPrepared) {
+        val mp = playerRef.value ?: return@LaunchedEffect
+        if (!isPrepared) return@LaunchedEffect
+        runCatching {
+            if (isPlaying) mp.start() else if (mp.isPlaying) mp.pause()
+        }
+    }
+
+    DisposableEffect(audioPath) {
+        onDispose {
+            runCatching {
+                playerRef.value?.stop()
+                playerRef.value?.release()
+            }
+            playerRef.value = null
+        }
+    }
+
+    Surface(
+        color = DarkBlueCard,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, OutlineCyanGlow),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("prepared_audio_player")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                IconButton(
+                    onClick = { isPlaying = !isPlaying },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("prepared_audio_play_pause")
+                ) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isPlaying) "အသံခေတ္တရပ်မည်" else "AI Voiceover နားထောင်မည်",
+                        tint = NeonCyan,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = "AI Voiceover WAV (မူရင်းအသံ 0%)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NeonCyan,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "${formatMs(currentPosMs)} / ${formatMs(totalDurationMs)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White
+                    )
+                }
+
+                IconButton(
+                    onClick = { isMuted = !isMuted },
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(
+                        imageVector = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                        contentDescription = if (isMuted) "အသံဖွင့်မည်" else "အသံပိတ်မည်",
+                        tint = NeonCyan,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            if (playbackError != null) {
+                Text(
+                    text = playbackError!!,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ErrorCrimson,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            Slider(
+                value = if (totalDurationMs > 0L) {
+                    (currentPosMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
+                } else 0f,
+                onValueChange = { frac ->
+                    val target = (frac * totalDurationMs).toInt()
+                    currentPosMs = target.toLong()
+                    runCatching { playerRef.value?.seekTo(target) }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(26.dp),
+                colors = SliderDefaults.colors(
+                    thumbColor = NeonCyan,
+                    activeTrackColor = ElectricBlue
+                )
+            )
+        }
+    }
+}
+

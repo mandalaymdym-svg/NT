@@ -4,17 +4,20 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.audio.DialogueSelector
 import com.example.audio.LanguageAndVoiceRouter
 import com.example.audio.VoiceoverRouter
 import com.example.data.RecapJobEntity
 import com.example.data.RecapJobRepository
+import com.example.data.ResolvedBackendCredentials
 import com.example.data.SettingsRepository
 import com.example.data.StudioDatabase
-import com.example.media.GlVideoRenderer
 import com.example.media.VideoProcessor
 import com.example.model.APP_BRAND_NAME
 import com.example.model.ApiSettings
 import com.example.model.BlurOverlayConfig
+import com.example.model.NARA_MINI_MODEL_ID
+import com.example.model.NaraVoicePreset
 import com.example.model.PipelineStepStatus
 import com.example.model.PipelineStepType
 import com.example.model.PipelineStepUi
@@ -87,7 +90,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     init {
         viewModelScope.launch {
             val savedName = settingsRepo.savedWatermarkFlow.first()
-            val savedMix = settingsRepo.savedAudioMixFlow.first()
             val currentCfg = settingsRepo.apiSettingsFlow.first()
 
             _uiState.update { state ->
@@ -104,7 +106,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         } else {
                             state.overlayConfig.watermarkConfig.copy(text = APP_BRAND_NAME)
                         },
-                        originalAudioMixLevel = savedMix ?: state.overlayConfig.originalAudioMixLevel,
+                        originalAudioMixLevel = 0.0f,
                         voiceVolumeLevel = currentCfg.voiceVolume,
                         aspectRatioOption = currentCfg.videoAspectRatio,
                         qualityOption = currentCfg.videoQuality
@@ -122,26 +124,39 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun restoreJobIntoUi(job: RecapJobEntity) {
-        val outFile = job.outputVideoPath?.let { File(it) }
+        val outVideoFile = job.outputVideoPath?.takeIf { it.isNotBlank() }?.let { File(it) }
+        val preparedWavFile = job.preparedAudioPath?.takeIf { it.isNotBlank() }?.let { File(it) }
         val segments = RecapJobRepository.decodeSegments(job.segmentsJson)
         val aspect = runCatching { VideoAspectRatioOption.valueOf(job.aspectRatioName) }
             .getOrDefault(VideoAspectRatioOption.ORIGINAL)
         val quality = runCatching { VideoQualityOption.valueOf(job.qualityName) }
             .getOrDefault(VideoQualityOption.FHD_1080P)
 
-        val restoredExport = if (job.isCompleted && outFile != null && outFile.exists()) {
+        val hasPreparedAudio = preparedWavFile != null && preparedWavFile.exists()
+        val hasExportedVideo = outVideoFile != null && outVideoFile.exists()
+
+        val restoredExport = if (job.isCompleted && (hasExportedVideo || hasPreparedAudio)) {
             RecapExportResult(
                 jobId = job.jobId,
-                outputVideoPath = outFile.absolutePath,
+                outputVideoPath = if (hasExportedVideo) outVideoFile!!.absolutePath else "",
+                preparedAudioPath = if (hasPreparedAudio) preparedWavFile!!.absolutePath else "",
+                timelineJsonPath = job.timelineJsonPath.orEmpty(),
                 durationMs = job.outputDurationMs.coerceAtLeast(job.videoDurationMs),
-                fileSizeBytes = job.outputFileSizeBytes.coerceAtLeast(outFile.length()),
-                videoWidth = job.outputWidth.takeIf { it > 0 } ?: 1080,
-                videoHeight = job.outputHeight.takeIf { it > 0 } ?: 1920,
-                codecSummary = "H.264 / AAC MP4",
+                fileSizeBytes = job.outputFileSizeBytes.coerceAtLeast(
+                    (outVideoFile?.takeIf { it.exists() } ?: preparedWavFile)?.length() ?: 0L
+                ),
+                videoWidth = job.outputWidth.takeIf { it > 0 } ?: job.videoWidth.coerceAtLeast(16),
+                videoHeight = job.outputHeight.takeIf { it > 0 } ?: job.videoHeight.coerceAtLeast(16),
+                codecSummary = if (hasExportedVideo) {
+                    "H.264 / AAC MP4"
+                } else {
+                    "Nara Mini v1 WAV Audio Pipeline (Original Audio Removed)"
+                },
                 aspectRatioOption = aspect,
                 qualityOption = quality,
                 segments = segments,
-                voiceoverProviderSummary = job.voiceoverSummary.ifBlank { "Gemini TTS" },
+                timingConflictCount = job.timingConflictCount,
+                voiceoverProviderSummary = job.voiceoverSummary.ifBlank { "Nara Mini v1 ($NARA_MINI_MODEL_ID)" },
                 savedVideoUri = job.savedVideoUri
             )
         } else null
@@ -189,7 +204,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             runCatching {
                 val job = jobRepo.getJobById(jobId)
-                job?.outputVideoPath?.let { runCatching { File(it).delete() } }
+                job?.outputVideoPath?.takeIf { it.isNotBlank() }?.let { runCatching { File(it).delete() } }
+                job?.preparedAudioPath?.takeIf { it.isNotBlank() }?.let { runCatching { File(it).delete() } }
+                job?.timelineJsonPath?.takeIf { it.isNotBlank() }?.let { runCatching { File(it).delete() } }
                 jobRepo.deleteJob(jobId)
             }
             if (_uiState.value.activeJobId == jobId) {
@@ -302,7 +319,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             viewModelScope.launch {
                 settingsRepo.saveBrandingDefaults(
                     updatedWm.text,
-                    state.overlayConfig.originalAudioMixLevel
+                    0.0f
                 )
             }
             state.copy(overlayConfig = state.overlayConfig.copy(watermarkConfig = updatedWm))
@@ -331,16 +348,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun updateOriginalAudioMix(level: Float) {
-        val clamped = level.coerceIn(0f, 0.5f)
+    fun updateOriginalAudioMix(@Suppress("UNUSED_PARAMETER") level: Float) {
+        // Part 2 Section 10: Original video audio (BGM & ambient) is strictly 0% in the final audio pipeline.
         _uiState.update { state ->
-            viewModelScope.launch {
-                settingsRepo.saveBrandingDefaults(
-                    state.overlayConfig.watermarkConfig.text,
-                    clamped
-                )
-            }
-            state.copy(overlayConfig = state.overlayConfig.copy(originalAudioMixLevel = clamped))
+            state.copy(overlayConfig = state.overlayConfig.copy(originalAudioMixLevel = 0.0f))
         }
     }
 
@@ -360,6 +371,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                             fontSizeSp = newSettings.subtitleSizeSp,
                             verticalPosition = newSettings.subtitleVerticalPosition
                         ),
+                        originalAudioMixLevel = 0.0f,
                         voiceVolumeLevel = newSettings.voiceVolume,
                         aspectRatioOption = newSettings.videoAspectRatio,
                         qualityOption = newSettings.videoQuality
@@ -371,53 +383,60 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun testProviderConnections(draftSettings: ApiSettings) {
         viewModelScope.launch {
+            val creds = settingsRepo.resolveBackendCredentials(draftSettings)
             _diagnosticState.update {
                 it.copy(
                     isTesting = true,
-                    groqStatus = if (draftSettings.activeGroqKey().isNotBlank()) "စစ်ဆေးနေသည်..." else "Key မထည့်ရသေးပါ",
-                    assemblyStatus = if (draftSettings.assemblyKey.isNotBlank()) "စစ်ဆေးနေသည်..." else "Key မထည့်ရသေးပါ",
-                    geminiTtsStatus = if (draftSettings.geminiTtsKey.isNotBlank()) "Gemini TTS Key အသင့်ဖြစ်သည်" else "Part 2 တွင် ချိတ်ဆက်ရန်"
+                    groqStatus = if (creds.groqPrimaryKey.isNotBlank()) "စစ်ဆေးနေသည်..." else "Key မထည့်ရသေးပါ",
+                    assemblyStatus = if (creds.assemblyAiKey.isNotBlank()) "စစ်ဆေးနေသည်..." else "Key မထည့်ရသေးပါ",
+                    naraStatus = "Nara Mini v1 ချိတ်ဆက်မှု စစ်ဆေးနေသည်..."
                 )
             }
 
-            val groqRes = if (draftSettings.activeGroqKey().isNotBlank()) {
-                runCatching { apiClient.testGroqConnection(draftSettings.activeGroqKey()) }
+            val groqRes = if (creds.groqPrimaryKey.isNotBlank()) {
+                runCatching { apiClient.testGroqConnection(creds.groqPrimaryKey) }
             } else null
 
-            val asmRes = if (draftSettings.assemblyKey.isNotBlank()) {
-                runCatching { apiClient.testAssemblyAiConnection(draftSettings.assemblyKey) }
+            val asmRes = if (creds.assemblyAiKey.isNotBlank()) {
+                runCatching { apiClient.testAssemblyAiConnection(creds.assemblyAiKey) }
             } else null
+
+            val naraRes = runCatching {
+                apiClient.testNaraMiniConnection(
+                    huggingFaceToken = creds.huggingFaceToken,
+                    baseUrlOverride = creds.naraBaseUrlOverride
+                )
+            }
 
             _diagnosticState.update {
                 it.copy(
                     isTesting = false,
                     groqConnected = groqRes?.isSuccess,
                     groqStatus = groqRes?.fold(onSuccess = { s -> s }, onFailure = { e -> e.message ?: "မအောင်မြင်ပါ" })
-                        ?: "Backend Secrets တွင် ထည့်သွင်းပါ",
+                        ?: "Backend Secrets (.env) တွင် ထည့်သွင်းပါ",
                     assemblyConnected = asmRes?.isSuccess,
                     assemblyStatus = asmRes?.fold(onSuccess = { s -> s }, onFailure = { e -> e.message ?: "မအောင်မြင်ပါ" })
-                        ?: "Backend Secrets တွင် ထည့်သွင်းပါ",
-                    geminiTtsConnected = draftSettings.geminiTtsKey.isNotBlank(),
-                    geminiTtsStatus = if (draftSettings.geminiTtsKey.isNotBlank()) {
-                        "Gemini TTS အသင့်ဖြစ်သည်"
-                    } else {
-                        "Part 2 တွင် ချိတ်ဆက်ရန် အသင့်ဖြစ်သည်"
-                    }
+                        ?: "Backend Secrets (.env) တွင် ထည့်သွင်းပါ",
+                    naraConnected = naraRes.isSuccess,
+                    naraStatus = naraRes.fold(
+                        onSuccess = { s -> s },
+                        onFailure = { e -> e.message ?: "Nara Mini v1 မရနိုင်ပါ" }
+                    )
                 )
             }
         }
     }
 
     fun validateBeforeStart(): String? {
-        val cfg = apiSettings.value
+        val creds = settingsRepo.resolveBackendCredentials(apiSettings.value)
         if (_uiState.value.videoMeta == null) {
             return "ကျေးဇူးပြု၍ ဦးစွာ ဗီဒီယိုဖိုင် တစ်ခု ရွေးချယ်ပါ။"
         }
-        if (cfg.assemblyKey.isBlank()) {
-            return "AssemblyAI Key မရှိသေးပါ — Settings ရှိ Secure Vault တွင် ချိတ်ဆက်ပါ။"
+        if (creds.assemblyAiKey.isBlank()) {
+            return "AssemblyAI Key မရှိသေးပါ — Backend Secrets (.env) သို့မဟုတ် Secure Vault တွင် ချိတ်ဆက်ပါ။"
         }
-        if (cfg.activeGroqKey().isBlank()) {
-            return "Groq Key မရှိသေးပါ — Settings ရှိ Secure Vault တွင် ချိတ်ဆက်ပါ။"
+        if (creds.groqPrimaryKey.isBlank()) {
+            return "Groq Key မရှိသေးပါ — Backend Secrets (.env) သို့မဟုတ် Secure Vault တွင် ချိတ်ဆက်ပါ။"
         }
         return null
     }
@@ -459,6 +478,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun runRecapPipelineInternal(meta: VideoMeta, resumeEntity: RecapJobEntity?) {
         val settings = apiSettings.value
+        val creds = settingsRepo.resolveBackendCredentials(settings)
         val overlaySnap = _uiState.value.overlayConfig
         val context = getApplication<Application>()
 
@@ -488,7 +508,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     hasRecoverableJob = true,
                     activeJobId = jobId,
                     overallProgress = jobEntity.progressFraction.coerceAtLeast(0.02f),
-                    statusHeadline = "NT Recap လုပ်ငန်းစဉ် စတင်နေသည်...",
+                    statusHeadline = "NT Recap Part 2 AI Pipeline စတင်နေသည်...",
                     pipelineError = null,
                     exportResult = null,
                     pipelineSteps = RecapJobRepository.buildStepUiList(jobEntity)
@@ -523,58 +543,69 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }
 
             try {
-                // 1. UPLOAD / VERIFY SOURCE VIDEO
+                // 1. ဗီဒီယို Upload (Source video verification)
                 currentStep = PipelineStepType.UPLOAD
                 if (!RecapJobRepository.isStageCompleted(jobEntity.completedStagesMask, currentStep)) {
                     markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "ဗီဒီယိုဖိုင် စစ်ဆေးနေသည် (${meta.displayName})")
-                    updateProgress(0.08f, "မူရင်း ${meta.aspectRatioLabel} ဗီဒီယိုကို ပြင်ဆင်နေသည်...")
-                    persistProgress(currentStep, 0.08f, "ဗီဒီယို စစ်ဆေးပြီးပါပြီ", completed = true)
+                    updateProgress(0.07f, "မူရင်း ${meta.aspectRatioLabel} ဗီဒီယိုကို ပြင်ဆင်နေသည်...")
+                    persistProgress(currentStep, 0.08f, "ဗီဒီယို Upload စစ်ဆေးပြီးပါပြီ", completed = true)
                     markStep(currentStep, PipelineStepStatus.COMPLETED, "${meta.effectiveWidth}×${meta.effectiveHeight} • ${formatMs(meta.durationMs)}")
                 }
 
-                // 2. EXTRACT AUDIO
-                currentStep = PipelineStepType.EXTRACT_AUDIO
-                val wavFile = jobEntity.extractedWavPath?.let { File(it) } ?: File(workDir, "extracted_audio.wav")
-                if (!RecapJobRepository.isStageCompleted(jobEntity.completedStagesMask, currentStep) || !wavFile.exists()) {
-                    markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "16kHz WAV အသံဖိုင် ထုတ်ယူနေသည်...")
-                    updateProgress(0.16f, "မူရင်းဗီဒီယိုမှ အသံဖိုင် ထုတ်ယူနေသည်...")
-                    val hasAudio = VideoProcessor.extractAudioToWav(context, meta.uri, wavFile)
-                    if (!hasAudio) {
-                        throw IllegalStateException("ဤဗီဒီယိုတွင် စကားပြောအသံ Track မပါဝင်ပါ။")
-                    }
-                    jobEntity = jobEntity.copy(extractedWavPath = wavFile.absolutePath)
-                    persistProgress(currentStep, 0.18f, "အသံဖိုင် ထုတ်ယူပြီးပါပြီ", completed = true)
-                    markStep(currentStep, PipelineStepStatus.COMPLETED, "${wavFile.length() / 1024} KB WAV ရရှိပါပြီ")
-                }
-
-                // 3. TRANSCRIBE
+                // 2. အသံမှ စာသားပြောင်းခြင်း (Audio Extraction -> AssemblyAI STT + Speaker ID + Timestamps)
                 currentStep = PipelineStepType.TRANSCRIBE
+                val wavFile = jobEntity.extractedWavPath?.let { File(it) } ?: File(workDir, "extracted_audio.wav")
                 var rawSegments = RecapJobRepository.decodeSegments(jobEntity.segmentsJson)
                 if (!RecapJobRepository.isStageCompleted(jobEntity.completedStagesMask, currentStep) || rawSegments.isEmpty()) {
-                    markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "AssemblyAI ဖြင့် Dialogue ဖတ်ရှုနေသည်...")
-                    updateProgress(0.28f, "AssemblyAI သို့ အသံပေးပို့နေသည်...")
-                    rawSegments = apiClient.transcribeWithAssemblyAi(wavFile, settings.assemblyKey) { msg ->
+                    if (!wavFile.exists() || wavFile.length() <= 44L) {
+                        markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "ဗီဒီယိုမှ 16kHz WAV အသံဖိုင် ထုတ်ယူနေသည်...")
+                        updateProgress(0.14f, "မူရင်းဗီဒီယိုမှ အသံဖိုင် ထုတ်ယူနေသည်...")
+                        val hasAudio = VideoProcessor.extractAudioToWav(context, meta.uri, wavFile)
+                        if (!hasAudio) {
+                            throw IllegalStateException("ဤဗီဒီယိုတွင် စကားပြောအသံ Track မပါဝင်ပါ။")
+                        }
+                        jobEntity = jobEntity.copy(extractedWavPath = wavFile.absolutePath)
+                    }
+
+                    markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "AssemblyAI ဖြင့် Speaker နှင့် Timestamp ဖတ်ရှုနေသည်...")
+                    updateProgress(0.22f, "AssemblyAI သို့ အသံဖိုင် ပေးပို့စစ်ဆေးနေသည်...")
+                    rawSegments = apiClient.transcribeWithAssemblyAi(wavFile, creds.assemblyAiKey) { msg ->
                         markStep(PipelineStepType.TRANSCRIBE, PipelineStepStatus.IN_PROGRESS, msg)
-                        updateProgress(0.32f, msg)
+                        updateProgress(0.26f, msg)
                     }
                     if (rawSegments.isEmpty()) {
                         throw IllegalStateException("AssemblyAI မှ စကားပြော Dialogue များ မတွေ့ရှိပါ။")
                     }
                     jobEntity = jobEntity.copy(segmentsJson = RecapJobRepository.encodeSegments(rawSegments))
-                    persistProgress(currentStep, 0.36f, "စာကြောင်း ${rawSegments.size} ခု ဖမ်းယူပြီး", completed = true)
-                    markStep(currentStep, PipelineStepStatus.COMPLETED, "Dialogue ${rawSegments.size} ခု ဖတ်ရှုပြီးပါပြီ")
+                    persistProgress(currentStep, 0.30f, "စာကြောင်း ${rawSegments.size} ခု ဖမ်းယူပြီး", completed = true)
+                    markStep(currentStep, PipelineStepStatus.COMPLETED, "Speaker နှင့် Dialogue ${rawSegments.size} ခု ရရှိပါပြီ")
                 }
 
-                // 4. TRANSLATE (Groq ONLY, strictly Myanmar Unicode)
+                // 3. Dialogue ရွေးချယ်ခြင်း (Character spoken dialogue only, filter music/SFX/silence)
+                currentStep = PipelineStepType.SELECT_DIALOGUE
+                var selectedDialogue = RecapJobRepository.decodeSegments(jobEntity.segmentsJson)
+                if (!RecapJobRepository.isStageCompleted(jobEntity.completedStagesMask, currentStep)) {
+                    markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "ဇာတ်ကောင် စကားပြော Dialogue များကို စစ်ထုတ်ရွေးချယ်နေသည်...")
+                    updateProgress(0.36f, "Background Music နှင့် Noise များကို ဖယ်ရှားနေသည်...")
+                    selectedDialogue = DialogueSelector.selectSpokenDialogue(rawSegments)
+                    if (selectedDialogue.isEmpty()) {
+                        throw IllegalStateException("ဗီဒီယိုထဲတွင် ဇာတ်ကောင်စကားပြော Dialogue အစစ်အမှန် မတွေ့ရှိပါ။")
+                    }
+                    jobEntity = jobEntity.copy(segmentsJson = RecapJobRepository.encodeSegments(selectedDialogue))
+                    persistProgress(currentStep, 0.42f, "Dialogue ${selectedDialogue.size} ခု ရွေးချယ်ပြီး", completed = true)
+                    markStep(currentStep, PipelineStepStatus.COMPLETED, "စကားပြော Dialogue ${selectedDialogue.size} ခု ရွေးချယ်ပြီးပါပြီ")
+                }
+
+                // 4. မြန်မာဘာသာ ပြောင်းလဲခြင်း (Groq Everyday Spoken Burmese Unicode Localization)
                 currentStep = PipelineStepType.TRANSLATE
-                var translatedSegments = RecapJobRepository.decodeSegments(jobEntity.segmentsJson)
+                var translatedSegments = selectedDialogue
                 if (!RecapJobRepository.isStageCompleted(jobEntity.completedStagesMask, currentStep) ||
                     translatedSegments.none { it.burmeseText.isNotBlank() }
                 ) {
-                    markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "Groq ဖြင့် မြန်မာ Unicode ဘာသာပြန်နေသည်...")
-                    updateProgress(0.46f, "သဘာဝကျသော မြန်မာစကားပြောသို့ ပြောင်းလဲနေသည်...")
-                    translatedSegments = runGroqWithRotation(settings) { key ->
-                        apiClient.translateDialogueWithGroq(rawSegments, meta.durationMs, key)
+                    markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "Groq ဖြင့် သဘာဝကျသော မြန်မာ Unicode ဘာသာပြန်နေသည်...")
+                    updateProgress(0.50f, "နေ့စဉ်သုံး မြန်မာစကားပြောသို့ ပြောင်းလဲနေသည်...")
+                    translatedSegments = runGroqWithRotation(creds) { key ->
+                        apiClient.translateDialogueWithGroq(selectedDialogue, meta.durationMs, key)
                     }
                     val normalized = LanguageAndVoiceRouter.normalizeSegments(
                         translatedSegments.mapIndexed { idx, seg ->
@@ -583,13 +614,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                             seg.copy(index = idx, startMs = start, endMs = end)
                         }
                     )
+                    if (normalized.isEmpty()) {
+                        throw IllegalStateException("Groq မှ မြန်မာဘာသာပြန် စာသား ရရှိခြင်း မရှိပါ။")
+                    }
                     translatedSegments = normalized
                     jobEntity = jobEntity.copy(segmentsJson = RecapJobRepository.encodeSegments(normalized))
-                    persistProgress(currentStep, 0.54f, "မြန်မာ Unicode ဘာသာပြန်ပြီး", completed = true)
-                    markStep(currentStep, PipelineStepStatus.COMPLETED, "မြန်မာစာကြောင်း ${normalized.size} ခု အသင့်ဖြစ်ပါပြီ")
+                    persistProgress(currentStep, 0.58f, "မြန်မာ Unicode ဘာသာပြန်ပြီး", completed = true)
+                    markStep(currentStep, PipelineStepStatus.COMPLETED, "မြန်မာ Dialogue ${normalized.size} ခု အသင့်ဖြစ်ပါပြီ")
                 }
 
-                // 5. VOICEOVER (Gemini TTS — Part 2 Voice Engine)
+                // 5. မြန်မာအသံ ထုတ်လုပ်ခြင်း (Nara Mini v1 ONLY + Actual Duration Measurement & Timing Validation)
                 currentStep = PipelineStepType.VOICEOVER
                 val voicedSegments = mutableListOf<TranscriptSegment>()
                 if (RecapJobRepository.isStageCompleted(jobEntity.completedStagesMask, currentStep) &&
@@ -598,43 +632,63 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 ) {
                     voicedSegments.addAll(translatedSegments)
                 } else {
-                    markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "Gemini TTS ဖြင့် မြန်မာအသံ ဖန်တီးနေသည်...")
+                    val voicePreset = NaraVoicePreset.forGender(settings.voiceGender)
+                    markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "Nara Mini v1 (${voicePreset.displayName}) ဖြင့် မြန်မာအသံ ထုတ်လုပ်နေသည်...")
                     for (i in translatedSegments.indices) {
                         val seg = translatedSegments[i]
-                        val audioOut = File(workDir, "vo_$i.wav")
+                        val audioOut = File(workDir, "nara_vo_$i.wav")
                         var textToSpeak = seg.burmeseText.ifBlank { seg.originalText }
 
                         var outcome = voiceoverRouter.synthesizeSegment(
                             text = textToSpeak,
                             settings = settings,
+                            huggingFaceToken = creds.huggingFaceToken,
+                            baseUrlOverride = creds.naraBaseUrlOverride,
                             outputAudioFile = audioOut
                         )
                         var measuredMs = VideoProcessor.measureAudioDurationMs(audioOut.absolutePath)
-                        val nextStart = translatedSegments.getOrNull(i + 1)?.startMs ?: meta.durationMs
-                        val availableWindowMs = (nextStart - seg.startMs - 80L).coerceAtLeast(900L)
+                        if (measuredMs <= 0L) {
+                            throw IllegalStateException("Nara Mini v1 အသံဖိုင် Duration တိုင်းတာ၍ မရပါ (${audioOut.name})။")
+                        }
 
-                        if (measuredMs > (availableWindowMs * 1.18).toLong() && textToSpeak.length > 14) {
+                        val originalWindowMs = (seg.endMs - seg.startMs).coerceAtLeast(500L)
+                        val nextStart = translatedSegments.getOrNull(i + 1)?.startMs ?: meta.durationMs
+                        val maxAllowedWindowMs = minOf(originalWindowMs, (nextStart - seg.startMs - 50L).coerceAtLeast(450L))
+
+                        // Section 8 Timing Loop: Condense with Groq -> Re-synthesize with Nara Mini v1 -> Re-measure WAV
+                        var attempts = 0
+                        while (measuredMs > maxAllowedWindowMs && attempts < 2 && textToSpeak.length > 10) {
+                            attempts++
                             val condensed = runCatching {
-                                runGroqWithRotation(settings) { key ->
-                                    apiClient.condenseBurmeseSegmentForWindow(seg, availableWindowMs / 1000.0, key)
+                                runGroqWithRotation(creds) { key ->
+                                    apiClient.condenseBurmeseSegmentForWindow(seg, maxAllowedWindowMs / 1000.0, key)
                                 }
                             }.getOrNull()
-                            if (!condensed.isNullOrBlank() && condensed != textToSpeak) {
-                                textToSpeak = condensed
-                                outcome = voiceoverRouter.synthesizeSegment(
-                                    text = textToSpeak,
-                                    settings = settings,
-                                    outputAudioFile = audioOut
-                                )
-                                measuredMs = VideoProcessor.measureAudioDurationMs(audioOut.absolutePath)
-                            }
+                            if (condensed.isNullOrBlank() || condensed == textToSpeak) break
+
+                            textToSpeak = condensed
+                            outcome = voiceoverRouter.synthesizeSegment(
+                                text = textToSpeak,
+                                settings = settings,
+                                huggingFaceToken = creds.huggingFaceToken,
+                                baseUrlOverride = creds.naraBaseUrlOverride,
+                                outputAudioFile = audioOut
+                            )
+                            measuredMs = VideoProcessor.measureAudioDurationMs(audioOut.absolutePath)
                         }
+
+                        val hasTimingConflict = measuredMs > maxAllowedWindowMs
+                        val conflictMsg = if (hasTimingConflict) {
+                            "Timing Conflict: မူရင်း ${maxAllowedWindowMs}ms အတွင်း Nara Audio ${measuredMs}ms မဆံ့ပါ"
+                        } else null
 
                         voicedSegments.add(
                             seg.copy(
                                 burmeseText = textToSpeak,
                                 voiceAudioPath = audioOut.absolutePath,
                                 measuredAudioDurationMs = measuredMs,
+                                hasTimingConflict = hasTimingConflict,
+                                timingConflictReason = conflictMsg,
                                 detectedLanguage = outcome.detectedLanguage,
                                 providerUsed = outcome.providerUsed,
                                 voiceIdUsed = outcome.voiceIdUsed
@@ -642,99 +696,89 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         )
                         val stepFrac = (i + 1).toFloat() / translatedSegments.size.toFloat()
                         updateProgress(
-                            0.54f + stepFrac * 0.20f,
-                            "Gemini TTS Voiceover ${i + 1}/${translatedSegments.size}..."
+                            0.58f + stepFrac * 0.22f,
+                            "Nara Mini v1 Voiceover ${i + 1}/${translatedSegments.size} (${measuredMs}ms)..."
                         )
                     }
                     jobEntity = jobEntity.copy(
                         segmentsJson = RecapJobRepository.encodeSegments(voicedSegments),
-                        voiceoverSummary = "Gemini TTS (${settings.voiceGender.label})"
+                        voiceoverSummary = "Nara Mini v1 (${voicePreset.displayName})"
                     )
-                    persistProgress(currentStep, 0.74f, "Voiceover အသံဖိုင်များ ပြီးစီးပါပြီ", completed = true)
-                    markStep(currentStep, PipelineStepStatus.COMPLETED, "Gemini TTS အသံ ${voicedSegments.size} ခု ပြီးစီးပါပြီ")
+                    persistProgress(currentStep, 0.80f, "Nara Mini v1 အသံဖိုင်များ ပြီးစီးပါပြီ", completed = true)
+                    markStep(currentStep, PipelineStepStatus.COMPLETED, "Nara Mini v1 မြန်မာအသံ ${voicedSegments.size} ခု ထုတ်လုပ်ပြီးပါပြီ")
                 }
 
-                // 6. SYNC TIMELINE
+                // 6. စာတန်းထိုး ပြင်ဆင်ခြင်း (Subtitle & Dialogue Timeline Sync Validation)
                 currentStep = PipelineStepType.SYNC_TIMELINE
-                markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "စာတန်းနှင့် Voiceover အချိန်ကိုက် ညှိနှိုင်းနေသည်...")
-                updateProgress(0.77f, "စာတန်းနှင့် အသံ Timeline ချိန်ညှိနေသည်...")
+                markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "တကယ့် Audio Duration ဖြင့် Timeline နှင့် စာတန်း ချိန်ညှိနေသည်...")
+                updateProgress(0.86f, "Subtitle နှင့် Voiceover Timeline တိုက်စစ်နေသည်...")
                 val timelineResult = VideoProcessor.buildSyncedTimelineAudio(
                     context = context,
                     sourceVideoUri = meta.uri,
                     durationMs = meta.durationMs,
                     segments = voicedSegments,
-                    originalAudioMixLevel = overlaySnap.originalAudioMixLevel,
-                    voiceVolumeLevel = overlaySnap.voiceVolumeLevel
+                    voiceVolumeLevel = settings.voiceVolume
                 )
-                persistProgress(currentStep, 0.80f, "အချိန်ကိုက် ချိန်ညှိပြီးပါပြီ", completed = true)
-                markStep(currentStep, PipelineStepStatus.COMPLETED, "စာတန်း ${timelineResult.syncedSegments.size} ခု ချိန်ညှိပြီးပါပြီ")
-
-                // 7. RENDER MP4
-                currentStep = PipelineStepType.RENDER_VIDEO
-                val (expectedW, expectedH) = GlVideoRenderer.resolveOutputDimensions(
-                    videoMeta = meta,
-                    aspectRatioOption = overlaySnap.aspectRatioOption,
-                    qualityOption = overlaySnap.qualityOption
+                val conflictCount = timelineResult.syncedSegments.count { it.hasTimingConflict }
+                val encodedTimelineJson = RecapJobRepository.encodeSegments(timelineResult.syncedSegments)
+                jobEntity = jobEntity.copy(
+                    segmentsJson = encodedTimelineJson,
+                    timingConflictCount = conflictCount
                 )
-                val outMp4 = File(outDir, "NT_Recap_${System.currentTimeMillis()}.mp4")
-                GlVideoRenderer.renderFullLengthRecapMp4(
-                    context = context,
-                    videoMeta = meta,
-                    segments = timelineResult.syncedSegments,
-                    timelinePcm = timelineResult.pcm,
-                    subtitleConfig = overlaySnap.subtitleConfig,
-                    blurConfig = overlaySnap.blurConfig,
-                    watermarkConfig = overlaySnap.watermarkConfig,
-                    aspectRatioOption = overlaySnap.aspectRatioOption,
-                    qualityOption = overlaySnap.qualityOption,
-                    outMp4File = outMp4
-                ) { renderFrac ->
-                    updateProgress(
-                        0.80f + renderFrac * 0.16f,
-                        "${expectedW}×${expectedH} MP4 ထုတ်လုပ်နေသည် (${(renderFrac * 100).toInt()}%)..."
-                    )
-                    markStep(
-                        currentStep,
-                        PipelineStepStatus.IN_PROGRESS,
-                        "Video Frame များ Encode လုပ်နေသည် ${(renderFrac * 100).toInt()}%..."
-                    )
+                persistProgress(currentStep, 0.90f, "စာတန်းနှင့် Timeline ချိန်ညှိပြီးပါပြီ", completed = true)
+                val syncDetail = if (conflictCount > 0) {
+                    "Timeline ${timelineResult.syncedSegments.size} ခု ချိန်ညှိပြီး (Timing Conflict: $conflictCount ခု)"
+                } else {
+                    "Timeline ${timelineResult.syncedSegments.size} ခု အချိန်ကိုက် ချိန်ညှိပြီးပါပြီ"
                 }
+                markStep(currentStep, PipelineStepStatus.COMPLETED, syncDetail)
 
-                updateProgress(0.97f, "MP4 ဖိုင် အရည်အသွေး စစ်ဆေးနေသည်...")
-                val verified = VideoProcessor.verifyExportedMp4(
-                    file = outMp4,
-                    expectedWidth = expectedW,
-                    expectedHeight = expectedH,
-                    expectedMinDurationMs = meta.durationMs
-                )
+                // 7. ဗီဒီယို Render အတွက် ပြင်ဆင်ခြင်း (Part 2 Audio Pipeline Output: Pure AI Voiceover WAV, 0% Original Audio)
+                currentStep = PipelineStepType.PREPARE_RENDER
+                markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "မူရင်းအသံဖယ်ရှားပြီး AI Voiceover Audio Track ပြင်ဆင်နေသည်...")
+                updateProgress(0.95f, "Part 3 Video Render အတွက် Audio နှင့် Timeline သိမ်းဆည်းနေသည်...")
+
+                val masterVoiceoverWav = File(outDir, "NT_Recap_Voiceover_${jobId}.wav")
+                VideoProcessor.writeMonoPcmToWav(file = masterVoiceoverWav, samples = timelineResult.pcm, sampleRate = 44100)
+                val measuredMasterMs = VideoProcessor.measureAudioDurationMs(masterVoiceoverWav.absolutePath)
+
+                val timelineJsonFile = File(outDir, "NT_Recap_Timeline_${jobId}.json")
+                timelineJsonFile.writeText(encodedTimelineJson, Charsets.UTF_8)
+
+                val finalHeadline = if (conflictCount > 0) {
+                    "Audio Pipeline ပြီးစီးပါပြီ (Timing Conflict $conflictCount ခု စစ်ဆေးပါ)"
+                } else {
+                    "Audio Pipeline ပြီးစီးပါပြီ • Part 3 Render အတွက် အသင့်ဖြစ်သည်"
+                }
 
                 jobEntity = jobEntity.copy(
                     currentStageOrdinal = currentStep.ordinal,
                     completedStagesMask = RecapJobRepository.markStageCompleted(jobEntity.completedStagesMask, currentStep),
                     progressFraction = 1.0f,
-                    statusHeadline = "ပြီးစီးပါပြီ • ${verified.width}×${verified.height} • ${formatMs(verified.durationMs)}",
+                    statusHeadline = finalHeadline,
                     isRunning = false,
                     isCompleted = true,
                     errorMessage = null,
-                    segmentsJson = RecapJobRepository.encodeSegments(timelineResult.syncedSegments),
-                    outputVideoPath = outMp4.absolutePath,
-                    outputWidth = verified.width,
-                    outputHeight = verified.height,
-                    outputFileSizeBytes = verified.fileSizeBytes,
-                    outputDurationMs = verified.durationMs,
-                    voiceoverSummary = "Gemini TTS (${settings.voiceGender.label})"
+                    segmentsJson = encodedTimelineJson,
+                    preparedAudioPath = masterVoiceoverWav.absolutePath,
+                    timelineJsonPath = timelineJsonFile.absolutePath,
+                    timingConflictCount = conflictCount,
+                    outputVideoPath = null,
+                    outputWidth = meta.effectiveWidth,
+                    outputHeight = meta.effectiveHeight,
+                    outputFileSizeBytes = masterVoiceoverWav.length(),
+                    outputDurationMs = measuredMasterMs.coerceAtLeast(meta.durationMs),
+                    voiceoverSummary = "Nara Mini v1 (${NaraVoicePreset.forGender(settings.voiceGender).displayName})"
                 )
                 lastPersistedJob = jobEntity
                 jobRepo.saveJob(jobEntity)
 
-                runCatching { workDir.deleteRecursively() }
-
                 markStep(
                     currentStep,
                     PipelineStepStatus.COMPLETED,
-                    "${verified.width}×${verified.height} ${verified.codecSummary} • ${formatMs(verified.durationMs)}"
+                    "AI Voiceover WAV (${formatFileSize(masterVoiceoverWav.length())}) • မူရင်းအသံ 0% ဖယ်ရှားပြီး"
                 )
-                updateProgress(1.0f, "ပြီးစီးပါပြီ • ${verified.width}×${verified.height} MP4")
+                updateProgress(1.0f, finalHeadline)
 
                 _uiState.update {
                     it.copy(
@@ -743,16 +787,19 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         overallProgress = 1.0f,
                         exportResult = RecapExportResult(
                             jobId = jobId,
-                            outputVideoPath = outMp4.absolutePath,
-                            durationMs = verified.durationMs,
-                            fileSizeBytes = verified.fileSizeBytes,
-                            videoWidth = verified.width,
-                            videoHeight = verified.height,
-                            codecSummary = verified.codecSummary,
+                            outputVideoPath = "",
+                            preparedAudioPath = masterVoiceoverWav.absolutePath,
+                            timelineJsonPath = timelineJsonFile.absolutePath,
+                            durationMs = measuredMasterMs.coerceAtLeast(meta.durationMs),
+                            fileSizeBytes = masterVoiceoverWav.length(),
+                            videoWidth = meta.effectiveWidth,
+                            videoHeight = meta.effectiveHeight,
+                            codecSummary = "44.1kHz AI Voiceover WAV (Original Audio 100% Removed)",
                             aspectRatioOption = overlaySnap.aspectRatioOption,
                             qualityOption = overlaySnap.qualityOption,
                             segments = timelineResult.syncedSegments,
-                            voiceoverProviderSummary = "Gemini TTS"
+                            timingConflictCount = conflictCount,
+                            voiceoverProviderSummary = "Nara Mini v1 ($NARA_MINI_MODEL_ID)"
                         )
                     )
                 }
@@ -789,17 +836,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private suspend fun <T> runGroqWithRotation(
-        settings: ApiSettings,
+        creds: ResolvedBackendCredentials,
         block: suspend (String) -> T
     ): T {
-        val primary = settings.activeGroqKey()
+        val primary = creds.groqPrimaryKey
         if (primary.isBlank()) {
-            throw IllegalStateException("Groq API Key မရှိသေးပါ။ Secure Vault တွင် ထည့်သွင်းပါ။")
+            throw IllegalStateException("Groq API Key မရှိသေးပါ။ Backend Secrets (.env) သို့မဟုတ် Secure Vault တွင် ထည့်သွင်းပါ။")
         }
         return try {
             block(primary)
         } catch (primaryErr: Exception) {
-            val backup = settings.backupGroqKey()
+            val backup = creds.groqBackupKey
             if (backup.isNullOrBlank()) {
                 throw IllegalStateException("Groq ချိတ်ဆက်မှု မအောင်မြင်ပါ (${primaryErr.message})။")
             }
@@ -809,6 +856,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun downloadVideoToGallery() {
         val result = _uiState.value.exportResult ?: return
+        if (result.outputVideoPath.isBlank()) {
+            _uiState.update {
+                it.copy(userNotice = "Final MP4 Video ထုတ်လုပ်မှုကို Part 3 တွင် ဆက်လက်လုပ်ဆောင်ပါမည်။ AI Voiceover Audio အသင့်ဖြစ်နေပါပြီ။")
+            }
+            return
+        }
         if (_uiState.value.isSavingVideo) return
         viewModelScope.launch {
             _uiState.update { it.copy(isSavingVideo = true) }

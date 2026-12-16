@@ -353,7 +353,7 @@ fun StudioHomeScreen(
                     }
                 }
 
-                // Original Movie Audio Mix Card
+                // Original Movie Audio Removal Card (Part 2 Section 10: 0% original audio)
                 Card(
                     colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
@@ -373,22 +373,23 @@ fun StudioHomeScreen(
                             ) {
                                 Icon(Icons.Rounded.VolumeDown, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
                                 Text(
-                                    text = "မူရင်း ဗီဒီယိုအသံ ပါဝင်မှု",
+                                    text = "မူရင်း ဗီဒီယိုအသံ (ဖယ်ရှားထားသည်)",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = Color.White
                                 )
                             }
                             Text(
-                                text = "${(uiState.overlayConfig.originalAudioMixLevel * 100).toInt()}%",
+                                text = "0% (AI Voiceover သီးသန့်)",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = NeonCyan,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                         Slider(
-                            value = uiState.overlayConfig.originalAudioMixLevel,
+                            value = 0f,
                             onValueChange = onUpdateOriginalAudioMix,
                             valueRange = 0f..0.5f,
+                            enabled = false,
                             modifier = Modifier
                                 .height(28.dp)
                                 .testTag("original_audio_mix_slider"),
