@@ -1,6 +1,8 @@
 package com.example
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -11,10 +13,15 @@ import com.example.model.APP_BRAND_NAME
 import com.example.model.ApiSettings
 import com.example.model.AppTab
 import com.example.model.NARA_MINI_MODEL_ID
+import com.example.model.PipelineStepStatus
+import com.example.model.PipelineStepType
+import com.example.model.PipelineStepUi
 import com.example.model.ProviderDiagnosticState
 import com.example.model.RecapExportResult
+import com.example.model.RenderStage
 import com.example.model.StudioOverlayConfig
 import com.example.model.StudioToolTab
+import com.example.model.SubtitleConfig
 import com.example.model.SubtitleFontFamily
 import com.example.model.VideoAspectRatioOption
 import com.example.model.VideoQualityOption
@@ -159,13 +166,20 @@ class VoiceoverUiRobolectricTest {
         composeTestRule.waitForIdle()
         assertEquals(SubtitleFontFamily.ZAWGYI_ONE, savedSettings?.subtitleFont)
         assertEquals(VideoAspectRatioOption.ORIGINAL, savedSettings?.videoAspectRatio)
+        assertEquals(0.0f, SubtitleConfig().backgroundOpacity, 0.001f)
     }
 
     @Test
-    fun `process screen displays prepared AI voiceover audio player Part 3 ready badge and excludes Burmese Dialogue Segment UI`() {
+    fun `process screen enables single render button below step 7 when Part 2 ready and keeps download hidden until validated`() {
+        var renderClicked = false
+        val allCompletedSteps = PipelineStepType.entries.map {
+            PipelineStepUi(type = it, status = PipelineStepStatus.COMPLETED)
+        }
         val state = StudioUiState(
             overallProgress = 1.0f,
             statusHeadline = "AI Voiceover Audio Pipeline အသင့်ဖြစ်ပါပြီ (မူရင်းအသံ 0%)",
+            pipelineSteps = allCompletedSteps,
+            canRenderFinalMp4 = true,
             exportResult = RecapExportResult(
                 jobId = "job_1",
                 outputVideoPath = "",
@@ -187,6 +201,7 @@ class VoiceoverUiRobolectricTest {
                     uiState = state,
                     onCancel = {},
                     onRetry = {},
+                    onRenderFinalVideo = { renderClicked = true },
                     onDownloadVideo = {},
                     onGoToStudio = {}
                 )
@@ -194,14 +209,97 @@ class VoiceoverUiRobolectricTest {
         }
         composeTestRule.waitForIdle()
 
+        composeTestRule.onNodeWithTag("render_video_button").performScrollTo().assertIsDisplayed().assertIsEnabled()
+        composeTestRule.onNodeWithText("ဗီဒီယို ထုတ်လုပ်မည်").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("render_video_button").performClick()
+        assertTrue(renderClicked)
+
         composeTestRule.onNodeWithTag("export_provider_badge").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("timing_conflict_badge").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("prepared_audio_player").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("prepared_audio_play_pause").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("part3_ready_badge").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("download_video_button").assertDoesNotExist()
         composeTestRule.onNodeWithText("Burmese Dialogue Segment").assertDoesNotExist()
         composeTestRule.onNodeWithTag("thumbnail_headline_input").assertDoesNotExist()
         composeTestRule.onNodeWithTag("tiktok_caption_input").assertDoesNotExist()
+    }
+
+    @Test
+    fun `process screen disables render button before Part 2 finishes and shows progress or error states`() {
+        val state = StudioUiState(
+            isProcessing = false,
+            canRenderFinalMp4 = false,
+            isRenderingVideo = true,
+            renderStage = RenderStage.BURNING_SUBTITLES,
+            renderProgress = 0.65f,
+            renderHeadline = "Zawgyi-One Subtitle ထည့်သွင်းနေသည်...",
+            renderError = "သိုလှောင်မှု နေရာ မလုံလောက်ပါ"
+        )
+
+        composeTestRule.setContent {
+            NTRecapTheme {
+                ProcessExportScreen(
+                    uiState = state,
+                    onCancel = {},
+                    onRetry = {},
+                    onRenderFinalVideo = {},
+                    onDownloadVideo = {},
+                    onGoToStudio = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("render_video_button").performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("render_progress_card").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("render_error_banner").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `process screen shows preview player validation badge and download button only after validated render`() {
+        var downloadClicked = false
+        val state = StudioUiState(
+            overallProgress = 1.0f,
+            canRenderFinalMp4 = true,
+            renderStage = RenderStage.COMPLETED,
+            renderProgress = 1.0f,
+            exportResult = RecapExportResult(
+                jobId = "job_final",
+                outputVideoPath = "/tmp/final_recap_test.mp4",
+                durationMs = 18_500L,
+                fileSizeBytes = 4_200_000L,
+                videoWidth = 1080,
+                videoHeight = 1920,
+                codecSummary = "H.264 / AAC MP4",
+                subtitleFontUsed = SubtitleFontFamily.ZAWGYI_ONE.label,
+                isValidated = true,
+                validationSummary = "Video + AI Audio (မူရင်းအသံ 0%) • Frame & Audio စစ်ဆေးပြီး",
+                voiceoverProviderSummary = "Nara Mini v1 ($NARA_MINI_MODEL_ID)"
+            )
+        )
+
+        composeTestRule.setContent {
+            NTRecapTheme {
+                ProcessExportScreen(
+                    uiState = state,
+                    onCancel = {},
+                    onRetry = {},
+                    onRenderFinalVideo = {},
+                    onDownloadVideo = { downloadClicked = true },
+                    onGoToStudio = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("export_provider_badge").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("mp4_validation_badge").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("export_preview_play_pause").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("download_video_button").performScrollTo().assertIsDisplayed().performClick()
+        assertTrue(downloadClicked)
+        composeTestRule.onNodeWithTag("part3_ready_badge").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Burmese Dialogue Segment").assertDoesNotExist()
     }
 
     @Test

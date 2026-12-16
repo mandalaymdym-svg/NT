@@ -197,6 +197,7 @@ class MainActivity : ComponentActivity() {
                                 uiState = uiState,
                                 onCancel = studioViewModel::cancelPipeline,
                                 onRetry = studioViewModel::retryFailedPipeline,
+                                onRenderFinalVideo = studioViewModel::renderFinalRecapVideo,
                                 onDownloadVideo = studioViewModel::downloadVideoToGallery,
                                 onGoToStudio = { navigateToTab(AppTab.STUDIO) }
                             )

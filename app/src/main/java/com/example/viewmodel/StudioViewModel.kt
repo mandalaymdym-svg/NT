@@ -12,6 +12,9 @@ import com.example.data.RecapJobRepository
 import com.example.data.ResolvedBackendCredentials
 import com.example.data.SettingsRepository
 import com.example.data.StudioDatabase
+import androidx.core.content.res.ResourcesCompat
+import com.example.R
+import com.example.media.GlVideoRenderer
 import com.example.media.VideoProcessor
 import com.example.model.APP_BRAND_NAME
 import com.example.model.ApiSettings
@@ -23,17 +26,21 @@ import com.example.model.PipelineStepType
 import com.example.model.PipelineStepUi
 import com.example.model.ProviderDiagnosticState
 import com.example.model.RecapExportResult
+import com.example.model.RenderStage
 import com.example.model.StudioOverlayConfig
 import com.example.model.StudioToolTab
 import com.example.model.SubtitleConfig
+import com.example.model.SubtitleFontFamily
 import com.example.model.TranscriptSegment
 import com.example.model.VideoAspectRatioOption
 import com.example.model.VideoMeta
 import com.example.model.VideoQualityOption
 import com.example.model.WatermarkConfig
 import com.example.network.RecapApiClient
+import com.example.subtitle.SubtitleCueGenerator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -42,6 +49,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.util.Locale
 import java.util.UUID
@@ -60,6 +68,12 @@ data class StudioUiState(
     val statusHeadline: String = "လုပ်ငန်းစဉ် စတင်ရန် အသင့်ဖြစ်နေပါပြီ",
     val pipelineSteps: List<PipelineStepUi> = PipelineStepType.entries.map { PipelineStepUi(it) },
     val pipelineError: String? = null,
+    val canRenderFinalMp4: Boolean = false,
+    val isRenderingVideo: Boolean = false,
+    val renderProgress: Float = 0f,
+    val renderStage: RenderStage = RenderStage.IDLE,
+    val renderHeadline: String = "",
+    val renderError: String? = null,
     val exportResult: RecapExportResult? = null,
     val isSavingVideo: Boolean = false,
     val userNotice: String? = null
@@ -133,7 +147,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             .getOrDefault(VideoQualityOption.FHD_1080P)
 
         val hasPreparedAudio = preparedWavFile != null && preparedWavFile.exists()
-        val hasExportedVideo = outVideoFile != null && outVideoFile.exists()
+        val hasExportedVideo = outVideoFile != null && outVideoFile.exists() && job.isValidated
+        val fontFamily = _uiState.value.overlayConfig.subtitleConfig.fontFamily
+        val restoredCues = runCatching {
+            SubtitleCueGenerator.generateCues(segments, fontFamily, aspect, requireVoiceAudio = false)
+        }.getOrDefault(emptyList())
 
         val restoredExport = if (job.isCompleted && (hasExportedVideo || hasPreparedAudio)) {
             RecapExportResult(
@@ -155,7 +173,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 aspectRatioOption = aspect,
                 qualityOption = quality,
                 segments = segments,
+                subtitleCues = restoredCues,
+                subtitleFontUsed = fontFamily.label,
                 timingConflictCount = job.timingConflictCount,
+                isValidated = job.isValidated && hasExportedVideo,
+                validationSummary = job.validationSummary,
                 voiceoverProviderSummary = job.voiceoverSummary.ifBlank { "Nara Mini v1 ($NARA_MINI_MODEL_ID)" },
                 savedVideoUri = job.savedVideoUri
             )
@@ -165,6 +187,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             val stepLabel = PipelineStepType.entries.getOrNull(job.currentStageOrdinal)?.label ?: "လုပ်ငန်းစဉ်"
             "$stepLabel အဆင့် မပြီးဆုံးမီ အက်ပ်ပိတ်သွားပါသည်။ ဆက်လက်လုပ်ဆောင်ရန် ထပ်မံကြိုးစားပါ။"
         } else job.errorMessage
+
+        val prepareRenderDone = RecapJobRepository.isStageCompleted(job.completedStagesMask, PipelineStepType.PREPARE_RENDER)
+        val canRender = prepareRenderDone && hasPreparedAudio && !job.isRunning
 
         _uiState.update { state ->
             state.copy(
@@ -176,6 +201,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     if (job.isRunning) job.copy(isRunning = false, errorMessage = recoveredError) else job
                 ),
                 pipelineError = recoveredError,
+                canRenderFinalMp4 = canRender,
+                isRenderingVideo = false,
+                renderProgress = if (hasExportedVideo) 1f else 0f,
+                renderStage = if (hasExportedVideo) RenderStage.COMPLETED else RenderStage.IDLE,
+                renderHeadline = if (hasExportedVideo) job.validationSummary else "",
+                renderError = null,
                 exportResult = restoredExport
             )
         }
@@ -742,13 +773,22 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 VideoProcessor.writeMonoPcmToWav(file = masterVoiceoverWav, samples = timelineResult.pcm, sampleRate = 44100)
                 val measuredMasterMs = VideoProcessor.measureAudioDurationMs(masterVoiceoverWav.absolutePath)
 
+                val generatedCues = SubtitleCueGenerator.generateCues(
+                    segments = timelineResult.syncedSegments,
+                    fontFamily = overlaySnap.subtitleConfig.fontFamily,
+                    aspectRatioOption = overlaySnap.aspectRatioOption,
+                    requireVoiceAudio = true
+                )
+                val srtFile = File(outDir, "NT_Recap_Subtitles_${jobId}.srt")
+                srtFile.writeText(SubtitleCueGenerator.toSrtContent(generatedCues), Charsets.UTF_8)
+
                 val timelineJsonFile = File(outDir, "NT_Recap_Timeline_${jobId}.json")
                 timelineJsonFile.writeText(encodedTimelineJson, Charsets.UTF_8)
 
                 val finalHeadline = if (conflictCount > 0) {
-                    "Audio Pipeline ပြီးစီးပါပြီ (Timing Conflict $conflictCount ခု စစ်ဆေးပါ)"
+                    "Audio နှင့် ${overlaySnap.subtitleConfig.fontFamily.label} Subtitle အဆင်သင့်ဖြစ်ပါပြီ (Timing Conflict $conflictCount ခု)"
                 } else {
-                    "Audio Pipeline ပြီးစီးပါပြီ • Part 3 Render အတွက် အသင့်ဖြစ်သည်"
+                    "Audio နှင့် ${overlaySnap.subtitleConfig.fontFamily.label} Subtitle အသင့်ဖြစ်ပါပြီ • ဗီဒီယို ထုတ်လုပ်နိုင်ပါပြီ"
                 }
 
                 jobEntity = jobEntity.copy(
@@ -768,6 +808,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     outputHeight = meta.effectiveHeight,
                     outputFileSizeBytes = masterVoiceoverWav.length(),
                     outputDurationMs = measuredMasterMs.coerceAtLeast(meta.durationMs),
+                    isValidated = false,
+                    validationSummary = "",
                     voiceoverSummary = "Nara Mini v1 (${NaraVoicePreset.forGender(settings.voiceGender).displayName})"
                 )
                 lastPersistedJob = jobEntity
@@ -776,7 +818,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 markStep(
                     currentStep,
                     PipelineStepStatus.COMPLETED,
-                    "AI Voiceover WAV (${formatFileSize(masterVoiceoverWav.length())}) • မူရင်းအသံ 0% ဖယ်ရှားပြီး"
+                    "AI Voiceover WAV (${formatFileSize(masterVoiceoverWav.length())}) • ${generatedCues.size} Subtitles (${overlaySnap.subtitleConfig.fontFamily.label})"
                 )
                 updateProgress(1.0f, finalHeadline)
 
@@ -784,6 +826,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     it.copy(
                         isProcessing = false,
                         hasRecoverableJob = true,
+                        canRenderFinalMp4 = true,
+                        isRenderingVideo = false,
+                        renderProgress = 0f,
+                        renderStage = RenderStage.IDLE,
+                        renderError = null,
                         overallProgress = 1.0f,
                         exportResult = RecapExportResult(
                             jobId = jobId,
@@ -798,7 +845,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                             aspectRatioOption = overlaySnap.aspectRatioOption,
                             qualityOption = overlaySnap.qualityOption,
                             segments = timelineResult.syncedSegments,
+                            subtitleCues = generatedCues,
+                            subtitleFontUsed = overlaySnap.subtitleConfig.fontFamily.label,
                             timingConflictCount = conflictCount,
+                            isValidated = false,
                             voiceoverProviderSummary = "Nara Mini v1 ($NARA_MINI_MODEL_ID)"
                         )
                     )
@@ -826,9 +876,244 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 _uiState.update {
                     it.copy(
                         isProcessing = false,
+                        canRenderFinalMp4 = false,
                         hasRecoverableJob = true,
                         pipelineError = msg,
                         statusHeadline = "${currentStep.label} အဆင့်တွင် အမှားဖြစ်ပွားသည်"
+                    )
+                }
+            }
+        }
+    }
+
+    fun renderFinalRecapVideo() {
+        val state = _uiState.value
+        if (state.isProcessing || state.isRenderingVideo) return
+        val currentExport = state.exportResult
+        val persistedJob = lastPersistedJob
+        val context = getApplication<Application>()
+
+        val meta = state.videoMeta ?: persistedJob?.let {
+            VideoMeta(
+                uri = Uri.parse(it.videoUriString),
+                displayName = it.videoDisplayName,
+                durationMs = it.videoDurationMs,
+                width = it.videoWidth,
+                height = it.videoHeight,
+                rotation = it.videoRotation
+            )
+        }
+        if (meta == null) {
+            _uiState.update { it.copy(renderError = "မူရင်း ဗီဒီယိုဖိုင် မတွေ့ရှိပါ။ Studio မှ ဗီဒီယို ပြန်ရွေးချယ်ပါ။") }
+            return
+        }
+
+        val jobId = currentExport?.jobId?.ifBlank { null } ?: persistedJob?.jobId ?: "render_${System.currentTimeMillis()}"
+        val preparedWavPath = currentExport?.preparedAudioPath?.ifBlank { null } ?: persistedJob?.preparedAudioPath.orEmpty()
+        val segments = currentExport?.segments?.takeIf { it.isNotEmpty() }
+            ?: persistedJob?.segmentsJson?.let { RecapJobRepository.decodeSegments(it) }
+            ?: emptyList()
+
+        if (preparedWavPath.isBlank() || !File(preparedWavPath).exists()) {
+            _uiState.update { it.copy(renderError = "AI Voiceover Audio ဖိုင် မတွေ့ရှိပါ။ အဆင့် ၇ ဆင့် လုပ်ငန်းစဉ်ကို ပြန်လည်စတင်ပါ။") }
+            return
+        }
+        if (segments.isEmpty()) {
+            _uiState.update { it.copy(renderError = "Dialogue နှင့် Voiceover Timeline ဒေတာ မတွေ့ရှိပါ။") }
+            return
+        }
+
+        val overlaySnap = state.overlayConfig
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isRenderingVideo = true,
+                    renderStage = RenderStage.STARTING,
+                    renderProgress = 0.02f,
+                    renderHeadline = RenderStage.STARTING.label,
+                    renderError = null
+                )
+            }
+
+            val outDir = File(context.filesDir, "exports").apply { mkdirs() }
+            val workDir = File(context.filesDir, "job_work_$jobId")
+            val safeSlug = meta.displayName.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9_-]"), "_").take(28).ifBlank { "Video" }
+            val outMp4File = File(outDir, "NT_Recap_${safeSlug}_${System.currentTimeMillis()}.mp4")
+
+            try {
+                // Verify storage space before encoding
+                val minRequiredBytes = maxOf(24L * 1024L * 1024L, meta.fileSizeBytes * 2L)
+                val availableBytes = VideoProcessor.checkAvailableStorageBytes(outDir)
+                if (availableBytes < minRequiredBytes) {
+                    val freeMb = availableBytes / (1024L * 1024L)
+                    throw IllegalStateException("Storage နေရာ မလုံလောက်ပါ (${freeMb} MB သာ ကျန်ရှိပါသည်)။")
+                }
+
+                // Verify bundled font exists (never hide missing Zawgyi-One font)
+                val fontRes = when (overlaySnap.subtitleConfig.fontFamily) {
+                    SubtitleFontFamily.ZAWGYI_ONE -> R.font.zawgyi_one
+                    SubtitleFontFamily.NOTO_SANS_MYANMAR -> R.font.noto_sans_myanmar
+                    SubtitleFontFamily.PADAUK -> R.font.padauk
+                }
+                ResourcesCompat.getFont(context, fontRes)
+                    ?: throw IllegalStateException("${overlaySnap.subtitleConfig.fontFamily.label} Font ဖိုင် မတွေ့ရှိပါ။")
+
+                // Generate and validate non-overlapping subtitle cues strictly from Part 2 Voiceover timeline
+                val subtitleCues = SubtitleCueGenerator.generateCues(
+                    segments = segments,
+                    fontFamily = overlaySnap.subtitleConfig.fontFamily,
+                    aspectRatioOption = overlaySnap.aspectRatioOption,
+                    requireVoiceAudio = true
+                )
+
+                // Verify each segment audio file exists
+                for (cue in subtitleCues) {
+                    val segFile = File(cue.voiceAudioPath)
+                    if (!segFile.exists() || segFile.length() <= 44L) {
+                        throw IllegalStateException("Voiceover Segment ဖိုင် မတွေ့ရှိပါ (${cue.dialogueId})။")
+                    }
+                }
+
+                // Decode pure AI Voiceover WAV (0% original audio) and confirm non-silent voiceover energy
+                val voicePcm = VideoProcessor.decodeWavFileToMonoPcm(File(preparedWavPath), targetSampleRate = 44100)
+                    ?: throw IllegalStateException("AI Voiceover Audio ဖိုင်ကို ဖတ်ရှု၍ မရပါ။")
+                if (!VideoProcessor.hasVoiceoverEnergy(voicePcm)) {
+                    throw IllegalStateException("AI Voiceover Audio ထဲတွင် အသံဒေတာ မပါဝင်ပါ (Silent Audio)။")
+                }
+
+                val (expectedW, expectedH) = GlVideoRenderer.resolveOutputDimensions(
+                    meta,
+                    overlaySnap.aspectRatioOption,
+                    overlaySnap.qualityOption
+                )
+
+                withTimeout(15 * 60 * 1000L) {
+                    GlVideoRenderer.renderFullLengthRecapMp4(
+                        context = context,
+                        videoMeta = meta,
+                        subtitleCues = subtitleCues,
+                        timelinePcm = voicePcm,
+                        subtitleConfig = overlaySnap.subtitleConfig,
+                        blurConfig = overlaySnap.blurConfig,
+                        watermarkConfig = overlaySnap.watermarkConfig,
+                        aspectRatioOption = overlaySnap.aspectRatioOption,
+                        qualityOption = overlaySnap.qualityOption,
+                        outMp4File = outMp4File
+                    ) { stage, prog, msg ->
+                        _uiState.update {
+                            it.copy(
+                                renderStage = stage,
+                                renderProgress = prog.coerceIn(0f, 0.99f),
+                                renderHeadline = msg
+                            )
+                        }
+                    }
+                }
+
+                // Final MP4 Validation (Video stream, single AI Audio stream, non-silent audio, resolution, duration, readable frame)
+                _uiState.update {
+                    it.copy(
+                        renderStage = RenderStage.VALIDATING,
+                        renderProgress = 0.96f,
+                        renderHeadline = "Final MP4 Video နှင့် Audio Stream များ စစ်ဆေးနေသည်..."
+                    )
+                }
+
+                val verified = VideoProcessor.verifyExportedMp4(
+                    file = outMp4File,
+                    expectedWidth = expectedW,
+                    expectedHeight = expectedH,
+                    expectedMinDurationMs = maxOf(800L, meta.durationMs),
+                    expectNonSilentAudio = true
+                )
+
+                val validationMsg = "Validation Passed • ${verified.width}×${verified.height} ${verified.codecSummary} • ${overlaySnap.subtitleConfig.fontFamily.label} Subtitle • မူရင်းအသံ 0%"
+                val conflictCount = segments.count { it.hasTimingConflict }
+
+                // Safe temp file cleanup only AFTER successful MP4 validation
+                runCatching {
+                    if (workDir.exists()) workDir.deleteRecursively()
+                }
+
+                val updatedJob = (lastPersistedJob ?: RecapJobEntity(
+                    jobId = jobId,
+                    projectTitle = meta.displayName.substringBeforeLast('.'),
+                    videoUriString = meta.uri.toString(),
+                    videoDisplayName = meta.displayName,
+                    videoDurationMs = meta.durationMs,
+                    videoWidth = meta.width,
+                    videoHeight = meta.height,
+                    videoRotation = meta.rotation
+                )).copy(
+                    outputVideoPath = outMp4File.absolutePath,
+                    outputWidth = verified.width,
+                    outputHeight = verified.height,
+                    outputFileSizeBytes = verified.fileSizeBytes,
+                    outputDurationMs = verified.durationMs,
+                    aspectRatioName = overlaySnap.aspectRatioOption.name,
+                    qualityName = overlaySnap.qualityOption.name,
+                    isValidated = true,
+                    validationSummary = validationMsg,
+                    statusHeadline = "Final MP4 ထုတ်လုပ်ပြီးစီးပါပြီ (${verified.width}×${verified.height})"
+                )
+                lastPersistedJob = updatedJob
+                runCatching { jobRepo.saveJob(updatedJob) }
+
+                _uiState.update {
+                    it.copy(
+                        isRenderingVideo = false,
+                        renderStage = RenderStage.COMPLETED,
+                        renderProgress = 1.0f,
+                        renderHeadline = RenderStage.COMPLETED.label,
+                        renderError = null,
+                        statusHeadline = updatedJob.statusHeadline,
+                        exportResult = RecapExportResult(
+                            jobId = jobId,
+                            outputVideoPath = outMp4File.absolutePath,
+                            preparedAudioPath = preparedWavPath,
+                            timelineJsonPath = updatedJob.timelineJsonPath.orEmpty(),
+                            durationMs = verified.durationMs,
+                            fileSizeBytes = verified.fileSizeBytes,
+                            videoWidth = verified.width,
+                            videoHeight = verified.height,
+                            codecSummary = verified.codecSummary,
+                            aspectRatioOption = overlaySnap.aspectRatioOption,
+                            qualityOption = overlaySnap.qualityOption,
+                            segments = segments,
+                            subtitleCues = subtitleCues,
+                            subtitleFontUsed = overlaySnap.subtitleConfig.fontFamily.label,
+                            timingConflictCount = conflictCount,
+                            isValidated = true,
+                            validationSummary = validationMsg,
+                            voiceoverProviderSummary = updatedJob.voiceoverSummary,
+                            savedVideoUri = null
+                        ),
+                        userNotice = "Final MP4 ထုတ်လုပ်ပြီး Preview ကြည့်ရှုနိုင်ပါပြီ"
+                    )
+                }
+            } catch (te: TimeoutCancellationException) {
+                runCatching { if (outMp4File.exists()) outMp4File.delete() }
+                val msg = "ဗီဒီယို Render အချိန် ကျော်လွန်သွားပါသည် (Render Timeout)။ ထပ်မံကြိုးစားပါ။"
+                _uiState.update {
+                    it.copy(
+                        isRenderingVideo = false,
+                        renderStage = RenderStage.FAILED,
+                        renderError = msg,
+                        renderHeadline = RenderStage.FAILED.label
+                    )
+                }
+            } catch (ce: CancellationException) {
+                runCatching { if (outMp4File.exists()) outMp4File.delete() }
+                throw ce
+            } catch (e: Exception) {
+                runCatching { if (outMp4File.exists()) outMp4File.delete() }
+                val msg = e.message ?: "ဗီဒီယို Render လုပ်ဆောင်ရာတွင် အမှားဖြစ်ပွားပါသည်။"
+                _uiState.update {
+                    it.copy(
+                        isRenderingVideo = false,
+                        renderStage = RenderStage.FAILED,
+                        renderError = msg,
+                        renderHeadline = RenderStage.FAILED.label
                     )
                 }
             }
@@ -856,9 +1141,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun downloadVideoToGallery() {
         val result = _uiState.value.exportResult ?: return
-        if (result.outputVideoPath.isBlank()) {
+        if (result.outputVideoPath.isBlank() || !result.isValidated) {
             _uiState.update {
-                it.copy(userNotice = "Final MP4 Video ထုတ်လုပ်မှုကို Part 3 တွင် ဆက်လက်လုပ်ဆောင်ပါမည်။ AI Voiceover Audio အသင့်ဖြစ်နေပါပြီ။")
+                it.copy(userNotice = "Final MP4 ကို ဦးစွာ “ဗီဒီယို ထုတ်လုပ်မည်” ဖြင့် Render နှင့် Validate လုပ်ပေးပါ။")
+            }
+            return
+        }
+        val mp4File = File(result.outputVideoPath)
+        if (!mp4File.exists() || mp4File.length() < 2048L) {
+            _uiState.update {
+                it.copy(userNotice = "MP4 ဖိုင် မတွေ့ရှိပါ သို့မဟုတ် ပျက်စီးနေပါသည်။ ကျေးဇူးပြု၍ ပြန်လည် Render လုပ်ပါ။")
             }
             return
         }
@@ -866,9 +1158,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             _uiState.update { it.copy(isSavingVideo = true) }
             runCatching {
-                val file = File(result.outputVideoPath)
-                val name = "NT_Recap_${System.currentTimeMillis()}.mp4"
-                VideoProcessor.saveVideoToGallery(getApplication(), file, name)
+                val safeTitle = (_uiState.value.videoMeta?.displayName ?: "NT_Recap")
+                    .substringBeforeLast('.')
+                    .replace(Regex("[^A-Za-z0-9_-]"), "_")
+                    .take(24)
+                    .ifBlank { "NT_Recap" }
+                val name = "NT_Recap_${safeTitle}_${System.currentTimeMillis()}.mp4"
+                VideoProcessor.saveVideoToGallery(getApplication(), mp4File, name)
             }.onSuccess { savedUri ->
                 lastPersistedJob?.let { job ->
                     val updated = job.copy(savedVideoUri = savedUri)
@@ -879,14 +1175,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     it.copy(
                         isSavingVideo = false,
                         exportResult = it.exportResult?.copy(savedVideoUri = savedUri),
-                        userNotice = "Gallery ထဲသို့ ${result.videoWidth}×${result.videoHeight} MP4 သိမ်းဆည်းပြီးပါပြီ"
+                        userNotice = "Gallery (Movies/NT Recap) ထဲသို့ ${result.videoWidth}×${result.videoHeight} MP4 သိမ်းဆည်းပြီးပါပြီ"
                     )
                 }
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(
                         isSavingVideo = false,
-                        userNotice = "MP4 သိမ်းဆည်း၍ မရပါ - ${err.message}"
+                        userNotice = "MP4 Download မအောင်မြင်ပါ - ${err.message}"
                     )
                 }
             }

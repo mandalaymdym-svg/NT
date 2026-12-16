@@ -30,15 +30,17 @@ import android.view.Surface
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
 import com.example.model.BlurOverlayConfig
+import com.example.model.RenderStage
 import com.example.model.SubtitleConfig
+import com.example.model.SubtitleCue
 import com.example.model.SubtitleFontFamily
 import com.example.model.SubtitleTextAlign
-import com.example.model.TranscriptSegment
 import com.example.model.VideoAspectRatioOption
 import com.example.model.VideoMeta
 import com.example.model.VideoQualityOption
 import com.example.model.WatermarkConfig
 import com.example.model.WatermarkFontWeight
+import com.example.subtitle.SubtitleCueGenerator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -100,7 +102,7 @@ object GlVideoRenderer {
     suspend fun renderFullLengthRecapMp4(
         context: Context,
         videoMeta: VideoMeta,
-        segments: List<TranscriptSegment>,
+        subtitleCues: List<SubtitleCue>,
         timelinePcm: ShortArray,
         subtitleConfig: SubtitleConfig,
         blurConfig: BlurOverlayConfig,
@@ -108,22 +110,35 @@ object GlVideoRenderer {
         aspectRatioOption: VideoAspectRatioOption,
         qualityOption: VideoQualityOption,
         outMp4File: File,
-        onProgress: (Float) -> Unit
+        onStageProgress: (RenderStage, Float, String) -> Unit
     ) = withContext(Dispatchers.IO) {
         val cacheDir = outMp4File.parentFile ?: context.cacheDir
         val tempAudioM4a = File(cacheDir, "tmp_audio_${System.currentTimeMillis()}.m4a")
         val tempVideoMp4 = File(cacheDir, "tmp_video_${System.currentTimeMillis()}.mp4")
         val (outW, outH) = resolveOutputDimensions(videoMeta, aspectRatioOption, qualityOption)
 
+        val audioDurationMs = (timelinePcm.size.toLong() * 1000L) / AUDIO_SAMPLE_RATE.toLong()
+        val maxCueEndMs = subtitleCues.maxOfOrNull { it.endTimeMs } ?: 0L
+        val targetDurationMs = max(max(1000L, videoMeta.durationMs), max(audioDurationMs, maxCueEndMs))
+        val targetSamples = ((targetDurationMs * AUDIO_SAMPLE_RATE) / 1000L).toInt().coerceAtLeast(AUDIO_SAMPLE_RATE)
+        val alignedPcm = if (timelinePcm.size >= targetSamples) {
+            timelinePcm
+        } else {
+            ShortArray(targetSamples).also { System.arraycopy(timelinePcm, 0, it, 0, timelinePcm.size) }
+        }
+
         try {
-            onProgress(0.05f)
-            encodePcmToM4a(timelinePcm, tempAudioM4a)
-            onProgress(0.14f)
+            onStageProgress(RenderStage.STARTING, 0.04f, "Render ပြင်ဆင်မှု စတင်နေသည် (${outW}×${outH})...")
+
+            onStageProgress(RenderStage.MERGING_VOICEOVER, 0.10f, "Nara Mini v1 Voiceover Audio track ပေါင်းစည်းနေသည်...")
+            encodePcmToM4a(alignedPcm, tempAudioM4a)
+            onStageProgress(RenderStage.VIDEO_PROCESSING, 0.18f, "မူရင်း Video Stream စစ်ဆေးဖတ်ယူနေသည်...")
 
             encodeVideoWithOverlays(
                 context = context,
                 videoMeta = videoMeta,
-                segments = segments,
+                targetDurationMs = targetDurationMs,
+                subtitleCues = subtitleCues,
                 subtitleConfig = subtitleConfig,
                 blurConfig = blurConfig,
                 watermarkConfig = watermarkConfig,
@@ -132,12 +147,22 @@ object GlVideoRenderer {
                 videoBitrate = qualityOption.bitrateBps,
                 outVideoOnlyMp4 = tempVideoMp4
             ) { videoProgress ->
-                onProgress(0.14f + videoProgress * 0.78f)
+                val stage = if (subtitleConfig.enabled && subtitleCues.isNotEmpty()) {
+                    RenderStage.BURNING_SUBTITLES
+                } else {
+                    RenderStage.VIDEO_PROCESSING
+                }
+                val label = if (stage == RenderStage.BURNING_SUBTITLES) {
+                    "${subtitleConfig.fontFamily.label} Subtitle ထည့်သွင်းနေသည် (${(videoProgress * 100).toInt()}%)..."
+                } else {
+                    "Video Frame များ ပြုပြင်နေသည် (${(videoProgress * 100).toInt()}%)..."
+                }
+                onStageProgress(stage, 0.18f + videoProgress * 0.68f, label)
             }
 
-            onProgress(0.94f)
+            onStageProgress(RenderStage.MP4_ENCODING, 0.89f, "AI Voiceover နှင့် Subtitle Video ကို MP4 အဖြစ် Encode လုပ်နေသည်...")
             muxVideoAndAudio(tempVideoMp4, tempAudioM4a, outMp4File)
-            onProgress(1.0f)
+            onStageProgress(RenderStage.VALIDATING, 0.95f, "ထုတ်လုပ်ပြီး MP4 ဖိုင်ကို Validation စစ်ဆေးနေသည်...")
         } finally {
             runCatching { tempAudioM4a.delete() }
             runCatching { tempVideoMp4.delete() }
@@ -231,7 +256,8 @@ object GlVideoRenderer {
     private fun encodeVideoWithOverlays(
         context: Context,
         videoMeta: VideoMeta,
-        segments: List<TranscriptSegment>,
+        targetDurationMs: Long,
+        subtitleCues: List<SubtitleCue>,
         subtitleConfig: SubtitleConfig,
         blurConfig: BlurOverlayConfig,
         watermarkConfig: WatermarkConfig,
@@ -241,7 +267,7 @@ object GlVideoRenderer {
         outVideoOnlyMp4: File,
         onProgress: (Float) -> Unit
     ) {
-        val totalDurationMs = max(1000L, videoMeta.durationMs)
+        val totalDurationMs = max(1000L, targetDurationMs)
         val totalFrames = max(30L, (totalDurationMs * FPS) / 1000L)
         val targetAspect = outWidth.toFloat() / outHeight.toFloat()
 
@@ -312,13 +338,15 @@ object GlVideoRenderer {
         val glProgram = YuvRecapGlProgram()
 
         val subtitleFontRes = when (subtitleConfig.fontFamily) {
-            SubtitleFontFamily.ZAWGYI_ONE -> R.font.padauk
+            SubtitleFontFamily.ZAWGYI_ONE -> R.font.zawgyi_one
             SubtitleFontFamily.NOTO_SANS_MYANMAR -> R.font.noto_sans_myanmar
             SubtitleFontFamily.PADAUK -> R.font.padauk
         }
         val subtitleTypeface = runCatching {
             ResourcesCompat.getFont(context, subtitleFontRes)
-        }.getOrNull() ?: Typeface.DEFAULT
+        }.getOrNull() ?: throw IllegalStateException(
+            "${subtitleConfig.fontFamily.label} Font ဖိုင် မတွေ့ရှိပါ — Subtitle Rendering လုပ်၍မရပါ။"
+        )
         val watermarkTypeface = runCatching {
             ResourcesCompat.getFont(context, R.font.noto_sans_myanmar)
         }.getOrNull() ?: Typeface.DEFAULT
@@ -438,7 +466,7 @@ object GlVideoRenderer {
                 }
 
                 val activeSub = if (subtitleConfig.enabled) {
-                    segments.firstOrNull { currentMs in it.startMs..it.endMs }?.burmeseText.orEmpty()
+                    subtitleCues.firstOrNull { currentMs in it.startTimeMs..it.endTimeMs }?.displaySubtitleText.orEmpty()
                 } else ""
 
                 if (activeSub != lastRenderedSub) {
@@ -758,9 +786,9 @@ object GlVideoRenderer {
             canvas.drawText(watermarkConfig.text, wx, wy, wmPaint)
         }
 
-        // 2. Timed Burmese Subtitle Overlay (strictly Unicode text)
+        // 2. Timed Myanmar Subtitle Overlay (Zawgyi-One encoded only when ZAWGYI_ONE is selected)
         if (subtitleConfig.enabled && subtitleText.isNotBlank()) {
-            val scaleFactor = shortSide / 340f
+            val metrics = SubtitleCueGenerator.computeResponsiveMetrics(outWidth, outHeight, subtitleConfig)
             val weightStyle = if (subtitleConfig.isBold) Typeface.BOLD else Typeface.NORMAL
             val layoutAlign = when (subtitleConfig.textAlignment) {
                 SubtitleTextAlign.LEFT -> Layout.Alignment.ALIGN_NORMAL
@@ -770,21 +798,21 @@ object GlVideoRenderer {
 
             val fillPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = subtitleConfig.textColorArgb
-                textSize = subtitleConfig.fontSizeSp * scaleFactor
+                textSize = metrics.fontSizePx
                 typeface = Typeface.create(subtitleTypeface, weightStyle)
                 if (subtitleConfig.shadowEnabled) {
-                    setShadowLayer(10f, 0f, 4f, Color.argb(210, 0, 0, 0))
+                    setShadowLayer(8f, 0f, 3f, Color.argb(200, 0, 0, 0))
                 }
             }
             val strokePaint = TextPaint(fillPaint).apply {
                 style = Paint.Style.STROKE
-                strokeWidth = subtitleConfig.outlineThickness * 2.6f
+                strokeWidth = metrics.strokeWidthPx * 1.9f
                 strokeJoin = Paint.Join.ROUND
                 color = subtitleConfig.outlineColorArgb
                 clearShadowLayer()
             }
 
-            val boxWidth = (outWidth * subtitleConfig.maxWidthFraction.coerceIn(0.45f, 0.94f)).toInt()
+            val boxWidth = metrics.boxWidthPx
             val fillLayout = StaticLayout.Builder.obtain(
                 subtitleText, 0, subtitleText.length, fillPaint, boxWidth
             ).setAlignment(layoutAlign)
@@ -797,12 +825,15 @@ object GlVideoRenderer {
                 .setLineSpacing(0f, subtitleConfig.lineSpacingMultiplier.coerceIn(1.0f, 1.6f))
                 .build()
 
-            val drawX = ((outWidth * subtitleConfig.horizontalPosition) - boxWidth / 2f)
-                .coerceIn(20f, (outWidth - boxWidth - 20).toFloat())
-            val drawY = (outHeight * subtitleConfig.verticalPosition - fillLayout.height / 2f)
-                .coerceIn(36f, (outHeight - fillLayout.height - 36).toFloat())
+            val maxDrawX = max(metrics.safeMarginXPx, outWidth - boxWidth - metrics.safeMarginXPx)
+            val maxDrawY = max(metrics.safeMarginYPx, outHeight - fillLayout.height - metrics.safeMarginYPx)
+            val drawX = ((outWidth * metrics.normalizedHorizontalPos) - boxWidth / 2f)
+                .coerceIn(metrics.safeMarginXPx, maxDrawX)
+            val drawY = (outHeight * metrics.normalizedVerticalPos - fillLayout.height / 2f)
+                .coerceIn(metrics.safeMarginYPx, maxDrawY)
 
-            if (subtitleConfig.backgroundOpacity > 0.01f) {
+            // Background stays transparent by default (no solid black rectangle unless explicitly raised)
+            if (subtitleConfig.backgroundOpacity > 0.02f) {
                 var minLineLeft = boxWidth.toFloat()
                 var maxLineRight = 0f
                 for (line in 0 until fillLayout.lineCount) {
@@ -810,13 +841,13 @@ object GlVideoRenderer {
                     maxLineRight = max(maxLineRight, fillLayout.getLineRight(line))
                 }
                 if (maxLineRight > minLineLeft) {
-                    val padH = 22f
-                    val padV = 14f
+                    val padH = 18f
+                    val padV = 10f
                     val bgRect = RectF(
-                        drawX + minLineLeft - padH,
-                        drawY - padV,
-                        drawX + maxLineRight + padH,
-                        drawY + fillLayout.height + padV
+                        (drawX + minLineLeft - padH).coerceAtLeast(8f),
+                        (drawY - padV).coerceAtLeast(8f),
+                        (drawX + maxLineRight + padH).coerceAtMost(outWidth - 8f),
+                        (drawY + fillLayout.height + padV).coerceAtMost(outHeight - 8f)
                     )
                     val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = Color.argb(
@@ -826,7 +857,7 @@ object GlVideoRenderer {
                             0
                         )
                     }
-                    canvas.drawRoundRect(bgRect, 18f, 18f, bgPaint)
+                    canvas.drawRoundRect(bgRect, 14f, 14f, bgPaint)
                 }
             }
 

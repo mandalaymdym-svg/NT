@@ -52,6 +52,8 @@ data class RecapJobEntity(
     val outputHeight: Int = 0,
     val outputFileSizeBytes: Long = 0L,
     val outputDurationMs: Long = 0L,
+    val isValidated: Boolean = false,
+    val validationSummary: String = "",
     val voiceoverSummary: String = "Nara Mini v1 ($NARA_MINI_MODEL_ID)",
     val savedVideoUri: String? = null,
     val updatedAtMs: Long = System.currentTimeMillis()
@@ -81,7 +83,7 @@ interface RecapJobDao {
     suspend fun deleteExpiredJobs(cutoffMs: Long)
 }
 
-@Database(entities = [RecapJobEntity::class], version = 3, exportSchema = false)
+@Database(entities = [RecapJobEntity::class], version = 4, exportSchema = false)
 abstract class StudioDatabase : RoomDatabase() {
     abstract fun recapJobDao(): RecapJobDao
 

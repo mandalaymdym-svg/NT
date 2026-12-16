@@ -133,12 +133,13 @@ data class SubtitleConfig(
     val fontFamily: SubtitleFontFamily = SubtitleFontFamily.ZAWGYI_ONE,
     val isBold: Boolean = true,
     val textAlignment: SubtitleTextAlign = SubtitleTextAlign.CENTER,
-    val verticalPosition: Float = 0.80f,
+    val verticalPosition: Float = 0.82f,
     val horizontalPosition: Float = 0.50f,
-    val backgroundOpacity: Float = 0.25f,
+    // Part 3 Section 3: Background is transparent by default (no solid black rectangle)
+    val backgroundOpacity: Float = 0.0f,
     val shadowEnabled: Boolean = true,
     val lineSpacingMultiplier: Float = 1.25f,
-    val maxWidthFraction: Float = 0.86f
+    val maxWidthFraction: Float = 0.88f
 )
 
 data class BlurOverlayConfig(
@@ -168,7 +169,7 @@ data class StudioOverlayConfig(
     val subtitleConfig: SubtitleConfig = SubtitleConfig(),
     val blurConfig: BlurOverlayConfig = BlurOverlayConfig(),
     val watermarkConfig: WatermarkConfig = WatermarkConfig(),
-    // Part 2 Section 10: Original movie audio is completely removed (0%) in the final audio pipeline
+    // Part 2 & 3: Original movie audio is completely removed (0%) in the final audio & MP4 pipeline
     val originalAudioMixLevel: Float = 0.0f,
     val voiceVolumeLevel: Float = 1.0f,
     val aspectRatioOption: VideoAspectRatioOption = VideoAspectRatioOption.ORIGINAL,
@@ -237,6 +238,28 @@ data class PipelineStepUi(
     val detail: String = type.subtitle
 )
 
+enum class RenderStage(val label: String) {
+    IDLE("Render မစတင်ရသေးပါ"),
+    STARTING("Render စတင်ခြင်း"),
+    VIDEO_PROCESSING("Video Processing"),
+    MERGING_VOICEOVER("Voiceover ပေါင်းစည်းခြင်း"),
+    BURNING_SUBTITLES("Subtitle ထည့်သွင်းခြင်း"),
+    MP4_ENCODING("MP4 Encoding"),
+    VALIDATING("Validation"),
+    COMPLETED("Render ပြီးဆုံးခြင်း"),
+    FAILED("Render မအောင်မြင်ပါ")
+}
+
+data class SubtitleCue(
+    val dialogueId: String,
+    val subtitleText: String,
+    val displaySubtitleText: String,
+    val startTimeMs: Long,
+    val endTimeMs: Long,
+    val voiceAudioPath: String,
+    val speakerLabel: String? = null
+)
+
 data class WordTimestamp(
     val text: String,
     val startMs: Long,
@@ -276,7 +299,11 @@ data class RecapExportResult(
     val aspectRatioOption: VideoAspectRatioOption = VideoAspectRatioOption.ORIGINAL,
     val qualityOption: VideoQualityOption = VideoQualityOption.FHD_1080P,
     val segments: List<TranscriptSegment> = emptyList(),
+    val subtitleCues: List<SubtitleCue> = emptyList(),
+    val subtitleFontUsed: String = SubtitleFontFamily.ZAWGYI_ONE.label,
     val timingConflictCount: Int = 0,
+    val isValidated: Boolean = false,
+    val validationSummary: String = "",
     val voiceoverProviderSummary: String = "Nara Mini v1 ($NARA_MINI_MODEL_ID)",
     val savedVideoUri: String? = null
 )

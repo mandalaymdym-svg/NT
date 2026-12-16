@@ -698,18 +698,37 @@ object VideoProcessor {
         }
     }
 
+    fun checkAvailableStorageBytes(dir: File): Long {
+        val stat = android.os.StatFs(dir.absolutePath)
+        return stat.availableBlocksLong * stat.blockSizeLong
+    }
+
+    fun hasVoiceoverEnergy(pcm: ShortArray): Boolean {
+        if (pcm.isEmpty()) return false
+        var peak = 0
+        for (s in pcm) {
+            val a = abs(s.toInt())
+            if (a > peak) {
+                peak = a
+                if (peak >= 120) return true
+            }
+        }
+        return false
+    }
+
     fun verifyExportedMp4(
         file: File,
         expectedWidth: Int,
         expectedHeight: Int,
-        expectedMinDurationMs: Long = 800L
+        expectedMinDurationMs: Long = 800L,
+        expectNonSilentAudio: Boolean = true
     ): VerifiedMp4Info {
         if (!file.exists() || file.length() < 2048L) {
             throw IllegalStateException("MP4 ဖိုင် ထုတ်လုပ်မှု မအောင်မြင်ပါ — ဖိုင်မတွေ့ပါ။")
         }
 
-        var hasVideo = false
-        var hasAudio = false
+        var videoTrackCount = 0
+        var audioTrackCount = 0
         var videoMime = ""
         var audioMime = ""
         var trackWidth = 0
@@ -722,12 +741,12 @@ object VideoProcessor {
                 val fmt = extractor.getTrackFormat(i)
                 val mime = fmt.getString(MediaFormat.KEY_MIME).orEmpty()
                 if (mime.startsWith("video/")) {
-                    hasVideo = true
+                    videoTrackCount++
                     videoMime = mime
                     if (fmt.containsKey(MediaFormat.KEY_WIDTH)) trackWidth = fmt.getInteger(MediaFormat.KEY_WIDTH)
                     if (fmt.containsKey(MediaFormat.KEY_HEIGHT)) trackHeight = fmt.getInteger(MediaFormat.KEY_HEIGHT)
                 } else if (mime.startsWith("audio/")) {
-                    hasAudio = true
+                    audioTrackCount++
                     audioMime = mime
                 }
             }
@@ -739,17 +758,30 @@ object VideoProcessor {
         var durationMs = 0L
         var retW = trackWidth
         var retH = trackHeight
+        var firstFrameReadable = false
         try {
             retriever.setDataSource(file.absolutePath)
             durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
             retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()?.let { retW = it }
             retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()?.let { retH = it }
+            val frame = retriever.getFrameAtTime(500_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: retriever.getFrameAtTime(0L)
+            if (frame != null) {
+                firstFrameReadable = true
+                frame.recycle()
+            }
         } finally {
             runCatching { retriever.release() }
         }
 
-        if (!hasVideo || !hasAudio) {
+        if (videoTrackCount == 0 || audioTrackCount == 0) {
             throw IllegalStateException("MP4 စစ်ဆေးမှု မအောင်မြင်ပါ — Video/Audio stream မပြည့်စုံပါ။")
+        }
+        if (audioTrackCount > 1) {
+            throw IllegalStateException("MP4 စစ်ဆေးမှု မအောင်မြင်ပါ — Original Audio stream ပိုလျှံနေပါသည်။")
+        }
+        if (!firstFrameReadable) {
+            throw IllegalStateException("MP4 ဖိုင်အား ဖွင့်ကြည့်၍မရပါ (Video frame ဖတ်မရပါ)။")
         }
         if (retW != expectedWidth || retH != expectedHeight) {
             throw IllegalStateException("MP4 Resolution မကိုက်ညီပါ (${retW}×${retH} vs ${expectedWidth}×${expectedHeight})။")
@@ -757,6 +789,18 @@ object VideoProcessor {
         val minAllowed = max(500L, expectedMinDurationMs - 2000L)
         if (durationMs < minAllowed) {
             throw IllegalStateException("MP4 ကြာချိန် စစ်ဆေးမှု မအောင်မြင်ပါ (${durationMs}ms)။")
+        }
+
+        if (expectNonSilentAudio) {
+            val decodedAudio = decodeAudioTrackToMonoPcm(
+                context = null,
+                uri = null,
+                filePath = file.absolutePath,
+                targetSampleRate = 16000
+            )
+            if (decodedAudio != null && !hasVoiceoverEnergy(decodedAudio)) {
+                throw IllegalStateException("Final MP4 ထဲတွင် AI Voiceover အသံ မပါဝင်ဘဲ Silent Video ဖြစ်နေပါသည်။")
+            }
         }
 
         val codecDesc = buildString {
@@ -772,8 +816,8 @@ object VideoProcessor {
             width = retW,
             height = retH,
             codecSummary = codecDesc,
-            hasVideoStream = hasVideo,
-            hasAudioStream = hasAudio
+            hasVideoStream = videoTrackCount > 0,
+            hasAudioStream = audioTrackCount == 1
         )
     }
 
@@ -782,6 +826,9 @@ object VideoProcessor {
         mp4File: File,
         displayName: String
     ): String = withContext(Dispatchers.IO) {
+        if (!mp4File.exists() || mp4File.length() < 2048L) {
+            throw IllegalStateException("MP4 ဖိုင် မတွေ့ရှိပါ သို့မဟုတ် ဖိုင်ပျက်စီးနေပါသည်။")
+        }
         val durationMs = verifyOutputDurationMs(mp4File)
         val values = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, displayName)

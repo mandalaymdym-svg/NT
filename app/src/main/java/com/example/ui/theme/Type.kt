@@ -24,8 +24,13 @@ val NotoSerifMyanmarFont = FontFamily(
     Font(R.font.noto_serif_myanmar, FontWeight.Bold)
 )
 
-// Zawgyi-One display label maps cleanly without mojibake on stored Unicode script
-val ZawgyiOneStyleFont = PadaukFont
+val ZawgyiOneFont = FontFamily(
+    Font(R.font.zawgyi_one, FontWeight.Normal),
+    Font(R.font.zawgyi_one, FontWeight.Bold)
+)
+
+// Used strictly for preview/rendered subtitles after Unicode -> Zawgyi conversion
+val ZawgyiOneStyleFont = ZawgyiOneFont
 
 val StudioDisplayFont = FontFamily(
     Font(R.font.noto_sans_myanmar, FontWeight.Normal),

@@ -479,8 +479,18 @@ fun LivePreviewStage(
                             )
                         }
 
-                        // Live Myanmar Subtitle Preview
+                        // Live Myanmar Subtitle Preview (Transparent background + Black Outline, Zawgyi-One encoded only for Zawgyi-One font)
                         if (subtitleConfig.enabled) {
+                            val displayPreviewSub = remember(sampleSubtitleText, subtitleConfig.fontFamily, aspectRatioOption) {
+                                val wrapped = com.example.subtitle.SubtitleCueGenerator.wrapBurmeseLines(
+                                    sampleSubtitleText,
+                                    if (previewAspectRatio < 0.8f) 26 else 38
+                                )
+                                com.example.subtitle.MyanmarSubtitleConverter.toDisplayText(
+                                    wrapped,
+                                    subtitleConfig.fontFamily
+                                )
+                            }
                             val subFontSize = (subtitleConfig.fontSizeSp * 0.42f).sp
                             val subFontFamily = resolveComposeSubtitleFont(subtitleConfig.fontFamily)
                             val subWeight = if (subtitleConfig.isBold) FontWeight.Bold else FontWeight.Normal
@@ -496,18 +506,18 @@ fun LivePreviewStage(
                                 SubtitleTextAlign.CENTER -> Alignment.Center
                                 SubtitleTextAlign.RIGHT -> Alignment.CenterEnd
                             }
-                            val subBoxW = maxWidth * subtitleConfig.maxWidthFraction
+                            val subBoxW = maxWidth * subtitleConfig.maxWidthFraction.coerceIn(0.55f, 0.92f)
                             val subOffsetX = ((maxWidth * subtitleConfig.horizontalPosition) - (subBoxW / 2f))
                                 .coerceIn(4.dp, (maxWidth - subBoxW - 4.dp).coerceAtLeast(4.dp))
-                            val subOffsetY = ((maxHeight * subtitleConfig.verticalPosition) - 16.dp)
-                                .coerceIn(8.dp, (maxHeight - 38.dp).coerceAtLeast(8.dp))
+                            val subOffsetY = ((maxHeight * subtitleConfig.verticalPosition) - 18.dp)
+                                .coerceIn(8.dp, (maxHeight - 40.dp).coerceAtLeast(8.dp))
 
                             Box(
                                 modifier = Modifier
                                     .offset(x = subOffsetX, y = subOffsetY)
                                     .width(subBoxW)
                                     .then(
-                                        if (subtitleConfig.backgroundOpacity > 0.01f) {
+                                        if (subtitleConfig.backgroundOpacity > 0.02f) {
                                             Modifier
                                                 .clip(RoundedCornerShape(6.dp))
                                                 .background(Color.Black.copy(alpha = subtitleConfig.backgroundOpacity.coerceIn(0f, 0.85f)))
@@ -518,7 +528,7 @@ fun LivePreviewStage(
                             ) {
                                 if (subOutlineColor.alpha > 0f) {
                                     Text(
-                                        text = sampleSubtitleText,
+                                        text = displayPreviewSub,
                                         textAlign = subAlign,
                                         style = TextStyle(
                                             fontFamily = subFontFamily,
@@ -527,14 +537,14 @@ fun LivePreviewStage(
                                             lineHeight = (subFontSize.value * subtitleConfig.lineSpacingMultiplier).sp,
                                             color = subOutlineColor,
                                             drawStyle = Stroke(
-                                                width = subtitleConfig.outlineThickness * 1.0f,
+                                                width = (subtitleConfig.outlineThickness * 1.15f).coerceAtLeast(2.5f),
                                                 join = StrokeJoin.Round
                                             )
                                         )
                                     )
                                 }
                                 Text(
-                                    text = sampleSubtitleText,
+                                    text = displayPreviewSub,
                                     textAlign = subAlign,
                                     style = TextStyle(
                                         fontFamily = subFontFamily,

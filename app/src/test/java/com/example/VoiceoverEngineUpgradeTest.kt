@@ -431,4 +431,131 @@ class VoiceoverEngineUpgradeTest {
         assertTrue(naraStatus.contains(NARA_MINI_MODEL_ID))
         assertEquals(DetectedLanguage.MYANMAR, LanguageAndVoiceRouter.detectLanguage("သဘာဝကျသော မြန်မာစကား"))
     }
+
+    @Test
+    fun `myanmar subtitle converter converts unicode to zawgyi once prevents double conversion and validates encoding`() {
+        val sample1 = "သေချာကြည့်ထားပါ။ အခုချိန်မှာ ဘာမှ မပြောပါနဲ့။"
+        val sample2 = "ကျွန်တော်တို့ အတူတူ သွားကြမယ် ။"
+
+        val zg1 = com.example.subtitle.MyanmarSubtitleConverter.uni2zg(sample1)
+        val zg2 = com.example.subtitle.MyanmarSubtitleConverter.uni2zg(sample2)
+
+        assertNotEquals(sample1, zg1)
+        assertNotEquals(sample2, zg2)
+        assertTrue(com.example.subtitle.MyanmarSubtitleConverter.isLikelyZawgyi(zg1))
+        assertTrue(com.example.subtitle.MyanmarSubtitleConverter.isLikelyZawgyi(zg2))
+        assertFalse(com.example.subtitle.MyanmarSubtitleConverter.isLikelyZawgyi(sample1))
+
+        // Double conversion must NOT corrupt text
+        assertEquals(zg1, com.example.subtitle.MyanmarSubtitleConverter.uni2zg(zg1))
+        assertEquals(zg2, com.example.subtitle.MyanmarSubtitleConverter.uni2zg(zg2))
+
+        // Stored Unicode remains Unicode when font is Noto Sans Myanmar, and normalizes Zawgyi back to Unicode
+        assertEquals(sample1, com.example.subtitle.MyanmarSubtitleConverter.toDisplayText(sample1, SubtitleFontFamily.NOTO_SANS_MYANMAR))
+        val backToUni = com.example.subtitle.MyanmarSubtitleConverter.zg2uni(zg1)
+        assertFalse(com.example.subtitle.MyanmarSubtitleConverter.isLikelyZawgyi(backToUni))
+
+        com.example.subtitle.MyanmarSubtitleConverter.validateConversion(sample1, zg1, SubtitleFontFamily.ZAWGYI_ONE)
+
+        var badCharCaught = false
+        try {
+            com.example.subtitle.MyanmarSubtitleConverter.validateConversion(sample1, "corrupt\uFFFD", SubtitleFontFamily.ZAWGYI_ONE)
+        } catch (_: IllegalStateException) {
+            badCharCaught = true
+        }
+        assertTrue(badCharCaught)
+    }
+
+    @Test
+    fun `subtitle cue generator uses Part 2 actual audio timeline avoids overlaps wraps naturally and computes responsive metrics`() {
+        val segs = listOf(
+            TranscriptSegment(
+                index = 0,
+                startMs = 0L,
+                endMs = 1000L,
+                originalText = "Watch out right now!",
+                speakerLabel = "A",
+                burmeseText = "သတိထားပါ။ အခုချက်ချင်း ဒီတံခါးနောက်ကနေ ထွက်သွားကြရအောင်။",
+                voiceAudioPath = "/tmp/vo_0.wav",
+                measuredAudioDurationMs = 2400L,
+                finalStartMs = 0L,
+                finalEndMs = 2400L
+            ),
+            TranscriptSegment(
+                index = 1,
+                startMs = 2200L,
+                endMs = 3400L,
+                originalText = "I am coming!",
+                speakerLabel = "B",
+                burmeseText = "ငါ အခုပဲ လိုက်လာနေပြီ။",
+                voiceAudioPath = "/tmp/vo_1.wav",
+                measuredAudioDurationMs = 1350L,
+                finalStartMs = 2300L,
+                finalEndMs = 3650L
+            )
+        )
+
+        val cues = com.example.subtitle.SubtitleCueGenerator.generateCues(
+            segments = segs,
+            fontFamily = SubtitleFontFamily.ZAWGYI_ONE,
+            aspectRatioOption = VideoAspectRatioOption.RATIO_9_16,
+            requireVoiceAudio = true
+        )
+        assertEquals(2, cues.size)
+        assertEquals("dlg_0_A", cues[0].dialogueId)
+        assertEquals("/tmp/vo_0.wav", cues[0].voiceAudioPath)
+        assertEquals(0L, cues[0].startTimeMs)
+        // Adjacent overlap clamped cleanly before cue 1 starts
+        assertTrue("Expected cue[0].endTimeMs (${cues[0].endTimeMs}) <= cue[1].startTimeMs (${cues[1].startTimeMs})", cues[0].endTimeMs <= cues[1].startTimeMs)
+        assertTrue(cues[0].displaySubtitleText.contains("\n"))
+        assertTrue(com.example.subtitle.MyanmarSubtitleConverter.isLikelyZawgyi(cues[0].displaySubtitleText))
+
+        val srt = com.example.subtitle.SubtitleCueGenerator.toSrtContent(cues)
+        assertTrue(srt.contains("-->"))
+        assertTrue(srt.contains("ငါ အခုပဲ လိုက်လာနေပြီ။"))
+
+        // Missing voiceAudioPath must fail when requireVoiceAudio = true
+        var missingAudioCaught = false
+        try {
+            com.example.subtitle.SubtitleCueGenerator.generateCues(
+                segments = listOf(segs[0].copy(voiceAudioPath = null)),
+                fontFamily = SubtitleFontFamily.ZAWGYI_ONE,
+                aspectRatioOption = VideoAspectRatioOption.ORIGINAL,
+                requireVoiceAudio = true
+            )
+        } catch (_: IllegalStateException) {
+            missingAudioCaught = true
+        }
+        assertTrue(missingAudioCaught)
+
+        // Responsive metrics stay inside safe margins across 9:16, 16:9, Original
+        val defaultCfg = com.example.model.SubtitleConfig()
+        assertEquals(0.0f, defaultCfg.backgroundOpacity, 0.001f)
+        val portraitMetrics = com.example.subtitle.SubtitleCueGenerator.computeResponsiveMetrics(1080, 1920, defaultCfg)
+        val landscapeMetrics = com.example.subtitle.SubtitleCueGenerator.computeResponsiveMetrics(1920, 1080, defaultCfg)
+        assertTrue(portraitMetrics.boxWidthPx in 500..1040)
+        assertTrue(landscapeMetrics.boxWidthPx in 900..1800)
+        assertTrue(portraitMetrics.fontSizePx >= 18f)
+        assertTrue(landscapeMetrics.fontSizePx >= 18f)
+    }
+
+    @Test
+    fun `zawgyi font file is bundled with valid sfnt header and audio energy detector distinguishes voice from silence`() {
+        val candidatePaths = listOf(
+            File("src/main/res/font/zawgyi_one.ttf"),
+            File("app/src/main/res/font/zawgyi_one.ttf")
+        )
+        val fontFile = candidatePaths.firstOrNull { it.exists() }
+        assertTrue("Expected bundled res/font/zawgyi_one.ttf", fontFile != null && fontFile.length() > 100_000L)
+        val header = fontFile!!.inputStream().use { ins -> ByteArray(4).also { ins.read(it) } }
+        assertEquals(0x00.toByte(), header[0])
+        assertEquals(0x01.toByte(), header[1])
+        assertEquals(0x00.toByte(), header[2])
+        assertEquals(0x00.toByte(), header[3])
+
+        val silent = ShortArray(1600) { 0 }
+        val speech = ShortArray(1600) { i -> (8000.0 * sin(2.0 * Math.PI * 300.0 * i / 16000)).roundToInt().toShort() }
+        assertFalse(VideoProcessor.hasVoiceoverEnergy(silent))
+        assertTrue(VideoProcessor.hasVoiceoverEnergy(speech))
+    }
 }

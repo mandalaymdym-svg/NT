@@ -92,6 +92,7 @@ fun ProcessExportScreen(
     uiState: StudioUiState,
     onCancel: () -> Unit,
     onRetry: () -> Unit,
+    onRenderFinalVideo: () -> Unit,
     onDownloadVideo: () -> Unit,
     onGoToStudio: () -> Unit
 ) {
@@ -217,14 +218,128 @@ fun ProcessExportScreen(
             }
         }
 
-        // Pipeline Stages
+        // Pipeline Stages (Steps 1..7)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             uiState.pipelineSteps.forEach { step ->
                 PipelineStepCard(step)
             }
         }
 
-        // Error Banner + Retry
+        // Section 7: Single Render Video Button placed directly BELOW Step 7 (never above steps, no duplicate)
+        Button(
+            onClick = onRenderFinalVideo,
+            enabled = uiState.canRenderFinalMp4 && !uiState.isProcessing && !uiState.isRenderingVideo,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .testTag("render_video_button"),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = ElectricBlue,
+                contentColor = Color.White,
+                disabledContainerColor = DarkBlueCard,
+                disabledContentColor = SoftBlueText.copy(alpha = 0.55f)
+            )
+        ) {
+            if (uiState.isRenderingVideo) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    color = NeonCyan,
+                    strokeWidth = 2.5.dp
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = "${uiState.renderStage.label} (${(uiState.renderProgress * 100).toInt()}%)",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+            } else {
+                Icon(Icons.Rounded.VideoFile, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "ဗီဒီယို ထုတ်လုပ်မည်",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        // Real Render Progress Card (Section 8)
+        if (uiState.isRenderingVideo) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.7f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("render_progress_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = uiState.renderStage.label,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = NeonCyan,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "${(uiState.renderProgress * 100).toInt()}%",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { uiState.renderProgress.coerceIn(0f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(6.dp)),
+                        color = NeonCyan,
+                        trackColor = DeepNavy
+                    )
+                    Text(
+                        text = uiState.renderHeadline,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = SoftBlueText
+                    )
+                }
+            }
+        }
+
+        // Render Error Banner
+        if (uiState.renderError != null) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = ErrorCrimson.copy(alpha = 0.14f)),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, ErrorCrimson),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("render_error_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = ErrorCrimson)
+                    Text(
+                        text = uiState.renderError,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White
+                    )
+                }
+            }
+        }
+
+        // Error Banner + Retry (Steps 1..7)
         if (uiState.pipelineError != null) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = ErrorCrimson.copy(alpha = 0.14f)),
@@ -262,9 +377,10 @@ fun ProcessExportScreen(
             }
         }
 
-        // Prepared Voiceover / Exported MP4 Preview (No Burmese Dialogue Segment UI)
+        // Prepared Voiceover / Validated Final MP4 Preview & Download (No Burmese Dialogue Segment UI)
         val result = uiState.exportResult
         if (result != null) {
+            val isFinalMp4Ready = result.outputVideoPath.isNotBlank() && result.isValidated
             Card(
                 colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
                 shape = RoundedCornerShape(20.dp),
@@ -282,8 +398,8 @@ fun ProcessExportScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (result.outputVideoPath.isNotBlank()) {
-                                    "ထုတ်လုပ်ပြီး MP4 ဗီဒီယို"
+                                text = if (isFinalMp4Ready) {
+                                    "ထုတ်လုပ်ပြီး MP4 ဗီဒီယို (Preview & Download)"
                                 } else {
                                     "AI Voiceover Audio Pipeline အသင့်ဖြစ်ပါပြီ"
                                 },
@@ -297,11 +413,19 @@ fun ProcessExportScreen(
                                 color = EmeraldSuccess
                             )
                             Text(
-                                text = "Voice Engine: ${result.voiceoverProviderSummary}",
+                                text = "Voice Engine: ${result.voiceoverProviderSummary} • Subtitle: ${result.subtitleFontUsed}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = NeonCyan,
                                 modifier = Modifier.testTag("export_provider_badge")
                             )
+                            if (isFinalMp4Ready && result.validationSummary.isNotBlank()) {
+                                Text(
+                                    text = result.validationSummary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = EmeraldSuccess,
+                                    modifier = Modifier.testTag("mp4_validation_badge")
+                                )
+                            }
                             if (result.timingConflictCount > 0) {
                                 Text(
                                     text = "Timing Conflict: ${result.timingConflictCount} ခု (မူရင်းအချိန်ထက် ပိုရှည်နေသည်)",
@@ -314,7 +438,7 @@ fun ProcessExportScreen(
                         Icon(Icons.Rounded.CheckCircle, contentDescription = "အသင့်ဖြစ်သည်", tint = EmeraldSuccess)
                     }
 
-                    if (result.outputVideoPath.isNotBlank()) {
+                    if (isFinalMp4Ready) {
                         ExportedVideoPreviewPlayer(
                             videoPath = result.outputVideoPath,
                             durationMs = result.durationMs,
@@ -365,7 +489,7 @@ fun ProcessExportScreen(
                                 .testTag("part3_ready_badge")
                         ) {
                             Text(
-                                text = "မူရင်း ဗီဒီယိုအသံ 100% ဖယ်ရှားပြီး AI Voiceover WAV နှင့် Timeline Data များကို Part 3 Final Render အတွက် သိမ်းဆည်းပြီးပါပြီ။",
+                                text = "မူရင်းအသံ 0% ဖယ်ရှားပြီး AI Voiceover WAV နှင့် ${result.subtitleFontUsed} Subtitle (${result.subtitleCues.size} ခု) အသင့်ဖြစ်ပါပြီ။ အထက်ပါ “ဗီဒီယို ထုတ်လုပ်မည်” ကို နှိပ်ပါ။",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = SoftBlueText,
                                 textAlign = TextAlign.Center,
