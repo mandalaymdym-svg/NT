@@ -1,63 +1,109 @@
-
 name: NT Android APK Build
 
 on:
-  workflow_dispatch:
-  push:
-    branches:
-      - main
+workflow_dispatch:
+push:
+branches:
+- main
 
 permissions:
-  contents: read
+contents: read
 
 jobs:
-  build:
-    name: Build NT APK
-    runs-on: ubuntu-latest
+build:
+name: Build NT APK
+runs-on: ubuntu-latest
 
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v5
+steps:
+  - name: Checkout Repository
+    uses: actions/checkout@v5
 
-      - name: Setup JDK 17
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '17'
+  - name: Setup JDK 17
+    uses: actions/setup-java@v5
+    with:
+      distribution: temurin
+      java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v4
+  - name: Setup Android SDK
+    uses: android-actions/setup-android@v4
 
-      - name: Install Android SDK Packages
-        run: |
-          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+  - name: Install Android SDK Packages
+    run: |
+      sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v6
+  - name: Setup Gradle
+    uses: gradle/actions/setup-gradle@v6
 
-      - name: Grant Gradle Permission
-        run: chmod +x ./gradlew
+  - name: Grant Gradle Permission
+    run: chmod +x ./gradlew
 
-      - name: Generate Debug Keystore
-        run: |
-          keytool -genkeypair -v \
-            -keystore debug.keystore \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
+  - name: Generate Debug Keystore
+    run: |
+      keytool -genkeypair -v \
+        -keystore debug.keystore \
+        -storepass android \
+        -alias androiddebugkey \
+        -keypass android \
+        -keyalg RSA \
+        -keysize 2048 \
+        -validity 10000 \
+        -dname "CN=Android Debug,O=Android,C=US"
 
-      - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+  - name: Check Google Services Configuration
+    run: |
+      echo "===== GOOGLE SERVICES JSON ====="
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: NT-Android-APK
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-          retention-days: 14
-          
+      if [ ! -f app/google-services.json ]; then
+        echo "ERROR: app/google-services.json not found"
+        exit 1
+      fi
+
+      echo "google-services.json exists"
+
+  - name: Generate Google Services Resources
+    run: |
+      ./gradlew :app:processDebugGoogleServices \
+        --no-daemon \
+        --stacktrace \
+        --info
+
+  - name: Verify Google Services Resources
+    run: |
+      echo "===== GENERATED RESOURCE FILES ====="
+
+      find app/build/generated/res/google-services \
+        -type f -print || true
+
+      echo "===== CHECK default_web_client_id ====="
+
+      if grep -R "default_web_client_id" \
+        app/build/generated/res/google-services; then
+        echo "SUCCESS: default_web_client_id found"
+      else
+        echo "ERROR: default_web_client_id not generated"
+        exit 1
+      fi
+
+  - name: Build Debug APK
+    run: |
+      ./gradlew :app:assembleDebug \
+        --no-daemon \
+        --stacktrace
+
+  - name: Verify APK
+    run: |
+      if [ -f app/build/outputs/apk/debug/app-debug.apk ]; then
+        echo "BUILD SUCCESSFUL"
+        ls -lh app/build/outputs/apk/debug/app-debug.apk
+      else
+        echo "ERROR: Debug APK not found"
+        exit 1
+      fi
+
+  - name: Upload APK
+    uses: actions/upload-artifact@v4
+    with:
+      name: NT-Android-APK
+      path: app/build/outputs/apk/debug/*.apk
+      if-no-files-found: error
+      retention-days: 14
