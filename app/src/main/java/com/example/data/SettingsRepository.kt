@@ -33,43 +33,58 @@ data class ResolvedBackendCredentials(
     val naraBaseUrlOverride: String
 )
 
-class SettingsRepository(private val context: Context) {
+/**
+ * Per-user UID-isolated personal API key vault & preference store.
+ * Every Firebase UID writes and reads under its own isolated DataStore key prefix,
+ * ensuring switching accounts on the same phone never shares API keys across users.
+ */
+class SettingsRepository(
+    private val context: Context,
+    private val userId: String = ""
+) {
 
     private val pkg = context.packageName
+    private val userScopePrefix: String = userId
+        .trim()
+        .replace(Regex("[^a-zA-Z0-9_-]"), "_")
+        .ifBlank { "default_local" }
+        .let { "u_${it}__" }
 
-    private object Keys {
-        val GROQ_KEY_1_ENC = stringPreferencesKey("groq_key_1_enc")
-        val GROQ_KEY_2_ENC = stringPreferencesKey("groq_key_2_enc")
-        val ASSEMBLY_KEY_ENC = stringPreferencesKey("assembly_key_enc")
-        val HF_TOKEN_ENC = stringPreferencesKey("hf_token_enc")
-        val VOICE_GENDER = stringPreferencesKey("voice_gender")
-        val SPEAKING_SPEED = floatPreferencesKey("speaking_speed")
-        val VOICE_VOLUME = floatPreferencesKey("voice_volume")
-        val SUBTITLE_ENABLED = booleanPreferencesKey("subtitle_enabled")
-        val SUBTITLE_FONT = stringPreferencesKey("subtitle_font")
-        val SUBTITLE_SIZE_SP = floatPreferencesKey("subtitle_size_sp")
-        val SUBTITLE_VERTICAL_POS = floatPreferencesKey("subtitle_vertical_pos")
-        val VIDEO_ASPECT_RATIO = stringPreferencesKey("video_aspect_ratio")
-        val VIDEO_QUALITY = stringPreferencesKey("video_quality")
-        val WATERMARK_NAME = stringPreferencesKey("watermark_name")
-        val ORIGINAL_AUDIO_MIX = floatPreferencesKey("original_audio_mix")
-    }
+    private fun scopedStringKey(name: String) = stringPreferencesKey("$userScopePrefix$name")
+    private fun scopedFloatKey(name: String) = floatPreferencesKey("$userScopePrefix$name")
+    private fun scopedBoolKey(name: String) = booleanPreferencesKey("$userScopePrefix$name")
 
-    // Per-device user credentials ONLY — zero developer or build-time shared API keys are ever read or embedded.
+    private val keyGroq1Enc = scopedStringKey("groq_key_1_enc")
+    private val keyGroq2Enc = scopedStringKey("groq_key_2_enc")
+    private val keyAssemblyEnc = scopedStringKey("assembly_key_enc")
+    private val keyHfTokenEnc = scopedStringKey("hf_token_enc")
+    private val keyVoiceGender = scopedStringKey("voice_gender")
+    private val keySpeakingSpeed = scopedFloatKey("speaking_speed")
+    private val keyVoiceVolume = scopedFloatKey("voice_volume")
+    private val keySubtitleEnabled = scopedBoolKey("subtitle_enabled")
+    private val keySubtitleFont = scopedStringKey("subtitle_font")
+    private val keySubtitleSizeSp = scopedFloatKey("subtitle_size_sp")
+    private val keySubtitleVerticalPos = scopedFloatKey("subtitle_vertical_pos")
+    private val keyVideoAspectRatio = scopedStringKey("video_aspect_ratio")
+    private val keyVideoQuality = scopedStringKey("video_quality")
+    private val keyWatermarkName = scopedStringKey("watermark_name")
+    private val keyOriginalAudioMix = scopedFloatKey("original_audio_mix")
+
+    // Per-device + per-UID user credentials ONLY — zero developer or shared API keys are ever read or embedded.
     val apiSettingsFlow: Flow<ApiSettings> = context.studioDataStore.data.map { prefs ->
-        val gender = prefs[Keys.VOICE_GENDER]?.let { runCatching { VoiceGender.valueOf(it) }.getOrNull() }
+        val gender = prefs[keyVoiceGender]?.let { runCatching { VoiceGender.valueOf(it) }.getOrNull() }
             ?: VoiceGender.FEMALE
-        val subFont = prefs[Keys.SUBTITLE_FONT]?.let { runCatching { SubtitleFontFamily.valueOf(it) }.getOrNull() }
+        val subFont = prefs[keySubtitleFont]?.let { runCatching { SubtitleFontFamily.valueOf(it) }.getOrNull() }
             ?: SubtitleFontFamily.ZAWGYI_ONE
-        val aspect = prefs[Keys.VIDEO_ASPECT_RATIO]?.let { runCatching { VideoAspectRatioOption.valueOf(it) }.getOrNull() }
+        val aspect = prefs[keyVideoAspectRatio]?.let { runCatching { VideoAspectRatioOption.valueOf(it) }.getOrNull() }
             ?: VideoAspectRatioOption.ORIGINAL
-        val quality = prefs[Keys.VIDEO_QUALITY]?.let { runCatching { VideoQualityOption.valueOf(it) }.getOrNull() }
+        val quality = prefs[keyVideoQuality]?.let { runCatching { VideoQualityOption.valueOf(it) }.getOrNull() }
             ?: VideoQualityOption.FHD_1080P
 
-        val storedGroq1 = SecureKeyCrypto.decrypt(prefs[Keys.GROQ_KEY_1_ENC], pkg)
-        val storedGroq2 = SecureKeyCrypto.decrypt(prefs[Keys.GROQ_KEY_2_ENC], pkg)
-        val storedAsm = SecureKeyCrypto.decrypt(prefs[Keys.ASSEMBLY_KEY_ENC], pkg)
-        val storedHf = SecureKeyCrypto.decrypt(prefs[Keys.HF_TOKEN_ENC], pkg)
+        val storedGroq1 = SecureKeyCrypto.decrypt(prefs[keyGroq1Enc], pkg)
+        val storedGroq2 = SecureKeyCrypto.decrypt(prefs[keyGroq2Enc], pkg)
+        val storedAsm = SecureKeyCrypto.decrypt(prefs[keyAssemblyEnc], pkg)
+        val storedHf = SecureKeyCrypto.decrypt(prefs[keyHfTokenEnc], pkg)
 
         ApiSettings(
             hasEnvAssemblyKey = false,
@@ -82,22 +97,22 @@ class SettingsRepository(private val context: Context) {
             llmEngine = LlmEngine.GROQ_LLAMA,
             voiceEngine = VoiceEngine.NARA_MINI_V1,
             voiceGender = gender,
-            speakingSpeed = (prefs[Keys.SPEAKING_SPEED] ?: 1.0f).coerceIn(0.75f, 1.35f),
-            voiceVolume = (prefs[Keys.VOICE_VOLUME] ?: 1.0f).coerceIn(0f, 1f),
-            subtitleEnabled = prefs[Keys.SUBTITLE_ENABLED] ?: true,
+            speakingSpeed = (prefs[keySpeakingSpeed] ?: 1.0f).coerceIn(0.75f, 1.35f),
+            voiceVolume = (prefs[keyVoiceVolume] ?: 1.0f).coerceIn(0f, 1f),
+            subtitleEnabled = prefs[keySubtitleEnabled] ?: true,
             subtitleFont = subFont,
-            subtitleSizeSp = (prefs[Keys.SUBTITLE_SIZE_SP] ?: 22f).coerceIn(14f, 36f),
-            subtitleVerticalPosition = (prefs[Keys.SUBTITLE_VERTICAL_POS] ?: 0.80f).coerceIn(0.08f, 0.92f),
+            subtitleSizeSp = (prefs[keySubtitleSizeSp] ?: 22f).coerceIn(14f, 36f),
+            subtitleVerticalPosition = (prefs[keySubtitleVerticalPos] ?: 0.80f).coerceIn(0.08f, 0.92f),
             videoAspectRatio = aspect,
             videoQuality = quality
         )
     }
 
-    val savedWatermarkFlow: Flow<String?> = context.studioDataStore.data.map { it[Keys.WATERMARK_NAME] }
-    val savedAudioMixFlow: Flow<Float?> = context.studioDataStore.data.map { it[Keys.ORIGINAL_AUDIO_MIX] }
+    val savedWatermarkFlow: Flow<String?> = context.studioDataStore.data.map { it[keyWatermarkName] }
+    val savedAudioMixFlow: Flow<Float?> = context.studioDataStore.data.map { it[keyOriginalAudioMix] }
 
     /**
-     * Resolves stateless per-request credentials strictly from this device's encrypted personal user vault.
+     * Resolves stateless per-request credentials strictly from this user's encrypted personal vault.
      * Never injects hardcoded or build-time developer keys into shared APKs.
      */
     fun resolveBackendCredentials(settings: ApiSettings): ResolvedBackendCredentials {
@@ -117,19 +132,45 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun saveApiSettings(settings: ApiSettings) {
         context.studioDataStore.edit { prefs ->
-            writeOrRemoveEncryptedKey(prefs, Keys.GROQ_KEY_1_ENC, settings.groqKey1)
-            writeOrRemoveEncryptedKey(prefs, Keys.GROQ_KEY_2_ENC, settings.groqKey2)
-            writeOrRemoveEncryptedKey(prefs, Keys.ASSEMBLY_KEY_ENC, settings.assemblyKey)
-            writeOrRemoveEncryptedKey(prefs, Keys.HF_TOKEN_ENC, settings.huggingFaceToken)
-            prefs[Keys.VOICE_GENDER] = settings.voiceGender.name
-            prefs[Keys.SPEAKING_SPEED] = settings.speakingSpeed.coerceIn(0.75f, 1.35f)
-            prefs[Keys.VOICE_VOLUME] = settings.voiceVolume.coerceIn(0f, 1f)
-            prefs[Keys.SUBTITLE_ENABLED] = settings.subtitleEnabled
-            prefs[Keys.SUBTITLE_FONT] = settings.subtitleFont.name
-            prefs[Keys.SUBTITLE_SIZE_SP] = settings.subtitleSizeSp.coerceIn(14f, 36f)
-            prefs[Keys.SUBTITLE_VERTICAL_POS] = settings.subtitleVerticalPosition.coerceIn(0.08f, 0.92f)
-            prefs[Keys.VIDEO_ASPECT_RATIO] = settings.videoAspectRatio.name
-            prefs[Keys.VIDEO_QUALITY] = settings.videoQuality.name
+            writeOrRemoveEncryptedKey(prefs, keyGroq1Enc, settings.groqKey1)
+            writeOrRemoveEncryptedKey(prefs, keyGroq2Enc, settings.groqKey2)
+            writeOrRemoveEncryptedKey(prefs, keyAssemblyEnc, settings.assemblyKey)
+            writeOrRemoveEncryptedKey(prefs, keyHfTokenEnc, settings.huggingFaceToken)
+            prefs[keyVoiceGender] = settings.voiceGender.name
+            prefs[keySpeakingSpeed] = settings.speakingSpeed.coerceIn(0.75f, 1.35f)
+            prefs[keyVoiceVolume] = settings.voiceVolume.coerceIn(0f, 1f)
+            prefs[keySubtitleEnabled] = settings.subtitleEnabled
+            prefs[keySubtitleFont] = settings.subtitleFont.name
+            prefs[keySubtitleSizeSp] = settings.subtitleSizeSp.coerceIn(14f, 36f)
+            prefs[keySubtitleVerticalPos] = settings.subtitleVerticalPosition.coerceIn(0.08f, 0.92f)
+            prefs[keyVideoAspectRatio] = settings.videoAspectRatio.name
+            prefs[keyVideoQuality] = settings.videoQuality.name
+        }
+    }
+
+    suspend fun saveNonSecretPreferences(
+        voiceGender: VoiceGender,
+        speakingSpeed: Float,
+        voiceVolume: Float,
+        subtitleEnabled: Boolean,
+        subtitleFont: SubtitleFontFamily,
+        subtitleSizeSp: Float,
+        subtitleVerticalPosition: Float,
+        videoAspectRatio: VideoAspectRatioOption,
+        videoQuality: VideoQualityOption,
+        watermarkName: String
+    ) {
+        context.studioDataStore.edit { prefs ->
+            prefs[keyVoiceGender] = voiceGender.name
+            prefs[keySpeakingSpeed] = speakingSpeed.coerceIn(0.75f, 1.35f)
+            prefs[keyVoiceVolume] = voiceVolume.coerceIn(0f, 1f)
+            prefs[keySubtitleEnabled] = subtitleEnabled
+            prefs[keySubtitleFont] = subtitleFont.name
+            prefs[keySubtitleSizeSp] = subtitleSizeSp.coerceIn(14f, 36f)
+            prefs[keySubtitleVerticalPos] = subtitleVerticalPosition.coerceIn(0.08f, 0.92f)
+            prefs[keyVideoAspectRatio] = videoAspectRatio.name
+            prefs[keyVideoQuality] = videoQuality.name
+            prefs[keyWatermarkName] = watermarkName.ifBlank { APP_BRAND_NAME }
         }
     }
 
@@ -149,18 +190,18 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun deleteAllApiKeys() {
         context.studioDataStore.edit { prefs ->
-            prefs.remove(Keys.ASSEMBLY_KEY_ENC)
-            prefs.remove(Keys.GROQ_KEY_1_ENC)
-            prefs.remove(Keys.GROQ_KEY_2_ENC)
-            prefs.remove(Keys.HF_TOKEN_ENC)
+            prefs.remove(keyAssemblyEnc)
+            prefs.remove(keyGroq1Enc)
+            prefs.remove(keyGroq2Enc)
+            prefs.remove(keyHfTokenEnc)
         }
     }
 
     private fun prefKeyFor(field: ApiKeyField): Preferences.Key<String> = when (field) {
-        ApiKeyField.ASSEMBLY_AI -> Keys.ASSEMBLY_KEY_ENC
-        ApiKeyField.GROQ_PRIMARY -> Keys.GROQ_KEY_1_ENC
-        ApiKeyField.GROQ_BACKUP -> Keys.GROQ_KEY_2_ENC
-        ApiKeyField.HUGGING_FACE -> Keys.HF_TOKEN_ENC
+        ApiKeyField.ASSEMBLY_AI -> keyAssemblyEnc
+        ApiKeyField.GROQ_PRIMARY -> keyGroq1Enc
+        ApiKeyField.GROQ_BACKUP -> keyGroq2Enc
+        ApiKeyField.HUGGING_FACE -> keyHfTokenEnc
     }
 
     private fun writeOrRemoveEncryptedKey(
@@ -182,9 +223,9 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun saveBrandingDefaults(watermarkName: String, audioMix: Float? = null) {
         context.studioDataStore.edit { prefs ->
-            prefs[Keys.WATERMARK_NAME] = watermarkName.ifBlank { APP_BRAND_NAME }
+            prefs[keyWatermarkName] = watermarkName.ifBlank { APP_BRAND_NAME }
             if (audioMix != null) {
-                prefs[Keys.ORIGINAL_AUDIO_MIX] = audioMix.coerceIn(0f, 0.5f)
+                prefs[keyOriginalAudioMix] = audioMix.coerceIn(0f, 0.5f)
             }
         }
     }

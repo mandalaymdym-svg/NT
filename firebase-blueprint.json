@@ -1,0 +1,255 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile stored per Firebase UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document owner."
+        },
+        "email": {
+          "type": "string",
+          "description": "User email address from Firebase Auth."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Optional display name for the user."
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional profile avatar URL from Google Sign-In."
+        },
+        "providerId": {
+          "type": "string",
+          "description": "Primary authentication provider identifier (e.g., google.com)."
+        },
+        "emailVerified": {
+          "type": "boolean",
+          "description": "Whether the user's email address is verified."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest profile update (FieldValue.serverTimestamp())."
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest login session (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "providerId",
+        "emailVerified",
+        "createdAt",
+        "updatedAt",
+        "lastLoginAt"
+      ]
+    },
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Per-user non-secret studio, voiceover, subtitle, and video output preferences.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the preferences owner."
+        },
+        "voiceGender": {
+          "type": "string",
+          "enum": ["FEMALE", "MALE"],
+          "description": "Voice gender preset for Nara Mini v1."
+        },
+        "speakingSpeed": {
+          "type": "number",
+          "description": "Voiceover playback speed multiplier (0.75..1.35)."
+        },
+        "voiceVolume": {
+          "type": "number",
+          "description": "Voiceover volume level (0.0..1.0)."
+        },
+        "subtitleEnabled": {
+          "type": "boolean",
+          "description": "Whether subtitles are enabled in rendered output."
+        },
+        "subtitleFont": {
+          "type": "string",
+          "enum": ["ZAWGYI_ONE", "NOTO_SANS_MYANMAR", "PADAUK"],
+          "description": "Selected Myanmar subtitle font family."
+        },
+        "subtitleSizeSp": {
+          "type": "number",
+          "description": "Subtitle font size in sp (14..36)."
+        },
+        "subtitleVerticalPosition": {
+          "type": "number",
+          "description": "Normalized vertical subtitle position (0.08..0.92)."
+        },
+        "videoAspectRatio": {
+          "type": "string",
+          "enum": ["ORIGINAL", "RATIO_9_16", "RATIO_16_9"],
+          "description": "Target export aspect ratio."
+        },
+        "videoQuality": {
+          "type": "string",
+          "enum": ["HD_720P", "FHD_1080P"],
+          "description": "Target export resolution preset."
+        },
+        "watermarkName": {
+          "type": "string",
+          "description": "User's custom studio watermark label."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when preferences were created (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest update (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "voiceGender",
+        "speakingSpeed",
+        "voiceVolume",
+        "subtitleEnabled",
+        "subtitleFont",
+        "subtitleSizeSp",
+        "subtitleVerticalPosition",
+        "videoAspectRatio",
+        "videoQuality",
+        "watermarkName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RecapProjectRecord": {
+      "title": "RecapProjectRecord",
+      "description": "Per-user movie recap project and processing history metadata scoped by UID.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the project owner."
+        },
+        "projectTitle": {
+          "type": "string",
+          "description": "Human-readable project title."
+        },
+        "videoDisplayName": {
+          "type": "string",
+          "description": "Source video file display name."
+        },
+        "videoDurationMs": {
+          "type": "integer",
+          "description": "Source video duration in milliseconds."
+        },
+        "videoWidth": {
+          "type": "integer",
+          "description": "Video width in pixels."
+        },
+        "videoHeight": {
+          "type": "integer",
+          "description": "Video height in pixels."
+        },
+        "statusHeadline": {
+          "type": "string",
+          "description": "Latest processing status message."
+        },
+        "progressFraction": {
+          "type": "number",
+          "description": "Pipeline progress fraction (0.0..1.0)."
+        },
+        "stageStatus": {
+          "type": "string",
+          "enum": ["RUNNING", "COMPLETED", "FAILED", "PAUSED"],
+          "description": "Current execution state of the project."
+        },
+        "aspectRatioName": {
+          "type": "string",
+          "enum": ["ORIGINAL", "RATIO_9_16", "RATIO_16_9"],
+          "description": "Aspect ratio option name."
+        },
+        "qualityName": {
+          "type": "string",
+          "enum": ["HD_720P", "FHD_1080P"],
+          "description": "Video quality option name."
+        },
+        "voiceoverSummary": {
+          "type": "string",
+          "description": "Voiceover engine and preset summary."
+        },
+        "timingConflictCount": {
+          "type": "integer",
+          "description": "Count of dialogue timing conflict segments."
+        },
+        "validated": {
+          "type": "boolean",
+          "description": "Whether the exported MP4 passed output validation."
+        },
+        "validationSummary": {
+          "type": "string",
+          "description": "Optional validation summary string."
+        },
+        "errorMessage": {
+          "type": "string",
+          "description": "Optional failure diagnostic message (secrets redacted)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when project record was created (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest project history update (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "projectTitle",
+        "videoDisplayName",
+        "videoDurationMs",
+        "videoWidth",
+        "videoHeight",
+        "statusHeadline",
+        "progressFraction",
+        "stageStatus",
+        "aspectRatioName",
+        "qualityName",
+        "voiceoverSummary",
+        "timingConflictCount",
+        "validated",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Per-user profile document isolated by Firebase Auth UID."
+    },
+    "/users/{userId}/preferences/{prefId}": {
+      "schema": { "$ref": "#/entities/UserPreferences" },
+      "description": "Per-user non-secret app preferences (app_settings)."
+    },
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/RecapProjectRecord" },
+      "description": "Per-user recap projects and processing history metadata."
+    }
+  }
+}

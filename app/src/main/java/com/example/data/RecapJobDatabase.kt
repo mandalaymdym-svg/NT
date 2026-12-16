@@ -26,6 +26,7 @@ import org.json.JSONObject
 @Entity(tableName = "recap_jobs")
 data class RecapJobEntity(
     @PrimaryKey val jobId: String,
+    val userId: String = "",
     val projectTitle: String = "",
     val videoUriString: String,
     val videoDisplayName: String,
@@ -61,29 +62,29 @@ data class RecapJobEntity(
 
 @Dao
 interface RecapJobDao {
-    @Query("SELECT * FROM recap_jobs ORDER BY updatedAtMs DESC LIMIT 1")
-    fun observeLatestJob(): Flow<RecapJobEntity?>
+    @Query("SELECT * FROM recap_jobs WHERE userId = :userId ORDER BY updatedAtMs DESC LIMIT 1")
+    fun observeLatestJob(userId: String): Flow<RecapJobEntity?>
 
-    @Query("SELECT * FROM recap_jobs ORDER BY updatedAtMs DESC")
-    fun observeAllJobs(): Flow<List<RecapJobEntity>>
+    @Query("SELECT * FROM recap_jobs WHERE userId = :userId ORDER BY updatedAtMs DESC")
+    fun observeAllJobs(userId: String): Flow<List<RecapJobEntity>>
 
-    @Query("SELECT * FROM recap_jobs WHERE jobId = :jobId LIMIT 1")
-    suspend fun getJobById(jobId: String): RecapJobEntity?
+    @Query("SELECT * FROM recap_jobs WHERE jobId = :jobId AND userId = :userId LIMIT 1")
+    suspend fun getJobById(jobId: String, userId: String): RecapJobEntity?
 
-    @Query("SELECT * FROM recap_jobs ORDER BY updatedAtMs DESC LIMIT 1")
-    suspend fun getLatestJob(): RecapJobEntity?
+    @Query("SELECT * FROM recap_jobs WHERE userId = :userId ORDER BY updatedAtMs DESC LIMIT 1")
+    suspend fun getLatestJob(userId: String): RecapJobEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertJob(job: RecapJobEntity)
 
-    @Query("DELETE FROM recap_jobs WHERE jobId = :jobId")
-    suspend fun deleteJobById(jobId: String)
+    @Query("DELETE FROM recap_jobs WHERE jobId = :jobId AND userId = :userId")
+    suspend fun deleteJobById(jobId: String, userId: String)
 
-    @Query("DELETE FROM recap_jobs WHERE updatedAtMs < :cutoffMs AND isRunning = 0")
-    suspend fun deleteExpiredJobs(cutoffMs: Long)
+    @Query("DELETE FROM recap_jobs WHERE userId = :userId AND updatedAtMs < :cutoffMs AND isRunning = 0")
+    suspend fun deleteExpiredJobs(userId: String, cutoffMs: Long)
 }
 
-@Database(entities = [RecapJobEntity::class], version = 4, exportSchema = false)
+@Database(entities = [RecapJobEntity::class], version = 5, exportSchema = false)
 abstract class StudioDatabase : RoomDatabase() {
     abstract fun recapJobDao(): RecapJobDao
 
@@ -103,21 +104,25 @@ abstract class StudioDatabase : RoomDatabase() {
     }
 }
 
-class RecapJobRepository(private val dao: RecapJobDao) {
-    val latestJobFlow: Flow<RecapJobEntity?> = dao.observeLatestJob()
-    val allJobsFlow: Flow<List<RecapJobEntity>> = dao.observeAllJobs()
+class RecapJobRepository(
+    private val dao: RecapJobDao,
+    private val userId: String = ""
+) {
+    val latestJobFlow: Flow<RecapJobEntity?> = dao.observeLatestJob(userId)
+    val allJobsFlow: Flow<List<RecapJobEntity>> = dao.observeAllJobs(userId)
 
-    suspend fun getLatestJob(): RecapJobEntity? = dao.getLatestJob()
+    suspend fun getLatestJob(): RecapJobEntity? = dao.getLatestJob(userId)
 
-    suspend fun getJobById(jobId: String): RecapJobEntity? = dao.getJobById(jobId)
+    suspend fun getJobById(jobId: String): RecapJobEntity? = dao.getJobById(jobId, userId)
 
-    suspend fun saveJob(job: RecapJobEntity) = dao.upsertJob(job.copy(updatedAtMs = System.currentTimeMillis()))
+    suspend fun saveJob(job: RecapJobEntity) =
+        dao.upsertJob(job.copy(userId = userId, updatedAtMs = System.currentTimeMillis()))
 
-    suspend fun deleteJob(jobId: String) = dao.deleteJobById(jobId)
+    suspend fun deleteJob(jobId: String) = dao.deleteJobById(jobId, userId)
 
     suspend fun cleanupOldJobs(retentionHours: Long = 168L) {
         val cutoff = System.currentTimeMillis() - retentionHours * 3600_000L
-        dao.deleteExpiredJobs(cutoff)
+        dao.deleteExpiredJobs(userId, cutoff)
     }
 
     companion object {

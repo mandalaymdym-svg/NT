@@ -1,0 +1,147 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.uid is string && data.uid == userId && data.uid.size() <= 128 &&
+             data.email is string && data.email.size() <= 320 &&
+             (!('displayName' in data) || data.displayName == null || (data.displayName is string && data.displayName.size() <= 120)) &&
+             (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 1024)) &&
+             data.providerId is string && data.providerId.size() >= 1 && data.providerId.size() <= 64 &&
+             data.emailVerified is bool;
+    }
+
+    function isValidUserPreferences(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+             data.voiceGender in ['FEMALE', 'MALE'] &&
+             data.speakingSpeed is number && data.speakingSpeed >= 0.75 && data.speakingSpeed <= 1.35 &&
+             data.voiceVolume is number && data.voiceVolume >= 0.0 && data.voiceVolume <= 1.0 &&
+             data.subtitleEnabled is bool &&
+             data.subtitleFont in ['ZAWGYI_ONE', 'NOTO_SANS_MYANMAR', 'PADAUK'] &&
+             data.subtitleSizeSp is number && data.subtitleSizeSp >= 14.0 && data.subtitleSizeSp <= 36.0 &&
+             data.subtitleVerticalPosition is number && data.subtitleVerticalPosition >= 0.08 && data.subtitleVerticalPosition <= 0.92 &&
+             data.videoAspectRatio in ['ORIGINAL', 'RATIO_9_16', 'RATIO_16_9'] &&
+             data.videoQuality in ['HD_720P', 'FHD_1080P'] &&
+             data.watermarkName is string && data.watermarkName.size() >= 1 && data.watermarkName.size() <= 60;
+    }
+
+    function isValidRecapProject(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+             data.projectTitle is string && data.projectTitle.size() >= 1 && data.projectTitle.size() <= 200 &&
+             data.videoDisplayName is string && data.videoDisplayName.size() >= 1 && data.videoDisplayName.size() <= 260 &&
+             data.videoDurationMs is int && data.videoDurationMs >= 0 && data.videoDurationMs <= 86400000 &&
+             data.videoWidth is int && data.videoWidth >= 0 && data.videoWidth <= 16384 &&
+             data.videoHeight is int && data.videoHeight >= 0 && data.videoHeight <= 16384 &&
+             data.statusHeadline is string && data.statusHeadline.size() <= 300 &&
+             data.progressFraction is number && data.progressFraction >= 0.0 && data.progressFraction <= 1.0 &&
+             data.stageStatus in ['RUNNING', 'COMPLETED', 'FAILED', 'PAUSED'] &&
+             data.aspectRatioName in ['ORIGINAL', 'RATIO_9_16', 'RATIO_16_9'] &&
+             data.qualityName in ['HD_720P', 'FHD_1080P'] &&
+             data.voiceoverSummary is string && data.voiceoverSummary.size() <= 160 &&
+             data.timingConflictCount is int && data.timingConflictCount >= 0 && data.timingConflictCount <= 10000 &&
+             data.validated is bool &&
+             (!('validationSummary' in data) || data.validationSummary == null || (data.validationSummary is string && data.validationSummary.size() <= 400)) &&
+             (!('errorMessage' in data) || data.errorMessage == null || (data.errorMessage is string && data.errorMessage.size() <= 600));
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['uid', 'email', 'providerId', 'emailVerified', 'createdAt', 'updatedAt', 'lastLoginAt']) &&
+                       incoming().keys().hasOnly(['uid', 'email', 'displayName', 'photoUrl', 'providerId', 'emailVerified', 'createdAt', 'updatedAt', 'lastLoginAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().lastLoginAt is timestamp && incoming().lastLoginAt <= request.time &&
+                       isValidUserProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming(), userId) &&
+                       incoming().uid == existing().uid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().lastLoginAt is timestamp && incoming().lastLoginAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'photoUrl', 'providerId', 'emailVerified', 'updatedAt', 'lastLoginAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /preferences/{prefId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(prefId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         prefId == 'app_settings' &&
+                         incoming().keys().hasAll(['userId', 'voiceGender', 'speakingSpeed', 'voiceVolume', 'subtitleEnabled', 'subtitleFont', 'subtitleSizeSp', 'subtitleVerticalPosition', 'videoAspectRatio', 'videoQuality', 'watermarkName', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'voiceGender', 'speakingSpeed', 'voiceVolume', 'subtitleEnabled', 'subtitleFont', 'subtitleSizeSp', 'subtitleVerticalPosition', 'videoAspectRatio', 'videoQuality', 'watermarkName', 'createdAt', 'updatedAt']) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidUserPreferences(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         prefId == 'app_settings' &&
+                         isValidUserPreferences(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['voiceGender', 'speakingSpeed', 'voiceVolume', 'subtitleEnabled', 'subtitleFont', 'subtitleSizeSp', 'subtitleVerticalPosition', 'videoAspectRatio', 'videoQuality', 'watermarkName', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(prefId);
+      }
+
+      match /projects/{projectId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(projectId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(projectId) &&
+                         incoming().keys().hasAll(['userId', 'projectTitle', 'videoDisplayName', 'videoDurationMs', 'videoWidth', 'videoHeight', 'statusHeadline', 'progressFraction', 'stageStatus', 'aspectRatioName', 'qualityName', 'voiceoverSummary', 'timingConflictCount', 'validated', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'projectTitle', 'videoDisplayName', 'videoDurationMs', 'videoWidth', 'videoHeight', 'statusHeadline', 'progressFraction', 'stageStatus', 'aspectRatioName', 'qualityName', 'voiceoverSummary', 'timingConflictCount', 'validated', 'validationSummary', 'errorMessage', 'createdAt', 'updatedAt']) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidRecapProject(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(projectId) &&
+                         isValidRecapProject(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['projectTitle', 'statusHeadline', 'progressFraction', 'stageStatus', 'aspectRatioName', 'qualityName', 'voiceoverSummary', 'timingConflictCount', 'validated', 'validationSummary', 'errorMessage', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(projectId);
+      }
+    }
+  }
+}

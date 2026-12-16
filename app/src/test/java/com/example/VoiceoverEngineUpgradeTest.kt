@@ -713,4 +713,79 @@ class VoiceoverEngineUpgradeTest {
         val allowBackupEnabled = (context.applicationInfo.flags and ApplicationInfo.FLAG_ALLOW_BACKUP) != 0
         assertFalse("android:allowBackup must be false to isolate user keys per phone", allowBackupEnabled)
     }
+
+    @Test
+    fun `multi-user uid isolation keeps User A and User B api keys and Room projects strictly separated`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repoA = SettingsRepository(context, "uid_user_alice")
+        val repoB = SettingsRepository(context, "uid_user_bob")
+
+        repoA.deleteAllApiKeys()
+        repoB.deleteAllApiKeys()
+
+        repoA.saveSingleApiKey(ApiKeyField.ASSEMBLY_AI, "aai_alice_only_secret")
+        repoA.saveSingleApiKey(ApiKeyField.GROQ_PRIMARY, "gsk_alice_only_secret")
+        repoB.saveSingleApiKey(ApiKeyField.ASSEMBLY_AI, "aai_bob_only_secret")
+        repoB.saveSingleApiKey(ApiKeyField.GROQ_PRIMARY, "gsk_bob_only_secret")
+
+        val settingsA = repoA.apiSettingsFlow.first()
+        val settingsB = repoB.apiSettingsFlow.first()
+        assertEquals("aai_alice_only_secret", settingsA.assemblyKey)
+        assertEquals("gsk_alice_only_secret", settingsA.groqKey1)
+        assertEquals("aai_bob_only_secret", settingsB.assemblyKey)
+        assertEquals("gsk_bob_only_secret", settingsB.groqKey1)
+
+        // Deleting User A's keys must not affect User B's keys
+        repoA.deleteAllApiKeys()
+        val afterClearA = repoA.apiSettingsFlow.first()
+        val afterClearB = repoB.apiSettingsFlow.first()
+        assertEquals("", afterClearA.assemblyKey)
+        assertEquals("", afterClearA.groqKey1)
+        assertEquals("aai_bob_only_secret", afterClearB.assemblyKey)
+        assertEquals("gsk_bob_only_secret", afterClearB.groqKey1)
+
+        // Room projects are also strictly isolated by UID
+        val db = androidx.room.Room.inMemoryDatabaseBuilder(
+            context,
+            com.example.data.StudioDatabase::class.java
+        ).allowMainThreadQueries().build()
+        try {
+            val jobRepoA = RecapJobRepository(db.recapJobDao(), "uid_user_alice")
+            val jobRepoB = RecapJobRepository(db.recapJobDao(), "uid_user_bob")
+
+            val jobA = RecapJobEntity(
+                jobId = "job_alice_1",
+                projectTitle = "Alice Private Movie",
+                videoUriString = "content://video/alice",
+                videoDisplayName = "alice.mp4",
+                videoDurationMs = 10_000L,
+                videoWidth = 1920,
+                videoHeight = 1080,
+                videoRotation = 0
+            )
+            val jobB = RecapJobEntity(
+                jobId = "job_bob_1",
+                projectTitle = "Bob Private Movie",
+                videoUriString = "content://video/bob",
+                videoDisplayName = "bob.mp4",
+                videoDurationMs = 12_000L,
+                videoWidth = 1080,
+                videoHeight = 1920,
+                videoRotation = 0
+            )
+
+            jobRepoA.saveJob(jobA)
+            jobRepoB.saveJob(jobB)
+
+            val listA = jobRepoA.allJobsFlow.first()
+            val listB = jobRepoB.allJobsFlow.first()
+            assertEquals(listOf("job_alice_1"), listA.map { it.jobId })
+            assertEquals(listOf("job_bob_1"), listB.map { it.jobId })
+            assertEquals(null, jobRepoB.getJobById("job_alice_1"))
+            assertEquals(null, jobRepoA.getJobById("job_bob_1"))
+        } finally {
+            db.close()
+        }
+    }
 }
+

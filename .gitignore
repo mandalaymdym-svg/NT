@@ -23,3 +23,5 @@ local.properties
 *encrypted_keys*
 debug.keystore
 .android-preview/
+*-debug.log
+
