@@ -1,26 +1,33 @@
 package com.example.viewmodel
 
 import android.app.Application
+import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.audio.LanguageAndVoiceRouter
+import com.example.audio.VoiceoverRouter
 import com.example.data.SettingsRepository
 import com.example.media.GlVideoRenderer
 import com.example.media.VideoProcessor
 import com.example.model.ApiSettings
 import com.example.model.BlurOverlayConfig
+import com.example.model.DetectedLanguage
+import com.example.model.EdgeVoiceCatalog
 import com.example.model.LlmEngine
 import com.example.model.LogoConfig
 import com.example.model.PipelineStepStatus
 import com.example.model.PipelineStepType
 import com.example.model.PipelineStepUi
+import com.example.model.ProviderDiagnosticState
 import com.example.model.RecapExportResult
 import com.example.model.SttEngine
 import com.example.model.StudioToolTab
 import com.example.model.SubtitleConfig
 import com.example.model.TranscriptSegment
+import com.example.model.TtsProviderMode
 import com.example.model.VideoMeta
-import com.example.model.VoiceEngine
 import com.example.model.WatermarkConfig
 import com.example.network.RecapApiClient
 import kotlinx.coroutines.CancellationException
@@ -57,6 +64,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     private val settingsRepo = SettingsRepository(application)
     private val apiClient = RecapApiClient()
+    private val voiceoverRouter = VoiceoverRouter(apiClient)
 
     val apiSettings: StateFlow<ApiSettings> = settingsRepo.apiSettingsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, ApiSettings())
@@ -64,7 +72,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val _uiState = MutableStateFlow(StudioUiState())
     val uiState: StateFlow<StudioUiState> = _uiState.asStateFlow()
 
+    private val _diagnosticState = MutableStateFlow(ProviderDiagnosticState())
+    val diagnosticState: StateFlow<ProviderDiagnosticState> = _diagnosticState.asStateFlow()
+
     private var pipelineJob: Job? = null
+    private var previewJob: Job? = null
+    private var previewPlayer: MediaPlayer? = null
 
     init {
         viewModelScope.launch {
@@ -80,7 +93,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     } else state.logoConfig
                 )
             }
+            val currentCfg = settingsRepo.apiSettingsFlow.first()
+            val elKey = currentCfg.activeElevenLabsKey()
+            if (elKey.isNotBlank()) {
+                refreshElevenLabsUsage(elKey)
+            }
         }
+    }
+
+    override fun onCleared() {
+        stopVoicePreview()
+        super.onCleared()
     }
 
     fun clearNotice() {
@@ -91,7 +114,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             runCatching {
                 val context = getApplication<Application>()
-                // Persist read permission if available
                 runCatching {
                     context.contentResolver.takePersistableUriPermission(
                         uri,
@@ -165,6 +187,18 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             settingsRepo.saveApiSettings(newSettings)
             _uiState.update { it.copy(userNotice = message) }
+            val key = newSettings.activeElevenLabsKey()
+            if (key.isNotBlank()) {
+                refreshElevenLabsUsage(key)
+            } else {
+                _diagnosticState.update {
+                    it.copy(
+                        elevenLabsStatus = "No API key configured",
+                        elevenLabsConnected = null,
+                        usageInfo = null
+                    )
+                }
+            }
         }
     }
 
@@ -173,6 +207,211 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             val updated = transform(apiSettings.value)
             settingsRepo.saveApiSettings(updated)
         }
+    }
+
+    fun refreshElevenLabsUsage(apiKey: String) {
+        val trimmed = apiKey.trim()
+        if (trimmed.isEmpty()) {
+            _diagnosticState.update {
+                it.copy(
+                    elevenLabsStatus = "No ElevenLabs key configured",
+                    elevenLabsConnected = false,
+                    usageInfo = null
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            runCatching { apiClient.fetchElevenLabsUsage(trimmed) }
+                .onSuccess { usage ->
+                    _diagnosticState.update {
+                        it.copy(
+                            elevenLabsConnected = !usage.isExhausted,
+                            elevenLabsStatus = usage.statusLabel,
+                            usageInfo = usage
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _diagnosticState.update {
+                        it.copy(
+                            elevenLabsConnected = false,
+                            elevenLabsStatus = err.message ?: "Unable to verify ElevenLabs usage"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun testProviderConnections(draftSettings: ApiSettings) {
+        viewModelScope.launch {
+            _diagnosticState.update {
+                it.copy(
+                    isTesting = true,
+                    elevenLabsStatus = "Checking ElevenLabs Free...",
+                    edgeTtsStatus = "Checking Edge TTS Free...",
+                    lastPreviewMessage = null
+                )
+            }
+
+            // 1. Test ElevenLabs Free Plan API & Quota
+            val elevenKey = draftSettings.activeElevenLabsKey()
+            var elevenConnected = false
+            var elevenStatus = "No ElevenLabs Free key entered"
+            var usageInfo = _diagnosticState.value.usageInfo
+            if (elevenKey.isNotBlank()) {
+                val res = runCatching { apiClient.fetchElevenLabsUsage(elevenKey) }
+                if (res.isSuccess) {
+                    val info = res.getOrThrow()
+                    usageInfo = info
+                    elevenConnected = !info.isExhausted
+                    elevenStatus = if (info.isExhausted) {
+                        "Exhausted (${info.characterCount}/${info.characterLimit})"
+                    } else {
+                        "Connected • ${info.remainingCharacters} chars left (${info.tier})"
+                    }
+                } else {
+                    elevenConnected = false
+                    elevenStatus = res.exceptionOrNull()?.message ?: "ElevenLabs connection failed"
+                }
+            }
+
+            // 2. Test Edge TTS Free connection with active English voice
+            val context = getApplication<Application>()
+            val testVoice = EdgeVoiceCatalog.findById(draftSettings.selectedEnglishVoiceId)
+                ?: EdgeVoiceCatalog.defaultEnglishVoice(draftSettings.englishAccent, draftSettings.voiceGender)
+            val tmpFile = File(context.cacheDir, "edge_conn_test_${System.currentTimeMillis()}.mp3")
+            val edgeRes = runCatching {
+                apiClient.synthesizeWithEdgeTtsFree(
+                    text = "Voice connection test successful.",
+                    voice = testVoice,
+                    speakingSpeed = draftSettings.speakingSpeed,
+                    outputMp3File = tmpFile
+                )
+            }
+            runCatching { tmpFile.delete() }
+            val edgeConnected = edgeRes.isSuccess && tmpFile.length() >= 0L
+            val edgeStatus = if (edgeRes.isSuccess) {
+                "Connected (${testVoice.id})"
+            } else {
+                "Unavailable: ${edgeRes.exceptionOrNull()?.message ?: "Connection failed"}"
+            }
+
+            _diagnosticState.update {
+                it.copy(
+                    isTesting = false,
+                    elevenLabsConnected = elevenConnected,
+                    elevenLabsStatus = elevenStatus,
+                    edgeTtsConnected = edgeConnected,
+                    edgeTtsStatus = edgeStatus,
+                    usageInfo = usageInfo,
+                    lastPreviewMessage = "Connection test completed"
+                )
+            }
+        }
+    }
+
+    fun previewVoice(draftSettings: ApiSettings, previewLanguage: DetectedLanguage) {
+        stopVoicePreview()
+        previewJob = viewModelScope.launch {
+            _diagnosticState.update {
+                it.copy(
+                    isPreviewing = true,
+                    lastPreviewMessage = "Synthesizing ${previewLanguage.label} preview..."
+                )
+            }
+            val sampleText = when (previewLanguage) {
+                DetectedLanguage.AMERICAN_ENGLISH ->
+                    "One unexpected decision changed everything in that quiet town."
+                DetectedLanguage.BRITISH_ENGLISH ->
+                    "Nobody realised the true colour of his secret until midnight."
+                DetectedLanguage.MYANMAR ->
+                    "အဲ့ဒီညက သူတို့အားလုံး မထင်မှတ်ထားတဲ့ အမှန်တရားကို တွေ့လိုက်ရပါတယ်။"
+            }
+
+            val context = getApplication<Application>()
+            val previewFile = File(context.cacheDir, "voice_preview.mp3")
+            voiceoverRouter.resetSessionState()
+
+            val result = runCatching {
+                voiceoverRouter.synthesizeSegment(
+                    text = sampleText,
+                    settings = draftSettings,
+                    outputMp3File = previewFile,
+                    explicitLanguage = previewLanguage
+                )
+            }
+
+            if (result.isFailure) {
+                val err = result.exceptionOrNull()?.message ?: "Voice preview failed"
+                _diagnosticState.update {
+                    it.copy(
+                        isPreviewing = false,
+                        lastPreviewMessage = "Preview error: $err"
+                    )
+                }
+                _uiState.update { it.copy(userNotice = err) }
+                return@launch
+            }
+
+            val outcome = result.getOrThrow()
+            _diagnosticState.update {
+                it.copy(
+                    isPreviewing = true,
+                    lastPreviewMessage = "Playing: ${outcome.providerUsed} • ${outcome.voiceIdUsed}"
+                )
+            }
+
+            // Refresh usage if ElevenLabs ran
+            if (outcome.providerUsed.contains("ElevenLabs", ignoreCase = true) &&
+                draftSettings.activeElevenLabsKey().isNotBlank()
+            ) {
+                runCatching { apiClient.fetchElevenLabsUsage(draftSettings.activeElevenLabsKey()) }
+                    .onSuccess { info ->
+                        _diagnosticState.update { it.copy(usageInfo = info, elevenLabsStatus = info.statusLabel) }
+                    }
+            }
+
+            runCatching {
+                val mp = MediaPlayer().apply {
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .build()
+                    )
+                    setDataSource(previewFile.absolutePath)
+                    setOnCompletionListener {
+                        stopVoicePreview()
+                    }
+                    setOnErrorListener { _, _, _ ->
+                        stopVoicePreview()
+                        true
+                    }
+                    prepare()
+                    start()
+                }
+                previewPlayer = mp
+            }.onFailure { err ->
+                _diagnosticState.update {
+                    it.copy(
+                        isPreviewing = false,
+                        lastPreviewMessage = "Unable to play audio: ${err.message}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun stopVoicePreview() {
+        previewJob?.cancel()
+        previewJob = null
+        runCatching {
+            previewPlayer?.stop()
+            previewPlayer?.release()
+        }
+        previewPlayer = null
+        _diagnosticState.update { it.copy(isPreviewing = false) }
     }
 
     fun validateKeysBeforeStart(): String? {
@@ -187,10 +426,22 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         if (!hasLlmKey) {
             return "Please set a Groq API Key or Gemini Free Plan Key in Settings first."
         }
-        val hasVoice = (cfg.voiceEngine == VoiceEngine.ELEVENLABS && cfg.activeElevenLabsKey().isNotBlank()) ||
-            cfg.edgeTtsUniversalEnabled
-        if (!hasVoice) {
-            return "Please set an ElevenLabs API Key or enable Edge TTS Universal in Settings."
+        when (cfg.effectiveTtsMode()) {
+            TtsProviderMode.ELEVENLABS_ONLY -> {
+                if (cfg.activeElevenLabsKey().isBlank()) {
+                    return "Manual ElevenLabs mode requires an ElevenLabs Free Plan API Key in Settings."
+                }
+            }
+            TtsProviderMode.EDGE_TTS_ONLY -> {
+                if (!cfg.edgeTtsUniversalEnabled) {
+                    return "Edge TTS Free is disabled in Settings."
+                }
+            }
+            TtsProviderMode.AUTO -> {
+                if (cfg.activeElevenLabsKey().isBlank() && !cfg.edgeTtsUniversalEnabled) {
+                    return "Please configure an ElevenLabs API Key or enable Edge TTS Free in Settings."
+                }
+            }
         }
         return null
     }
@@ -213,6 +464,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
         pipelineJob?.cancel()
         pipelineJob = viewModelScope.launch {
+            voiceoverRouter.resetSessionState()
             _uiState.update {
                 it.copy(
                     isProcessing = true,
@@ -331,58 +583,96 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         }
                     }
                 }
-                markStep(currentStep, PipelineStepStatus.COMPLETED, "Burmese everyday dialogue ready (${bundle.segments.size} lines)")
+                markStep(currentStep, PipelineStepStatus.COMPLETED, "Dialogue script ready (${bundle.segments.size} lines)")
 
-                // 5. TIMELINE & CAPTION
+                // 5. TIMELINE & CAPTION (Including Mixed-Language Chronological Split)
                 currentStep = PipelineStepType.TIMELINE_CAPTION
-                markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "Aligning timeline & crafting TikTok hashtags...")
+                markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "Detecting segment languages & crafting TikTok hashtags...")
                 updateProgress(0.50f, "Aligning segments to ${formatMs(meta.durationMs)} timeline...")
-                val alignedSegments = bundle.segments.mapIndexed { idx, seg ->
+                val clampedBase = bundle.segments.mapIndexed { idx, seg ->
                     val clampedStart = seg.startMs.coerceIn(0L, maxOf(0L, meta.durationMs - 500L))
                     val clampedEnd = seg.endMs.coerceIn(clampedStart + 400L, meta.durationMs)
                     seg.copy(index = idx, startMs = clampedStart, endMs = clampedEnd)
                 }
+                val alignedSegments = LanguageAndVoiceRouter.normalizeAndSplitMixedSegments(
+                    segments = clampedBase,
+                    preferredAccent = settings.englishAccent
+                )
                 markStep(
                     currentStep,
                     PipelineStepStatus.COMPLETED,
-                    "Timeline synced • ${bundle.hashtags.size} viral hashtags ready"
+                    "Timeline synced (${alignedSegments.size} language segments) • ${bundle.hashtags.size} hashtags ready"
                 )
 
-                // 6. SUBTITLES & VOICEOVER (Mature 25yo Female Voice)
+                // 6. SUBTITLES & VOICEOVER (ElevenLabs Free Priority -> Edge TTS Free Fallback)
                 currentStep = PipelineStepType.SUBTITLES_VOICEOVER
-                markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "Generating mature 25yo female Burmese voiceover...")
+                markStep(
+                    currentStep,
+                    PipelineStepStatus.IN_PROGRESS,
+                    "Synthesizing voiceover (${settings.effectiveTtsMode().shortLabel})..."
+                )
                 val voicedSegments = mutableListOf<TranscriptSegment>()
+                val providersSeen = linkedSetOf<String>()
+                var fallbackUsed = false
+
                 for (i in alignedSegments.indices) {
                     val seg = alignedSegments[i]
                     val mp3File = File(workDir, "vo_$i.mp3")
                     val textToSpeak = seg.burmeseText.ifBlank { seg.originalText }
 
-                    synthesizeSegmentWithFallback(
+                    val outcome = voiceoverRouter.synthesizeSegment(
                         text = textToSpeak,
                         settings = settings,
-                        outMp3 = mp3File
+                        outputMp3File = mp3File,
+                        explicitLanguage = seg.detectedLanguage
                     )
-                    voicedSegments.add(seg.copy(voiceAudioPath = mp3File.absolutePath))
+                    providersSeen.add(outcome.providerUsed)
+                    if (outcome.fallbackTriggered) fallbackUsed = true
+
+                    voicedSegments.add(
+                        seg.copy(
+                            voiceAudioPath = mp3File.absolutePath,
+                            detectedLanguage = outcome.detectedLanguage,
+                            providerUsed = outcome.providerUsed,
+                            voiceIdUsed = outcome.voiceIdUsed
+                        )
+                    )
 
                     val stepFrac = (i + 1).toFloat() / alignedSegments.size.toFloat()
                     updateProgress(
                         0.50f + stepFrac * 0.22f,
-                        "Voiceover ${i + 1}/${alignedSegments.size} (${settings.voiceEngine.label})..."
+                        "Voiceover ${i + 1}/${alignedSegments.size} (${outcome.providerUsed})..."
                     )
                     markStep(
                         currentStep,
                         PipelineStepStatus.IN_PROGRESS,
-                        "Synthesized ${i + 1}/${alignedSegments.size} Burmese voice clips"
+                        "Synthesized ${i + 1}/${alignedSegments.size} • ${outcome.providerUsed} (${outcome.detectedLanguage.label})"
                     )
                 }
-                markStep(currentStep, PipelineStepStatus.COMPLETED, "All ${voicedSegments.size} voiceover clips & subtitles ready")
 
-                // 7. RENDER VIDEO (Full-Length 9:16 MP4)
+                val providerSummary = when {
+                    providersSeen.isEmpty() -> settings.effectiveTtsMode().shortLabel
+                    fallbackUsed && providersSeen.any { it.contains("ElevenLabs") } ->
+                        "ElevenLabs Free → Edge TTS (Auto Fallback)"
+                    else -> providersSeen.joinToString(" + ")
+                }
+
+                if (settings.activeElevenLabsKey().isNotBlank()) {
+                    refreshElevenLabsUsage(settings.activeElevenLabsKey())
+                }
+
+                markStep(
+                    currentStep,
+                    PipelineStepStatus.COMPLETED,
+                    "${voicedSegments.size} clips ready • Provider: $providerSummary"
+                )
+
+                // 7. RENDER VIDEO (Full-Length 9:16 MP4 with Audio-Synced Subtitles)
                 currentStep = PipelineStepType.RENDER_VIDEO
-                markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "Mixing full-duration audio & rendering 9:16 frames...")
+                markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "Normalizing audio & syncing subtitles...")
                 updateProgress(0.74f, "Building full-length audio timeline...")
 
-                val timelinePcm = VideoProcessor.buildFullTimelineAudioPcm(
+                val timelineResult = VideoProcessor.buildSyncedTimelineAudio(
                     context = context,
                     sourceVideoUri = meta.uri,
                     durationMs = meta.durationMs,
@@ -396,8 +686,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 GlVideoRenderer.renderFullLengthRecapMp4(
                     context = context,
                     videoMeta = meta,
-                    segments = voicedSegments,
-                    timelinePcm = timelinePcm,
+                    segments = timelineResult.syncedSegments,
+                    timelinePcm = timelineResult.pcm,
                     subtitleConfig = stateSnap.subtitleConfig,
                     blurConfig = stateSnap.blurConfig,
                     logoConfig = stateSnap.logoConfig,
@@ -418,7 +708,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 val verifiedDuration = VideoProcessor.verifyOutputDurationMs(outMp4)
                 val finalDuration = if (verifiedDuration > 0L) verifiedDuration else meta.durationMs
 
-                // Generate best-scene 9:16 Thumbnail with top-center story hook headline
                 updateProgress(0.98f, "Generating 9:16 best-scene thumbnail...")
                 val thumbFile = File(outDir, "NT_Thumb_${System.currentTimeMillis()}.png")
                 VideoProcessor.generateBestSceneThumbnail(
@@ -432,9 +721,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 markStep(
                     currentStep,
                     PipelineStepStatus.COMPLETED,
-                    "Exported full ${formatMs(finalDuration)} MP4"
+                    "Exported full ${formatMs(finalDuration)} MP4 ($providerSummary)"
                 )
-                updateProgress(1.0f, "Complete • Full ${formatMs(finalDuration)} Recap Ready")
+                updateProgress(1.0f, "Complete • $providerSummary • ${formatMs(finalDuration)}")
 
                 _uiState.update {
                     it.copy(
@@ -447,7 +736,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                             thumbnailHeadline = bundle.thumbnailHeadline,
                             tiktokCaption = bundle.tiktokCaption,
                             hashtags = bundle.hashtags,
-                            segments = voicedSegments
+                            segments = timelineResult.syncedSegments,
+                            voiceoverProviderSummary = providerSummary
                         )
                     )
                 }
@@ -464,73 +754,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 }
             } finally {
                 runCatching { workDir.deleteRecursively() }
-            }
-        }
-    }
-
-    private suspend fun synthesizeSegmentWithFallback(
-        text: String,
-        settings: ApiSettings,
-        outMp3: File
-    ) {
-        if (settings.voiceEngine == VoiceEngine.EDGE_TTS_UNIVERSAL) {
-            try {
-                apiClient.synthesizeEdgeTtsUniversal(text, outMp3)
-                return
-            } catch (edgeErr: Exception) {
-                val elevenKey = settings.activeElevenLabsKey()
-                if (elevenKey.isNotBlank()) {
-                    try {
-                        apiClient.synthesizeElevenLabsVoiceover(text, elevenKey, outMp3)
-                        return
-                    } catch (elevenErr: Exception) {
-                        val backupKey = settings.backupElevenLabsKey()
-                        if (backupKey != null) {
-                            apiClient.synthesizeElevenLabsVoiceover(text, backupKey, outMp3)
-                            return
-                        }
-                        throw IllegalStateException(
-                            "Edge TTS failed (${edgeErr.message}); ElevenLabs backup failed (${elevenErr.message})"
-                        )
-                    }
-                }
-                throw edgeErr
-            }
-        }
-
-        // ElevenLabs selected (Mature 25yo female voice)
-        val primaryKey = settings.activeElevenLabsKey()
-        if (primaryKey.isBlank()) {
-            if (settings.edgeTtsUniversalEnabled) {
-                apiClient.synthesizeEdgeTtsUniversal(text, outMp3)
-                return
-            }
-            throw IllegalStateException("ElevenLabs API Key is not configured.")
-        }
-
-        try {
-            apiClient.synthesizeElevenLabsVoiceover(text, primaryKey, outMp3)
-        } catch (primaryErr: Exception) {
-            val backupKey = settings.backupElevenLabsKey()
-            var latestElevenErr = primaryErr
-            if (backupKey != null) {
-                try {
-                    apiClient.synthesizeElevenLabsVoiceover(text, backupKey, outMp3)
-                    return
-                } catch (backupErr: Exception) {
-                    latestElevenErr = backupErr
-                }
-            }
-            if (settings.edgeTtsUniversalEnabled) {
-                try {
-                    apiClient.synthesizeEdgeTtsUniversal(text, outMp3)
-                } catch (edgeErr: Exception) {
-                    throw IllegalStateException(
-                        "ElevenLabs failed (${latestElevenErr.message}); Edge TTS fallback failed (${edgeErr.message})"
-                    )
-                }
-            } else {
-                throw latestElevenErr
             }
         }
     }
@@ -592,7 +815,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateThumbnailHeadlineAndRegenerate(newHeadline: String) {
-        val result = _uiState.value.exportResult ?: return
+        _uiState.value.exportResult ?: return
         val meta = _uiState.value.videoMeta ?: return
         viewModelScope.launch {
             val context = getApplication<Application>()

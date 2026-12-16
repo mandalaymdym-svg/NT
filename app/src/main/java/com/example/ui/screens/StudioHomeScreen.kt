@@ -69,10 +69,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.ApiSettings
+import com.example.model.EdgeVoiceCatalog
+import com.example.model.EnglishAccent
 import com.example.model.LlmEngine
 import com.example.model.SttEngine
 import com.example.model.StudioToolTab
+import com.example.model.TtsProviderMode
 import com.example.model.VoiceEngine
+import com.example.model.VoiceGender
 import com.example.ui.components.LivePreviewStage
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.CoralAccent
@@ -153,7 +157,7 @@ fun StudioHomeScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "9:16 Burmese Recap • 25yo Female Voiceover",
+                                text = "${apiSettings.effectiveTtsMode().shortLabel} • ${apiSettings.englishAccent.localeCode} & my-MM • ${apiSettings.voiceGender.label}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -274,7 +278,7 @@ fun StudioHomeScreen(
                     ) {
                         StudioToolTile(
                             title = StudioToolTab.KEY_SWITCH.titleMm,
-                            subtitle = "${apiSettings.sttEngine.label} • ${if (apiSettings.voiceEngine == VoiceEngine.ELEVENLABS) "11Labs #${apiSettings.activeElevenLabsIndex}" else "EdgeTTS"}",
+                            subtitle = "${apiSettings.sttEngine.label} • ${apiSettings.effectiveTtsMode().shortLabel}",
                             icon = Icons.Rounded.Key,
                             selected = uiState.activeToolTab == StudioToolTab.KEY_SWITCH,
                             accentColor = AmberGold,
@@ -579,9 +583,61 @@ private fun KeySwitchControlsPanel(
             ) {
                 Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, tint = CoralAccent, modifier = Modifier.size(15.dp))
                 Text(
-                    text = "Voiceover Locked: Mature Female (Age 25)",
+                    text = "Voice Routing: ${apiSettings.effectiveTtsMode().label} • ${apiSettings.voiceGender.label} • ${apiSettings.englishAccent.localeCode} & my-MM",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
+        }
+
+        Text("TTS Provider Mode", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            TtsProviderMode.entries.forEach { mode ->
+                FilterChip(
+                    selected = apiSettings.ttsProviderMode == mode,
+                    onClick = {
+                        onQuickSwitch {
+                            it.copy(
+                                ttsProviderMode = mode,
+                                voiceEngine = if (mode == TtsProviderMode.EDGE_TTS_ONLY) VoiceEngine.EDGE_TTS_UNIVERSAL else VoiceEngine.ELEVENLABS,
+                                edgeTtsUniversalEnabled = if (mode == TtsProviderMode.EDGE_TTS_ONLY) true else it.edgeTtsUniversalEnabled
+                            )
+                        }
+                    },
+                    label = { Text(mode.shortLabel, style = MaterialTheme.typography.labelSmall) }
+                )
+            }
+        }
+
+        Text("Voice Gender & Accent", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            VoiceGender.entries.forEach { g ->
+                FilterChip(
+                    selected = apiSettings.voiceGender == g,
+                    onClick = {
+                        onQuickSwitch {
+                            it.copy(
+                                voiceGender = g,
+                                selectedEnglishVoiceId = EdgeVoiceCatalog.defaultEnglishVoice(it.englishAccent, g).id,
+                                selectedMyanmarVoiceId = EdgeVoiceCatalog.defaultMyanmarVoice(g).id
+                            )
+                        }
+                    },
+                    label = { Text(g.label, style = MaterialTheme.typography.labelSmall) }
+                )
+            }
+            EnglishAccent.entries.forEach { acc ->
+                FilterChip(
+                    selected = apiSettings.englishAccent == acc,
+                    onClick = {
+                        onQuickSwitch {
+                            it.copy(
+                                englishAccent = acc,
+                                selectedEnglishVoiceId = EdgeVoiceCatalog.defaultEnglishVoice(acc, it.voiceGender).id
+                            )
+                        }
+                    },
+                    label = { Text(acc.localeCode, style = MaterialTheme.typography.labelSmall) }
                 )
             }
         }
@@ -622,22 +678,17 @@ private fun KeySwitchControlsPanel(
             }
         }
 
-        Text("Voiceover Key / Engine", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("ElevenLabs Active Key", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterChip(
-                selected = apiSettings.voiceEngine == VoiceEngine.ELEVENLABS && apiSettings.activeElevenLabsIndex == 1,
-                onClick = { onQuickSwitch { it.copy(voiceEngine = VoiceEngine.ELEVENLABS, activeElevenLabsIndex = 1) } },
-                label = { Text("ElevenLabs #1", style = MaterialTheme.typography.labelSmall) }
+                selected = apiSettings.activeElevenLabsIndex == 1,
+                onClick = { onQuickSwitch { it.copy(activeElevenLabsIndex = 1) } },
+                label = { Text(if (apiSettings.elevenLabsKey1.isNotBlank()) "11Labs #1 (Ready)" else "11Labs #1 (Empty)", style = MaterialTheme.typography.labelSmall) }
             )
             FilterChip(
-                selected = apiSettings.voiceEngine == VoiceEngine.ELEVENLABS && apiSettings.activeElevenLabsIndex == 2,
-                onClick = { onQuickSwitch { it.copy(voiceEngine = VoiceEngine.ELEVENLABS, activeElevenLabsIndex = 2) } },
-                label = { Text("ElevenLabs #2", style = MaterialTheme.typography.labelSmall) }
-            )
-            FilterChip(
-                selected = apiSettings.voiceEngine == VoiceEngine.EDGE_TTS_UNIVERSAL,
-                onClick = { onQuickSwitch { it.copy(voiceEngine = VoiceEngine.EDGE_TTS_UNIVERSAL, edgeTtsUniversalEnabled = true) } },
-                label = { Text("Edge TTS Universal", style = MaterialTheme.typography.labelSmall) }
+                selected = apiSettings.activeElevenLabsIndex == 2,
+                onClick = { onQuickSwitch { it.copy(activeElevenLabsIndex = 2) } },
+                label = { Text(if (apiSettings.elevenLabsKey2.isNotBlank()) "11Labs #2 (Ready)" else "11Labs #2 (Empty)", style = MaterialTheme.typography.labelSmall) }
             )
         }
     }

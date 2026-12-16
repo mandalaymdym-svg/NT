@@ -5,13 +5,17 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.ApiSettings
+import com.example.model.EnglishAccent
 import com.example.model.LlmEngine
 import com.example.model.SttEngine
+import com.example.model.TtsProviderMode
 import com.example.model.VoiceEngine
+import com.example.model.VoiceGender
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -32,11 +36,21 @@ class SettingsRepository(private val context: Context) {
         val STT_ENGINE = stringPreferencesKey("stt_engine")
         val LLM_ENGINE = stringPreferencesKey("llm_engine")
         val VOICE_ENGINE = stringPreferencesKey("voice_engine")
+        val TTS_PROVIDER_MODE = stringPreferencesKey("tts_provider_mode")
+        val VOICE_GENDER = stringPreferencesKey("voice_gender")
+        val ENGLISH_ACCENT = stringPreferencesKey("english_accent")
+        val SELECTED_ENGLISH_VOICE_ID = stringPreferencesKey("selected_english_voice_id")
+        val SELECTED_MYANMAR_VOICE_ID = stringPreferencesKey("selected_myanmar_voice_id")
+        val SPEAKING_SPEED = floatPreferencesKey("speaking_speed")
         val WATERMARK_NAME = stringPreferencesKey("watermark_name")
         val LOGO_URI = stringPreferencesKey("logo_uri")
     }
 
     val apiSettingsFlow: Flow<ApiSettings> = context.studioDataStore.data.map { prefs ->
+        val legacyVoice = prefs[Keys.VOICE_ENGINE]?.let { runCatching { VoiceEngine.valueOf(it) }.getOrNull() }
+            ?: VoiceEngine.ELEVENLABS
+        val providerMode = prefs[Keys.TTS_PROVIDER_MODE]?.let { runCatching { TtsProviderMode.valueOf(it) }.getOrNull() }
+            ?: if (legacyVoice == VoiceEngine.EDGE_TTS_UNIVERSAL) TtsProviderMode.EDGE_TTS_ONLY else TtsProviderMode.AUTO
         ApiSettings(
             groqKey1 = prefs[Keys.GROQ_KEY_1] ?: "",
             groqKey2 = prefs[Keys.GROQ_KEY_2] ?: "",
@@ -51,8 +65,15 @@ class SettingsRepository(private val context: Context) {
                 ?: SttEngine.GROQ_WHISPER,
             llmEngine = prefs[Keys.LLM_ENGINE]?.let { runCatching { LlmEngine.valueOf(it) }.getOrNull() }
                 ?: LlmEngine.GROQ_LLAMA,
-            voiceEngine = prefs[Keys.VOICE_ENGINE]?.let { runCatching { VoiceEngine.valueOf(it) }.getOrNull() }
-                ?: VoiceEngine.ELEVENLABS
+            voiceEngine = legacyVoice,
+            ttsProviderMode = providerMode,
+            voiceGender = prefs[Keys.VOICE_GENDER]?.let { runCatching { VoiceGender.valueOf(it) }.getOrNull() }
+                ?: VoiceGender.FEMALE,
+            englishAccent = prefs[Keys.ENGLISH_ACCENT]?.let { runCatching { EnglishAccent.valueOf(it) }.getOrNull() }
+                ?: EnglishAccent.AMERICAN,
+            selectedEnglishVoiceId = prefs[Keys.SELECTED_ENGLISH_VOICE_ID] ?: "en-US-AriaNeural",
+            selectedMyanmarVoiceId = prefs[Keys.SELECTED_MYANMAR_VOICE_ID] ?: "my-MM-NilarNeural",
+            speakingSpeed = (prefs[Keys.SPEAKING_SPEED] ?: 1.0f).coerceIn(0.75f, 1.35f)
         )
     }
 
@@ -72,7 +93,18 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.ACTIVE_ELEVEN_INDEX] = settings.activeElevenLabsIndex
             prefs[Keys.STT_ENGINE] = settings.sttEngine.name
             prefs[Keys.LLM_ENGINE] = settings.llmEngine.name
-            prefs[Keys.VOICE_ENGINE] = settings.voiceEngine.name
+            val syncedLegacyVoice = if (settings.ttsProviderMode == TtsProviderMode.EDGE_TTS_ONLY) {
+                VoiceEngine.EDGE_TTS_UNIVERSAL
+            } else {
+                VoiceEngine.ELEVENLABS
+            }
+            prefs[Keys.VOICE_ENGINE] = syncedLegacyVoice.name
+            prefs[Keys.TTS_PROVIDER_MODE] = settings.ttsProviderMode.name
+            prefs[Keys.VOICE_GENDER] = settings.voiceGender.name
+            prefs[Keys.ENGLISH_ACCENT] = settings.englishAccent.name
+            prefs[Keys.SELECTED_ENGLISH_VOICE_ID] = settings.selectedEnglishVoiceId
+            prefs[Keys.SELECTED_MYANMAR_VOICE_ID] = settings.selectedMyanmarVoiceId
+            prefs[Keys.SPEAKING_SPEED] = settings.speakingSpeed.coerceIn(0.75f, 1.35f)
         }
     }
 

@@ -262,68 +262,92 @@ object VideoProcessor {
         }
     }
 
+    data class TimelineAudioResult(
+        val pcm: ShortArray,
+        val syncedSegments: List<TranscriptSegment>
+    )
+
     /**
      * Builds a full-duration 44100 Hz mono PCM array matching the exact [durationMs] of the video.
-     * Original video audio is completely muted; only the Burmese voiceover segments are placed
-     * at their exact original [startMs] timestamps across the full video duration.
+     * Original video audio is completely muted; voiceover clips are placed non-overlapping with
+     * consistent volume, natural pauses, no unnatural stretching, and exact subtitle sync.
      */
-    suspend fun buildFullTimelineAudioPcm(
+    suspend fun buildSyncedTimelineAudio(
         context: Context,
         sourceVideoUri: Uri,
         durationMs: Long,
         segments: List<TranscriptSegment>
-    ): ShortArray = withContext(Dispatchers.IO) {
+    ): TimelineAudioResult = withContext(Dispatchers.IO) {
         val sampleRate = 44100
-        val totalSamples = max(sampleRate, ((durationMs * sampleRate) / 1000L).toInt())
-        val timeline = ShortArray(totalSamples)
-        val voiceTimeline = IntArray(totalSamples)
-        var prevEndSample = 0
-
-        for (i in segments.indices) {
-            val seg = segments[i]
-            val path = seg.voiceAudioPath ?: continue
-            if (!File(path).exists()) continue
-
+        val decodedClips = segments.mapNotNull { seg ->
+            val path = seg.voiceAudioPath ?: return@mapNotNull null
+            if (!File(path).exists()) return@mapNotNull null
             val rawClip = decodeAudioTrackToMonoPcm(
                 context = null,
                 uri = null,
                 filePath = path,
                 targetSampleRate = sampleRate
-            ) ?: continue
+            ) ?: return@mapNotNull null
+            seg to rawClip
+        }
+        assembleTimelineFromDecodedClips(durationMs, decodedClips, sampleRate)
+    }
 
-            val trimmed = trimSilence(rawClip, threshold = 45)
+    suspend fun buildFullTimelineAudioPcm(
+        context: Context,
+        sourceVideoUri: Uri,
+        durationMs: Long,
+        segments: List<TranscriptSegment>
+    ): ShortArray = buildSyncedTimelineAudio(context, sourceVideoUri, durationMs, segments).pcm
+
+    /**
+     * Pure-JVM timeline assembly & subtitle timestamp synchronization:
+     * - Trims dead leading/trailing silence (>25ms margin kept for natural breathing)
+     * - Normalizes speech RMS loudness across providers (ElevenLabs & Edge TTS match cleanly)
+     * - Preserves natural cadence WITHOUT unnaturally stretching audio
+     * - Prevents overlapping segments (minimum 80ms natural pause between lines)
+     * - Returns updated [TranscriptSegment] timestamps synchronized to the exact audio start/end
+     */
+    internal fun assembleTimelineFromDecodedClips(
+        durationMs: Long,
+        clips: List<Pair<TranscriptSegment, ShortArray>>,
+        sampleRate: Int = 44100
+    ): TimelineAudioResult {
+        val totalSamples = max(sampleRate, ((durationMs * sampleRate) / 1000L).toInt())
+        val timeline = ShortArray(totalSamples)
+        val voiceTimeline = IntArray(totalSamples)
+        val syncedSegments = mutableListOf<TranscriptSegment>()
+
+        val minPauseSamples = (sampleRate * 0.080).roundToInt() // 80ms clean inter-line pause
+        var prevEndSample = 0
+
+        for ((seg, rawClip) in clips) {
+            val trimmed = trimSilence(rawClip, threshold = 48, keepMarginSamples = sampleRate / 40)
             if (trimmed.isEmpty()) continue
 
+            val normalized = normalizeLoudness(trimmed)
+
             val desiredStart = ((seg.startMs * sampleRate) / 1000L).toInt()
-                .coerceIn(0, totalSamples - 1)
-            val startSample = max(
-                desiredStart,
-                if (prevEndSample > 0) prevEndSample + (sampleRate / 22) else 0
-            )
-            if (startSample >= totalSamples - (sampleRate / 10)) break
-
-            val nextStartSample = if (i + 1 < segments.size) {
-                ((segments[i + 1].startMs * sampleRate) / 1000L).toInt()
+                .coerceIn(0, max(0, totalSamples - 1))
+            var startSample = if (prevEndSample > 0) {
+                max(desiredStart, prevEndSample + minPauseSamples)
             } else {
-                totalSamples
-            }
-            val nextSlotEnd = min(totalSamples, max(startSample + sampleRate / 2, nextStartSample - (sampleRate / 25)))
-            val availableToNext = max(1, nextSlotEnd - startSample)
-            val remainingSamples = max(1, totalSamples - startSample)
-
-            // Cap normal compression to 1.20x so Burmese pronunciation stays crystal clear and natural
-            val gentleMinLen = (trimmed.size / 1.20).roundToInt()
-            val targetLen = min(remainingSamples, max(availableToNext, gentleMinLen))
-
-            val fitted = if (trimmed.size > targetLen && targetLen >= sampleRate / 5) {
-                timeStretchToLength(trimmed, targetLen, sampleRate)
-            } else {
-                trimmed
+                desiredStart
             }
 
-            // Apply gentle 6ms fade-in/out to prevent clicks between Burmese lines
-            val fadeSamples = min(fitted.size / 6, (sampleRate * 0.006).roundToInt())
-            val writeLen = min(fitted.size, totalSamples - startSample)
+            // If this final clip would overrun video end, shift left into slack space rather than stretching audio
+            val overflow = (startSample + normalized.size) - totalSamples
+            if (overflow > 0) {
+                val earliestAllowed = if (prevEndSample > 0) prevEndSample + minPauseSamples else 0
+                startSample = max(earliestAllowed, startSample - overflow)
+            }
+
+            if (startSample >= totalSamples - (sampleRate / 12)) break
+
+            val writeLen = min(normalized.size, totalSamples - startSample)
+            if (writeLen <= 0) continue
+
+            val fadeSamples = min(writeLen / 8, (sampleRate * 0.008).roundToInt())
             for (k in 0 until writeLen) {
                 val dst = startSample + k
                 val env = when {
@@ -331,19 +355,67 @@ object VideoProcessor {
                     fadeSamples > 0 && k >= writeLen - fadeSamples -> (writeLen - 1 - k).toFloat() / fadeSamples.toFloat()
                     else -> 1f
                 }.coerceIn(0f, 1f)
-                voiceTimeline[dst] += (fitted[k] * env).roundToInt()
+                voiceTimeline[dst] += (normalized[k] * env).roundToInt()
             }
+
+            val actualStartMs = (startSample.toLong() * 1000L) / sampleRate
+            val actualEndMs = ((startSample + writeLen).toLong() * 1000L) / sampleRate
+            syncedSegments.add(
+                seg.copy(
+                    startMs = actualStartMs,
+                    endMs = max(actualStartMs + 250L, actualEndMs)
+                )
+            )
             prevEndSample = startSample + writeLen
         }
 
         for (i in 0 until totalSamples) {
-            timeline[i] = voiceTimeline[i].coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+            timeline[i] = voiceTimeline[i]
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                .toShort()
         }
 
-        timeline
+        return TimelineAudioResult(
+            pcm = timeline,
+            syncedSegments = syncedSegments
+        )
     }
 
-    private fun trimSilence(samples: ShortArray, threshold: Int = 45): ShortArray {
+    internal fun normalizeLoudness(samples: ShortArray, targetRmsRatio: Double = 0.16): ShortArray {
+        if (samples.isEmpty()) return samples
+        var sumSq = 0.0
+        var activeCount = 0
+        var peak = 0
+        for (s in samples) {
+            val a = abs(s.toInt())
+            if (a > peak) peak = a
+            if (a > 60) {
+                sumSq += a.toDouble() * a.toDouble()
+                activeCount++
+            }
+        }
+        if (activeCount == 0 || peak == 0) return samples
+        val currentRms = kotlin.math.sqrt(sumSq / activeCount) / 32767.0
+        if (currentRms < 1e-4) return samples
+
+        val desiredGain = (targetRmsRatio / currentRms).coerceIn(0.25, 4.5)
+        val maxSafeGain = (32767.0 * 0.90) / peak.toDouble()
+        val gain = min(desiredGain, maxSafeGain)
+        if (abs(gain - 1.0) < 0.04) return samples
+
+        return ShortArray(samples.size) { idx ->
+            (samples[idx] * gain)
+                .roundToInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                .toShort()
+        }
+    }
+
+    private fun trimSilence(
+        samples: ShortArray,
+        threshold: Int = 48,
+        keepMarginSamples: Int = 0
+    ): ShortArray {
         var start = 0
         while (start < samples.size && abs(samples[start].toInt()) < threshold) {
             start++
@@ -352,7 +424,10 @@ object VideoProcessor {
         while (end > start && abs(samples[end].toInt()) < threshold) {
             end--
         }
-        return if (start >= end) samples else samples.copyOfRange(start, end + 1)
+        if (start >= end) return ShortArray(0)
+        val safeStart = (start - keepMarginSamples).coerceAtLeast(0)
+        val safeEnd = (end + keepMarginSamples).coerceAtMost(samples.size - 1)
+        return samples.copyOfRange(safeStart, safeEnd + 1)
     }
 
     private fun resampleMonoPcm(input: ShortArray, srcRate: Int, dstRate: Int): ShortArray {

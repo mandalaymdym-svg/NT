@@ -274,12 +274,18 @@ fun ProcessExportScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
-                                Text("Final 9:16 Burmese Recap", style = MaterialTheme.typography.titleMedium)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Final 9:16 Recap Video", style = MaterialTheme.typography.titleMedium)
                                 Text(
                                     text = "Full Duration • ${formatMs(result.durationMs)} • H.264 + AAC",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = EmeraldSuccess
+                                )
+                                Text(
+                                    text = "Voiceover Provider: ${result.voiceoverProviderSummary}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CyanSecondary,
+                                    modifier = Modifier.testTag("export_provider_badge")
                                 )
                             }
                             Icon(Icons.Rounded.CheckCircle, contentDescription = "Ready", tint = EmeraldSuccess)

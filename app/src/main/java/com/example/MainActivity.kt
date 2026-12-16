@@ -47,6 +47,7 @@ class MainActivity : ComponentActivity() {
                 val studioViewModel: StudioViewModel = viewModel()
                 val uiState by studioViewModel.uiState.collectAsStateWithLifecycle()
                 val apiSettings by studioViewModel.apiSettings.collectAsStateWithLifecycle()
+                val diagnosticState by studioViewModel.diagnosticState.collectAsStateWithLifecycle()
                 val navController = rememberNavController()
                 val snackbarHostState = remember { SnackbarHostState() }
                 val scope = rememberCoroutineScope()
@@ -95,9 +96,14 @@ class MainActivity : ComponentActivity() {
                         composable(ROUTE_SETTINGS) {
                             SettingsScreen(
                                 currentSettings = apiSettings,
+                                diagnosticState = diagnosticState,
                                 onSaveAndChange = { updated ->
                                     studioViewModel.saveApiSettings(updated, "Keys & voice settings saved")
                                 },
+                                onTestConnections = studioViewModel::testProviderConnections,
+                                onRefreshUsage = studioViewModel::refreshElevenLabsUsage,
+                                onPreviewVoice = studioViewModel::previewVoice,
+                                onStopPreview = studioViewModel::stopVoicePreview,
                                 onBack = { navController.popBackStack() }
                             )
                         }

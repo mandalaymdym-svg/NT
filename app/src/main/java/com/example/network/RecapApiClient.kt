@@ -1,7 +1,15 @@
 package com.example.network
 
 import android.util.Log
+import com.example.audio.ElevenLabsQuotaExhaustedException
+import com.example.audio.InvalidVoiceInputException
+import com.example.audio.ProviderTemporarilyUnavailableException
+import com.example.audio.VoiceSynthesizerGateway
+import com.example.model.DetectedLanguage
+import com.example.model.EdgeVoiceOption
+import com.example.model.ElevenLabsUsageInfo
 import com.example.model.TranscriptSegment
+import com.example.model.VoiceGender
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -22,17 +30,19 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
+import java.net.URLEncoder
 import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
-import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.math.roundToInt
 
 data class TranslationBundle(
     val segments: List<TranscriptSegment>,
@@ -41,25 +51,25 @@ data class TranslationBundle(
     val hashtags: List<String>
 )
 
-class RecapApiClient {
-
-    private val client = OkHttpClient.Builder()
+class RecapApiClient(
+    private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
         .callTimeout(90, TimeUnit.SECONDS)
-        .build()
-
-    @Volatile
-    private var edgeClockSkewSec: Long = 0L
-
-    private val cachedSuVoiceIdByKey = ConcurrentHashMap<String, String>()
-
-    private val wsClient = OkHttpClient.Builder()
+        .build(),
+    private val wsClient: WebSocket.Factory = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
         .writeTimeout(45, TimeUnit.SECONDS)
         .build()
+) : VoiceSynthesizerGateway {
+
+    @Volatile
+    private var edgeClockSkewSec: Long = 0L
+
+    private val cachedVoiceIdByKey = ConcurrentHashMap<String, String>()
+    private val cachedAccountVoiceIdsByKey = ConcurrentHashMap<String, Set<String>>()
 
     // -------------------------------------------------------------------------
     // 1. Speech-to-Text: Groq Whisper
@@ -661,42 +671,119 @@ class RecapApiClient {
     }
 
     // -------------------------------------------------------------------------
-    // 4. Voiceover Synthesis: ElevenLabs ("Su" Burmese Female Voice + eleven_v3)
+    // 4. ElevenLabs Free Plan Usage Check & Voiceover Synthesis (Zero Billing)
     // -------------------------------------------------------------------------
-    suspend fun synthesizeElevenLabsVoiceover(
+    override suspend fun fetchElevenLabsUsage(apiKey: String): ElevenLabsUsageInfo = withContext(Dispatchers.IO) {
+        val key = apiKey.trim()
+        if (key.isEmpty()) {
+            throw ElevenLabsQuotaExhaustedException("ElevenLabs API Key is empty.")
+        }
+
+        val subReq = Request.Builder()
+            .url("https://api.elevenlabs.io/v1/user/subscription")
+            .header("xi-api-key", key)
+            .get()
+            .build()
+
+        client.newCall(subReq).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (resp.code == 401 || resp.code == 403) {
+                throw ElevenLabsQuotaExhaustedException("ElevenLabs authentication failed (${resp.code}): ${extractErrorMsg(raw)}")
+            }
+            if (resp.isSuccessful) {
+                val json = JSONObject(raw)
+                val tier = json.optString("tier", "free").ifBlank { "free" }
+                val count = json.optInt("character_count", 0)
+                val limit = json.optInt("character_limit", 10_000)
+                val status = json.optString("status", "active")
+                val remaining = (limit - count).coerceAtLeast(0)
+                val exhausted = limit <= 0 || remaining <= 0 || status.equals("disabled", ignoreCase = true)
+                return@withContext ElevenLabsUsageInfo(
+                    tier = tier,
+                    characterCount = count,
+                    characterLimit = limit,
+                    statusLabel = if (exhausted) "Quota Exhausted ($count/$limit)" else "$remaining / $limit chars left ($tier)",
+                    isExhausted = exhausted,
+                    isPaidPlan = !tier.equals("free", ignoreCase = true),
+                    checkedAtMs = System.currentTimeMillis()
+                )
+            }
+            if (resp.code == 429) {
+                throw ElevenLabsQuotaExhaustedException("ElevenLabs rate/quota limit reached (429).")
+            }
+            throw ProviderTemporarilyUnavailableException("ElevenLabs usage check failed (${resp.code}): ${extractErrorMsg(raw)}")
+        }
+    }
+
+    override suspend fun synthesizeWithElevenLabsFree(
         text: String,
+        language: DetectedLanguage,
+        gender: VoiceGender,
+        speakingSpeed: Float,
         apiKey: String,
         outputMp3File: File
-    ) = withContext(Dispatchers.IO) {
+    ): String = withContext(Dispatchers.IO) {
         val key = apiKey.trim()
         val cleanText = text.trim()
         if (cleanText.isEmpty()) {
-            throw IllegalStateException("Empty subtitle segment for ElevenLabs")
+            throw InvalidVoiceInputException("Voiceover segment text cannot be empty.")
+        }
+        if (key.isEmpty()) {
+            throw ElevenLabsQuotaExhaustedException("ElevenLabs API key is empty.")
         }
 
-        // Resolve ElevenLabs native Burmese female voice "Su" (fallback to EXAVITQu4vr4xnSDxMaL if unavailable)
-        val suVoiceId = resolveElevenLabsSuVoiceId(key)
-        val fallbackVoiceId = "EXAVITQu4vr4xnSDxMaL"
-        val voiceIdsToTry = listOf(suVoiceId, fallbackVoiceId).distinct()
+        val voiceCandidates = resolveElevenLabsVoicesFor(key, language, gender)
+        val modelId = when (language) {
+            DetectedLanguage.MYANMAR -> "eleven_v3"
+            DetectedLanguage.AMERICAN_ENGLISH,
+            DetectedLanguage.BRITISH_ENGLISH -> "eleven_flash_v2_5"
+        }
+        val clampedSpeed = speakingSpeed.coerceIn(0.75f, 1.20f)
+        val isNormalSpeed = kotlin.math.abs(clampedSpeed - 1.0f) < 0.03f
 
-        // eleven_v3 natively auto-detects Burmese from Unicode script and rejects explicit language_code='my'
-        val payloadTemplates = listOf(
-            JSONObject().apply {
-                put("text", cleanText)
-                put("model_id", "eleven_v3")
-                put("voice_settings", JSONObject().apply {
-                    put("stability", 0.5)
-                    put("similarity_boost", 0.78)
-                })
-            },
-            JSONObject().apply {
-                put("text", cleanText)
-                put("model_id", "eleven_v3")
+        val payloadTemplates = buildList {
+            if (!isNormalSpeed && language != DetectedLanguage.MYANMAR) {
+                add(
+                    JSONObject().apply {
+                        put("text", cleanText)
+                        put("model_id", modelId)
+                        put("voice_settings", JSONObject().apply {
+                            put("stability", 0.5)
+                            put("similarity_boost", 0.78)
+                            put("speed", clampedSpeed.toDouble())
+                        })
+                    }
+                )
             }
-        )
+            add(
+                JSONObject().apply {
+                    put("text", cleanText)
+                    put("model_id", modelId)
+                    put("voice_settings", JSONObject().apply {
+                        put("stability", 0.5)
+                        put("similarity_boost", 0.78)
+                    })
+                }
+            )
+            add(
+                JSONObject().apply {
+                    put("text", cleanText)
+                    put("model_id", modelId)
+                }
+            )
+            if (language != DetectedLanguage.MYANMAR) {
+                // Fallback to eleven_multilingual_v2 for Free Plan accounts that prefer classic English model
+                add(
+                    JSONObject().apply {
+                        put("text", cleanText)
+                        put("model_id", "eleven_multilingual_v2")
+                    }
+                )
+            }
+        }
 
         var lastError: Exception? = null
-        for (voiceId in voiceIdsToTry) {
+        for (voiceId in voiceCandidates) {
             for (payload in payloadTemplates) {
                 val req = Request.Builder()
                     .url("https://api.elevenlabs.io/v1/text-to-speech/$voiceId")
@@ -705,32 +792,142 @@ class RecapApiClient {
                     .post(payload.toString().toRequestBody("application/json".toMediaType()))
                     .build()
 
-                client.newCall(req).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        val bytes = resp.body?.bytes()
-                            ?: throw IllegalStateException("ElevenLabs returned empty audio")
-                        if (bytes.isEmpty()) {
-                            throw IllegalStateException("ElevenLabs returned 0 bytes")
+                try {
+                    client.newCall(req).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            val bytes = resp.body?.bytes()
+                                ?: throw ProviderTemporarilyUnavailableException("ElevenLabs returned empty audio")
+                            if (bytes.isEmpty()) {
+                                throw ProviderTemporarilyUnavailableException("ElevenLabs returned 0 bytes")
+                            }
+                            FileOutputStream(outputMp3File).use { it.write(bytes) }
+                            return@withContext voiceId
                         }
-                        FileOutputStream(outputMp3File).use { it.write(bytes) }
-                        return@withContext
+
+                        val errBody = resp.body?.string().orEmpty()
+                        val errMsg = extractErrorMsg(errBody)
+                        val lowerErr = (errBody + " " + errMsg).lowercase(Locale.US)
+
+                        when {
+                            resp.code == 401 || resp.code == 402 || resp.code == 429 ||
+                                lowerErr.contains("quota_exceeded") ||
+                                lowerErr.contains("character_limit") ||
+                                lowerErr.contains("insufficient_quota") ||
+                                lowerErr.contains("credit") ||
+                                lowerErr.contains("exceeds your quota") -> {
+                                throw ElevenLabsQuotaExhaustedException("ElevenLabs Free quota/auth limit (${resp.code}): $errMsg")
+                            }
+                            lowerErr.contains("unsupported_language") ||
+                                lowerErr.contains("invalid_parameters") && lowerErr.contains("text") -> {
+                                throw InvalidVoiceInputException("ElevenLabs invalid input (${resp.code}): $errMsg")
+                            }
+                            resp.code in 500..599 -> {
+                                lastError = ProviderTemporarilyUnavailableException("ElevenLabs server error (${resp.code}): $errMsg")
+                            }
+                            else -> {
+                                lastError = IllegalStateException("ElevenLabs TTS error (${resp.code}): $errMsg")
+                            }
+                        }
                     }
-                    val errBody = resp.body?.string().orEmpty()
-                    lastError = IllegalStateException("ElevenLabs TTS error (${resp.code}): ${extractErrorMsg(errBody)}")
-                    // Auth / quota errors should immediately trigger key #2 or Edge TTS fallback
-                    if (resp.code == 401 || resp.code == 429) {
-                        throw lastError!!
-                    }
+                } catch (e: ElevenLabsQuotaExhaustedException) {
+                    throw e
+                } catch (e: InvalidVoiceInputException) {
+                    throw e
+                } catch (io: IOException) {
+                    lastError = ProviderTemporarilyUnavailableException("ElevenLabs network unavailable: ${io.message}", io)
                 }
             }
         }
-        throw lastError ?: IllegalStateException("ElevenLabs Su Burmese TTS failed")
+        throw lastError ?: ProviderTemporarilyUnavailableException("ElevenLabs Free TTS failed")
     }
 
-    private fun resolveElevenLabsSuVoiceId(apiKey: String): String {
-        cachedSuVoiceIdByKey[apiKey]?.let { return it }
+    suspend fun synthesizeElevenLabsVoiceover(
+        text: String,
+        apiKey: String,
+        outputMp3File: File
+    ) {
+        synthesizeWithElevenLabsFree(
+            text = text,
+            language = DetectedLanguage.MYANMAR,
+            gender = VoiceGender.FEMALE,
+            speakingSpeed = 1.0f,
+            apiKey = apiKey,
+            outputMp3File = outputMp3File
+        )
+    }
 
-        // 1. Check user's own ElevenLabs Voices for "Su" or any Burmese female voice
+    private fun resolveElevenLabsVoicesFor(
+        apiKey: String,
+        language: DetectedLanguage,
+        gender: VoiceGender
+    ): List<String> {
+        val cacheKey = "$apiKey|${language.name}|${gender.name}"
+        cachedVoiceIdByKey[cacheKey]?.let { cached ->
+            return listOf(cached, defaultElevenLabsFallbackVoice(language, gender)).distinct()
+        }
+
+        if (language == DetectedLanguage.MYANMAR) {
+            val myanmarId = resolveElevenLabsMyanmarVoiceId(apiKey, gender)
+            cachedVoiceIdByKey[cacheKey] = myanmarId
+            return listOf(myanmarId, "EXAVITQu4vr4xnSDxMaL").distinct()
+        }
+
+        // Native English pre-made voices available on ElevenLabs Free Plan:
+        // US Female: Sarah (EXAVITQu4vr4xnSDxMaL), Rachel (21m00Tcm4TlvDq8ikWAM)
+        // US Male: Brian (nPczCjzI2devNBz1zQrb), Adam (pNInz6obpgDQGcFmaJgB)
+        // UK Female: Alice (Xb7hH8MSUJpSbSDYk0k2), Dorothy (ThT5KcBeYPX3keUQqHPh)
+        // UK Male: George (JBFqnCBsd6RMkjVDRZtx), Daniel (onwK4e9ZLuTAKqWW03F9)
+        val preferredIds = when (language) {
+            DetectedLanguage.AMERICAN_ENGLISH -> when (gender) {
+                VoiceGender.FEMALE -> listOf("EXAVITQu4vr4xnSDxMaL", "21m00Tcm4TlvDq8ikWAM")
+                VoiceGender.MALE -> listOf("nPczCjzI2devNBz1zQrb", "pNInz6obpgDQGcFmaJgB")
+            }
+            DetectedLanguage.BRITISH_ENGLISH -> when (gender) {
+                VoiceGender.FEMALE -> listOf("Xb7hH8MSUJpSbSDYk0k2", "ThT5KcBeYPX3keUQqHPh")
+                VoiceGender.MALE -> listOf("JBFqnCBsd6RMkjVDRZtx", "onwK4e9ZLuTAKqWW03F9")
+            }
+            DetectedLanguage.MYANMAR -> listOf("EXAVITQu4vr4xnSDxMaL")
+        }
+
+        // Check user's available account voices so we only pick voices actually accessible on Free Plan
+        val accountIds = cachedAccountVoiceIdsByKey[apiKey] ?: runCatching {
+            val req = Request.Builder()
+                .url("https://api.elevenlabs.io/v1/voices")
+                .header("xi-api-key", apiKey)
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) emptySet()
+                else {
+                    val arr = JSONObject(resp.body?.string().orEmpty()).optJSONArray("voices") ?: JSONArray()
+                    buildSet {
+                        for (i in 0 until arr.length()) {
+                            arr.optJSONObject(i)?.optString("voice_id")?.takeIf { it.isNotBlank() }?.let(::add)
+                        }
+                    }
+                }
+            }
+        }.getOrDefault(emptySet()).also {
+            if (it.isNotEmpty()) cachedAccountVoiceIdsByKey[apiKey] = it
+        }
+
+        val matching = preferredIds.filter { accountIds.isEmpty() || accountIds.contains(it) }
+        val resolved = (matching + preferredIds + accountIds.take(2)).distinct()
+        resolved.firstOrNull()?.let { cachedVoiceIdByKey[cacheKey] = it }
+        return resolved
+    }
+
+    private fun defaultElevenLabsFallbackVoice(language: DetectedLanguage, gender: VoiceGender): String {
+        return when (language) {
+            DetectedLanguage.AMERICAN_ENGLISH -> if (gender == VoiceGender.MALE) "nPczCjzI2devNBz1zQrb" else "EXAVITQu4vr4xnSDxMaL"
+            DetectedLanguage.BRITISH_ENGLISH -> if (gender == VoiceGender.MALE) "JBFqnCBsd6RMkjVDRZtx" else "Xb7hH8MSUJpSbSDYk0k2"
+            DetectedLanguage.MYANMAR -> "EXAVITQu4vr4xnSDxMaL"
+        }
+    }
+
+    private fun resolveElevenLabsMyanmarVoiceId(apiKey: String, gender: VoiceGender): String {
+        val searchName = if (gender == VoiceGender.FEMALE) "Su" else ""
+        // 1. Check user's own ElevenLabs Voices for "Su" (female) or Burmese voice matching gender
         runCatching {
             val req = Request.Builder()
                 .url("https://api.elevenlabs.io/v1/voices")
@@ -741,21 +938,24 @@ class RecapApiClient {
                 if (resp.isSuccessful) {
                     val raw = resp.body?.string().orEmpty()
                     val arr = JSONObject(raw).optJSONArray("voices") ?: JSONArray()
-                    val best = pickBestSuVoice(arr)
+                    val best = pickBestBurmeseVoice(arr, gender)
                     if (best != null) {
-                        cachedSuVoiceIdByKey[apiKey] = best.first
                         return best.first
                     }
                 }
             }
         }
 
-        // 2. Search ElevenLabs Shared Voice Library for Burmese voice "Su" and import to workspace
-        val searchUrls = listOf(
-            "https://api.elevenlabs.io/v1/shared-voices?search=Su&language=my&page_size=25",
-            "https://api.elevenlabs.io/v1/shared-voices?language=my&page_size=30",
-            "https://api.elevenlabs.io/v1/shared-voices?search=${URLEncoder.encode("Su", "UTF-8")}&page_size=25"
-        )
+        // 2. Search ElevenLabs Shared Voice Library (Free library lookup; never triggers paid billing)
+        val searchUrls = buildList {
+            if (searchName.isNotEmpty()) {
+                add("https://api.elevenlabs.io/v1/shared-voices?search=${URLEncoder.encode(searchName, "UTF-8")}&language=my&page_size=25")
+            }
+            add("https://api.elevenlabs.io/v1/shared-voices?language=my&page_size=30")
+            if (searchName.isNotEmpty()) {
+                add("https://api.elevenlabs.io/v1/shared-voices?search=${URLEncoder.encode(searchName, "UTF-8")}&page_size=25")
+            }
+        }
         for (url in searchUrls) {
             runCatching {
                 val req = Request.Builder()
@@ -767,13 +967,12 @@ class RecapApiClient {
                     if (resp.isSuccessful) {
                         val raw = resp.body?.string().orEmpty()
                         val arr = JSONObject(raw).optJSONArray("voices") ?: JSONArray()
-                        val best = pickBestSuVoice(arr)
+                        val best = pickBestBurmeseVoice(arr, gender)
                         if (best != null) {
                             val (voiceId, publicOwnerId) = best
                             if (!publicOwnerId.isNullOrBlank()) {
-                                addSharedVoiceToAccount(apiKey, publicOwnerId, voiceId, "Su")
+                                addSharedVoiceToAccount(apiKey, publicOwnerId, voiceId, if (gender == VoiceGender.FEMALE) "Su" else "Myanmar Voice")
                             }
-                            cachedSuVoiceIdByKey[apiKey] = voiceId
                             return voiceId
                         }
                     }
@@ -784,7 +983,7 @@ class RecapApiClient {
         return "EXAVITQu4vr4xnSDxMaL"
     }
 
-    private fun pickBestSuVoice(arr: JSONArray): Pair<String, String?>? {
+    private fun pickBestBurmeseVoice(arr: JSONArray, desiredGender: VoiceGender): Pair<String, String?>? {
         var bestScore = -1
         var bestVoiceId: String? = null
         var bestOwnerId: String? = null
@@ -797,22 +996,24 @@ class RecapApiClient {
             val lowerName = name.lowercase(Locale.US)
             val labels = v.optJSONObject("labels")
             val lang = (v.optString("language", "") + " " + (labels?.optString("language", "") ?: "")).lowercase(Locale.US)
-            val gender = (v.optString("gender", "") + " " + (labels?.optString("gender", "") ?: "")).lowercase(Locale.US)
+            val genderStr = (v.optString("gender", "") + " " + (labels?.optString("gender", "") ?: "")).lowercase(Locale.US)
             val desc = v.optString("description", "").lowercase(Locale.US)
 
             val isBurmese = lang.contains("my") || lang.contains("burm") || lang.contains("myanmar") ||
                 desc.contains("burmese") || desc.contains("myanmar") || lowerName.contains("burmese")
             val isSuExact = lowerName == "su" || lowerName.startsWith("su ") || lowerName.startsWith("su-") || lowerName.startsWith("su_")
-            val isFemale = gender.contains("female") || isSuExact
+            val matchesGender = when (desiredGender) {
+                VoiceGender.FEMALE -> genderStr.contains("female") || isSuExact
+                VoiceGender.MALE -> genderStr.contains("male") && !genderStr.contains("female")
+            }
 
             var score = 0
-            if (isSuExact && isBurmese) score += 100
-            else if (isSuExact) score += 60
-            else if (lowerName.contains("su") && isBurmese) score += 45
-            else if (isBurmese && isFemale) score += 30
-            else if (isBurmese) score += 15
+            if (desiredGender == VoiceGender.FEMALE && isSuExact && isBurmese) score += 120
+            else if (desiredGender == VoiceGender.FEMALE && isSuExact) score += 70
+            else if (isBurmese && matchesGender) score += 60
+            else if (isBurmese) score += 20
 
-            if (score > bestScore && score >= 15) {
+            if (score > bestScore && score >= 20) {
                 bestScore = score
                 bestVoiceId = vid
                 bestOwnerId = v.optString("public_owner_id", "").takeIf { it.isNotBlank() }
@@ -839,15 +1040,17 @@ class RecapApiClient {
     }
 
     // -------------------------------------------------------------------------
-    // 5. Voiceover Synthesis: Edge TTS Universal (my-MM-NilarNeural Female)
+    // 5. Voiceover Synthesis: Microsoft Edge TTS Free (English US/UK & Myanmar)
     // -------------------------------------------------------------------------
-    suspend fun synthesizeEdgeTtsUniversal(
+    override suspend fun synthesizeWithEdgeTtsFree(
         text: String,
+        voice: EdgeVoiceOption,
+        speakingSpeed: Float,
         outputMp3File: File
-    ) = withContext(Dispatchers.IO) {
+    ): String = withContext(Dispatchers.IO) {
         val cleanText = text.trim()
         if (cleanText.isEmpty()) {
-            throw IllegalStateException("Empty subtitle segment for Edge TTS")
+            throw InvalidVoiceInputException("Empty subtitle segment for Edge TTS")
         }
 
         val edgeVersions = listOf(
@@ -856,21 +1059,27 @@ class RecapApiClient {
             "134" to "134.0.3124.66"
         )
 
+        val shortVoiceName = voice.id.removePrefix("${voice.locale}-")
+        val canonicalVoiceName = "Microsoft Server Speech Text to Speech Voice (${voice.locale}, $shortVoiceName)"
+        val ratePercent = ((speakingSpeed.coerceIn(0.75f, 1.35f) - 1.0f) * 100f).roundToInt()
+        val rateStr = if (ratePercent >= 0) "+$ratePercent%" else "$ratePercent%"
+
         var lastError: Exception? = null
         for ((major, fullVersion) in edgeVersions) {
-            // Try up to 2 attempts per version (2nd attempt applies clock-skew parsed from server Date header on 403)
             for (attempt in 0 until 2) {
                 try {
                     val bytes = synthesizeEdgeTtsSingleAttempt(
                         text = cleanText,
+                        locale = voice.locale,
+                        canonicalVoiceName = canonicalVoiceName,
+                        rateStr = rateStr,
                         edgeMajorVersion = major,
                         chromiumFullVersion = fullVersion
                     )
                     FileOutputStream(outputMp3File).use { it.write(bytes) }
-                    return@withContext
+                    return@withContext voice.id
                 } catch (err: EdgeTtsClockSkewException) {
                     lastError = err
-                    // Clock skew updated; retry immediately with synced Sec-MS-GEC
                     continue
                 } catch (err: Exception) {
                     lastError = err
@@ -878,13 +1087,28 @@ class RecapApiClient {
                 }
             }
         }
-        throw lastError ?: IllegalStateException("Edge TTS connection failed (403 Forbidden)")
+        throw lastError ?: ProviderTemporarilyUnavailableException("Edge TTS Free connection failed")
+    }
+
+    suspend fun synthesizeEdgeTtsUniversal(
+        text: String,
+        outputMp3File: File
+    ) {
+        synthesizeWithEdgeTtsFree(
+            text = text,
+            voice = com.example.model.EdgeVoiceCatalog.myanmarVoices[0],
+            speakingSpeed = 1.0f,
+            outputMp3File = outputMp3File
+        )
     }
 
     private class EdgeTtsClockSkewException(message: String) : IllegalStateException(message)
 
     private suspend fun synthesizeEdgeTtsSingleAttempt(
         text: String,
+        locale: String,
+        canonicalVoiceName: String,
+        rateStr: String,
         edgeMajorVersion: String,
         chromiumFullVersion: String
     ): ByteArray {
@@ -912,9 +1136,9 @@ class RecapApiClient {
             "Content-Type:application/ssml+xml\r\n" +
             "X-Timestamp:$timestamp\r\n" +
             "Path:ssml\r\n\r\n" +
-            "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='my-MM'>" +
-            "<voice name='Microsoft Server Speech Text to Speech Voice (my-MM, NilarNeural)'>" +
-            "<prosody pitch='+0Hz' rate='+0%' volume='+0%'>$escapedText</prosody>" +
+            "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='$locale'>" +
+            "<voice name='$canonicalVoiceName'>" +
+            "<prosody pitch='+0Hz' rate='$rateStr' volume='+0%'>$escapedText</prosody>" +
             "</voice></speak>"
 
         withTimeout(30_000L) {
@@ -965,7 +1189,7 @@ class RecapApiClient {
                         val hasAudio = synchronized(audioBuffer) { audioBuffer.size() > 0 }
                         if (cont.isActive) {
                             if (hasAudio) cont.resume(Unit)
-                            else cont.resumeWithException(IllegalStateException("Edge TTS closed ($code): $reason"))
+                            else cont.resumeWithException(ProviderTemporarilyUnavailableException("Edge TTS closed ($code): $reason"))
                         }
                     }
 
@@ -973,7 +1197,7 @@ class RecapApiClient {
                         val hasAudio = synchronized(audioBuffer) { audioBuffer.size() > 0 }
                         if (cont.isActive) {
                             if (hasAudio) cont.resume(Unit)
-                            else cont.resumeWithException(IllegalStateException("Edge TTS closed ($code): $reason"))
+                            else cont.resumeWithException(ProviderTemporarilyUnavailableException("Edge TTS closed ($code): $reason"))
                         }
                     }
 
@@ -992,7 +1216,7 @@ class RecapApiClient {
                                 }
                             }
                             cont.resumeWithException(
-                                IllegalStateException("Edge TTS connection failed: ${t.message}")
+                                ProviderTemporarilyUnavailableException("Edge TTS connection failed: ${t.message}", t)
                             )
                         }
                     }
@@ -1006,7 +1230,7 @@ class RecapApiClient {
 
         val outBytes = synchronized(audioBuffer) { audioBuffer.toByteArray() }
         if (outBytes.isEmpty()) {
-            throw IllegalStateException("Edge TTS Universal returned empty audio")
+            throw ProviderTemporarilyUnavailableException("Edge TTS Free returned empty audio")
         }
         return outBytes
     }
