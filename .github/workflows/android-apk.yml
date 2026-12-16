@@ -1,6 +1,6 @@
 name: NT Android APK Build
 
-on:
+'on':
 workflow_dispatch:
 push:
 branches:
@@ -51,14 +51,11 @@ steps:
 
   - name: Check Google Services Configuration
     run: |
-      echo "===== GOOGLE SERVICES JSON ====="
-
       if [ ! -f app/google-services.json ]; then
-        echo "ERROR: app/google-services.json not found"
+        echo "ERROR: google-services.json not found"
         exit 1
       fi
-
-      echo "google-services.json exists"
+      echo "Google Services JSON found"
 
   - name: Generate Google Services Resources
     run: |
@@ -70,14 +67,10 @@ steps:
   - name: Verify Google Services Resources
     run: |
       echo "===== GENERATED RESOURCE FILES ====="
+      find app/build/generated/res/google-services -type f -print || true
 
-      find app/build/generated/res/google-services \
-        -type f -print || true
-
-      echo "===== CHECK default_web_client_id ====="
-
-      if grep -R "default_web_client_id" \
-        app/build/generated/res/google-services; then
+      echo "===== CHECK WEB CLIENT ID ====="
+      if grep -R "default_web_client_id" app/build/generated/res/google-services; then
         echo "SUCCESS: default_web_client_id found"
       else
         echo "ERROR: default_web_client_id not generated"
