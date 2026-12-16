@@ -465,6 +465,10 @@ object GlVideoRenderer {
                     }
                 }
 
+                if (frameIdx == 0L && !uploadedFirstFrame) {
+                    throw IllegalStateException("ဗီဒီယို Frame များ ဖတ်ရှု၍မရပါ — Source Video ဖိုင် ပျက်စီးနေနိုင်ပါသည်။")
+                }
+
                 val activeSub = if (subtitleConfig.enabled) {
                     subtitleCues.firstOrNull { currentMs in it.startTimeMs..it.endTimeMs }?.displaySubtitleText.orEmpty()
                 } else ""

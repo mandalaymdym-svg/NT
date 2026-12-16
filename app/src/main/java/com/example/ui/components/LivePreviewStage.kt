@@ -481,17 +481,24 @@ fun LivePreviewStage(
 
                         // Live Myanmar Subtitle Preview (Transparent background + Black Outline, Zawgyi-One encoded only for Zawgyi-One font)
                         if (subtitleConfig.enabled) {
+                            val wrapChars = when (aspectRatioOption) {
+                                VideoAspectRatioOption.RATIO_9_16 -> 26
+                                VideoAspectRatioOption.RATIO_16_9 -> 44
+                                VideoAspectRatioOption.ORIGINAL -> 36
+                            }
                             val displayPreviewSub = remember(sampleSubtitleText, subtitleConfig.fontFamily, aspectRatioOption) {
                                 val wrapped = com.example.subtitle.SubtitleCueGenerator.wrapBurmeseLines(
                                     sampleSubtitleText,
-                                    if (previewAspectRatio < 0.8f) 26 else 38
+                                    wrapChars
                                 )
                                 com.example.subtitle.MyanmarSubtitleConverter.toDisplayText(
                                     wrapped,
                                     subtitleConfig.fontFamily
                                 )
                             }
-                            val subFontSize = (subtitleConfig.fontSizeSp * 0.42f).sp
+                            val stageShortDp = minOf(maxWidth.value, maxHeight.value).coerceAtLeast(90f)
+                            val subScale = if (previewAspectRatio < 0.8f) stageShortDp / 360f else stageShortDp / 340f
+                            val subFontSize = (subtitleConfig.fontSizeSp * subScale * 1.15f).coerceIn(8.5f, 18f).sp
                             val subFontFamily = resolveComposeSubtitleFont(subtitleConfig.fontFamily)
                             val subWeight = if (subtitleConfig.isBold) FontWeight.Bold else FontWeight.Normal
                             val subOutlineColor = Color(subtitleConfig.outlineColorArgb)
@@ -506,7 +513,12 @@ fun LivePreviewStage(
                                 SubtitleTextAlign.CENTER -> Alignment.Center
                                 SubtitleTextAlign.RIGHT -> Alignment.CenterEnd
                             }
-                            val subBoxW = maxWidth * subtitleConfig.maxWidthFraction.coerceIn(0.55f, 0.92f)
+                            val adaptiveWidthFrac = if (previewAspectRatio < 0.8f) {
+                                subtitleConfig.maxWidthFraction.coerceIn(0.60f, 0.92f)
+                            } else {
+                                subtitleConfig.maxWidthFraction.coerceIn(0.55f, 0.86f)
+                            }
+                            val subBoxW = maxWidth * adaptiveWidthFrac
                             val subOffsetX = ((maxWidth * subtitleConfig.horizontalPosition) - (subBoxW / 2f))
                                 .coerceIn(4.dp, (maxWidth - subBoxW - 4.dp).coerceAtLeast(4.dp))
                             val subOffsetY = ((maxHeight * subtitleConfig.verticalPosition) - 18.dp)

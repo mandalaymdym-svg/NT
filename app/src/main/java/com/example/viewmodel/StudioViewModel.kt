@@ -246,6 +246,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     it.copy(
                         activeJobId = null,
                         hasRecoverableJob = false,
+                        canRenderFinalMp4 = false,
+                        isRenderingVideo = false,
+                        renderProgress = 0f,
+                        renderStage = RenderStage.IDLE,
+                        renderHeadline = "",
+                        renderError = null,
                         exportResult = null,
                         pipelineError = null,
                         overallProgress = 0f,
@@ -282,12 +288,24 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 _uiState.update { it.copy(uploadProgress = 0.65f) }
                 VideoProcessor.inspectVideo(context, uri)
             }.onSuccess { meta ->
+                lastPersistedJob = null
                 _uiState.update {
                     it.copy(
                         videoMeta = meta,
                         isUploadingVideo = false,
                         uploadProgress = 1.0f,
                         uploadError = null,
+                        activeJobId = null,
+                        hasRecoverableJob = false,
+                        canRenderFinalMp4 = false,
+                        isRenderingVideo = false,
+                        renderProgress = 0f,
+                        renderStage = RenderStage.IDLE,
+                        renderHeadline = "",
+                        renderError = null,
+                        overallProgress = 0f,
+                        statusHeadline = "လုပ်ငန်းစဉ် စတင်ရန် အသင့်ဖြစ်နေပါပြီ",
+                        pipelineSteps = PipelineStepType.entries.map { step -> PipelineStepUi(step) },
                         exportResult = null,
                         pipelineError = null,
                         userNotice = "ဗီဒီယို ရွေးချယ်ပြီးပါပြီ (${meta.aspectRatioLabel})"
@@ -974,9 +992,21 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 }
 
-                // Decode pure AI Voiceover WAV (0% original audio) and confirm non-silent voiceover energy
-                val voicePcm = VideoProcessor.decodeWavFileToMonoPcm(File(preparedWavPath), targetSampleRate = 44100)
-                    ?: throw IllegalStateException("AI Voiceover Audio ဖိုင်ကို ဖတ်ရှု၍ မရပါ။")
+                // Decode pure AI Voiceover WAV (0% original audio) and confirm non-silent voiceover energy.
+                // If individual segment WAVs remain, re-apply latest voiceVolume setting cleanly.
+                val latestVoiceVolume = apiSettings.value.voiceVolume
+                val voicePcm = if (segments.all { !it.voiceAudioPath.isNullOrBlank() && File(it.voiceAudioPath!!).exists() }) {
+                    VideoProcessor.buildSyncedTimelineAudio(
+                        context = context,
+                        sourceVideoUri = meta.uri,
+                        durationMs = meta.durationMs,
+                        segments = segments,
+                        voiceVolumeLevel = latestVoiceVolume
+                    ).pcm
+                } else {
+                    VideoProcessor.decodeWavFileToMonoPcm(File(preparedWavPath), targetSampleRate = 44100)
+                        ?: throw IllegalStateException("AI Voiceover Audio ဖိုင်ကို ဖတ်ရှု၍ မရပါ။")
+                }
                 if (!VideoProcessor.hasVoiceoverEnergy(voicePcm)) {
                     throw IllegalStateException("AI Voiceover Audio ထဲတွင် အသံဒေတာ မပါဝင်ပါ (Silent Audio)။")
                 }

@@ -442,36 +442,46 @@ object VideoProcessor {
         sampleRate: Int = 44100,
         voiceVolumeLevel: Float = 1.0f
     ): TimelineAudioResult {
-        val lastRequiredSample = clips.maxOfOrNull { (seg, clip) ->
-            ((seg.startMs * sampleRate) / 1000L).toInt() + clip.size
-        } ?: 0
+        val preparedClips = clips.mapNotNull { (seg, rawClip) ->
+            val trimmed = trimSilence(rawClip, threshold = 48, keepMarginSamples = sampleRate / 40)
+            if (trimmed.isEmpty()) return@mapNotNull null
+            Triple(seg, rawClip, normalizeLoudness(trimmed))
+        }
+
+        val minPauseSamples = (sampleRate * 0.050).roundToInt()
+        var simulatedPrevEnd = 0
+        var maxRequiredEndSample = 0
+        val plannedPlacements = ArrayList<Pair<Triple<TranscriptSegment, ShortArray, ShortArray>, Int>>(preparedClips.size)
+
+        for (item in preparedClips) {
+            val seg = item.first
+            val normalized = item.third
+            val desiredStart = ((seg.startMs * sampleRate) / 1000L).toInt().coerceAtLeast(0)
+            val startSample = if (simulatedPrevEnd > 0) {
+                max(desiredStart, simulatedPrevEnd + minPauseSamples)
+            } else {
+                desiredStart
+            }
+            val endSample = startSample + normalized.size
+            if (endSample > maxRequiredEndSample) maxRequiredEndSample = endSample
+            simulatedPrevEnd = endSample
+            plannedPlacements.add(item to startSample)
+        }
+
         val baseTotalSamples = max(sampleRate, ((durationMs * sampleRate) / 1000L).toInt())
-        val totalSamples = max(baseTotalSamples, lastRequiredSample)
+        val totalSamples = max(baseTotalSamples, maxRequiredEndSample)
 
         val timeline = ShortArray(totalSamples)
         val voiceTimeline = IntArray(totalSamples)
         val syncedSegments = mutableListOf<TranscriptSegment>()
 
-        val minPauseSamples = (sampleRate * 0.050).roundToInt()
         val voiceGain = voiceVolumeLevel.coerceIn(0f, 1.0f)
-        var prevEndSample = 0
 
-        for (i in clips.indices) {
-            val (seg, rawClip) = clips[i]
-            val trimmed = trimSilence(rawClip, threshold = 48, keepMarginSamples = sampleRate / 40)
-            if (trimmed.isEmpty()) continue
-
-            // Never truncate mid-word and never compress unnaturally; keep full natural speech.
-            val normalized = normalizeLoudness(trimmed)
-
-            val desiredStart = ((seg.startMs * sampleRate) / 1000L).toInt()
-                .coerceIn(0, max(0, totalSamples - 1))
-            val startSample = if (prevEndSample > 0) {
-                max(desiredStart, prevEndSample + minPauseSamples)
-            } else {
-                desiredStart
-            }
-
+        for (i in plannedPlacements.indices) {
+            val (item, startSample) = plannedPlacements[i]
+            val seg = item.first
+            val rawClip = item.second
+            val normalized = item.third
             val writeLen = min(normalized.size, totalSamples - startSample)
             if (writeLen <= 0) continue
 
@@ -490,7 +500,7 @@ object VideoProcessor {
             val finalStartMs = (startSample.toLong() * 1000L) / sampleRate.toLong()
             val finalEndMs = ((startSample + writeLen).toLong() * 1000L) / sampleRate.toLong()
             val originalWindowMs = (seg.endMs - seg.startMs).coerceAtLeast(400L)
-            val nextOriginalStartMs = clips.getOrNull(i + 1)?.first?.startMs
+            val nextOriginalStartMs = plannedPlacements.getOrNull(i + 1)?.first?.first?.startMs
 
             val conflictReasons = buildList {
                 if (actualDurationMs > originalWindowMs + 120L) {
@@ -513,7 +523,6 @@ object VideoProcessor {
                     timingConflictReason = conflictReason
                 )
             )
-            prevEndSample = startSample + writeLen
         }
 
         // Pure AI Voiceover only — ZERO original movie audio / BGM / environmental sound

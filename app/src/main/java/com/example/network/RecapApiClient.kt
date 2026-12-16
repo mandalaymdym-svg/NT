@@ -561,10 +561,11 @@ class RecapApiClient(
         }
     }
 
-    private fun sanitizeBurmeseOutput(raw: String): String {
+    internal fun sanitizeBurmeseOutput(raw: String): String {
         return raw
-            .replace(Regex("^(Speaker\\s*[A-Za-z0-9]+\\s*:?\\s*|Character\\s*[A-Za-z0-9]+\\s*:?\\s*)", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("^[#*`>-]+\\s*"), "")
+            .replace(Regex("""\[(?:Speaker|Character)\s*[A-Za-z0-9]+\]\s*:?\s*""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""^(?:Speaker\s*[A-Za-z0-9]+|Character\s*[A-Za-z0-9]+|ဇာတ်ကောင်\s*[A-Za-z0-9]+|[A-Za-z])\s*:\s*""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""^[#*`>-]+\s*"""), "")
             .replace("**", "")
             .replace("`", "")
             .trim()

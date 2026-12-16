@@ -558,4 +558,40 @@ class VoiceoverEngineUpgradeTest {
         assertFalse(VideoProcessor.hasVoiceoverEnergy(silent))
         assertTrue(VideoProcessor.hasVoiceoverEnergy(speech))
     }
+
+    @Test
+    fun `cumulative shifted voiceover clips expand timeline without truncating later speech`() {
+        val sampleRate = 44100
+        val clipLen = (sampleRate * 2.5).toInt()
+        val makeClip = { freq: Double ->
+            ShortArray(clipLen) { i -> (16000.0 * sin(2.0 * Math.PI * freq * i / sampleRate)).roundToInt().toShort() }
+        }
+        val seg1 = TranscriptSegment(0, startMs = 0L, endMs = 1000L, originalText = "1", burmeseText = "တစ်")
+        val seg2 = TranscriptSegment(1, startMs = 1200L, endMs = 2200L, originalText = "2", burmeseText = "နှစ်")
+        val seg3 = TranscriptSegment(2, startMs = 2400L, endMs = 3400L, originalText = "3", burmeseText = "သုံး")
+
+        val result = VideoProcessor.assembleTimelineFromDecodedClips(
+            durationMs = 4000L,
+            clips = listOf(seg1 to makeClip(300.0), seg2 to makeClip(400.0), seg3 to makeClip(500.0)),
+            sampleRate = sampleRate,
+            voiceVolumeLevel = 1.0f
+        )
+
+        assertEquals(3, result.syncedSegments.size)
+        val lastSeg = result.syncedSegments[2]
+        // Each clip had ~2.5s of speech; final segment must preserve its full ~2.5s duration without truncation
+        assertTrue("Expected seg3 duration >= 2350ms but got ${lastSeg.finalEndMs - lastSeg.finalStartMs}ms",
+            (lastSeg.finalEndMs - lastSeg.finalStartMs) >= 2350L)
+        assertTrue("Expected total PCM >= 7.5s, got ${(result.pcm.size * 1000L) / sampleRate}ms",
+            (result.pcm.size * 1000L) / sampleRate >= 7400L)
+    }
+
+    @Test
+    fun `groq sanitizer strips speaker labels and markdown artifacts cleanly`() {
+        val client = RecapApiClient()
+        assertEquals("မင်းဘယ်သွားမလို့လဲ။", client.sanitizeBurmeseOutput("Speaker A: မင်းဘယ်သွားမလို့လဲ။"))
+        assertEquals("ငါအိမ်ပြန်တော့မယ်။", client.sanitizeBurmeseOutput("[Speaker B] ငါအိမ်ပြန်တော့မယ်။"))
+        assertEquals("သတိထားပါ။", client.sanitizeBurmeseOutput("A: **သတိထားပါ။**"))
+        assertEquals("အခုချက်ချင်းလာပါ။", client.sanitizeBurmeseOutput("ဇာတ်ကောင် B: အခုချက်ချင်းလာပါ။"))
+    }
 }
