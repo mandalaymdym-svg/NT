@@ -567,6 +567,110 @@ class RecapApiClient(
             .ifEmpty { segment.burmeseText }
     }
 
+    // -------------------------------------------------------------------------
+    // 3C. AI TikTok Thumbnail Scene Picker + Top-Center Caption + Hashtags
+    // -------------------------------------------------------------------------
+    suspend fun generateTikTokPackWithGemini(
+        segments: List<TranscriptSegment>,
+        durationMs: Long,
+        apiKey: String
+    ): com.example.media.TikTokPackResult = withContext(Dispatchers.IO) {
+        val raw = executeGeminiWithModelFallback(
+            apiKey = apiKey.trim(),
+            systemPrompt = TIKTOK_PACK_SYSTEM_PROMPT,
+            userPrompt = buildTikTokPackPrompt(segments, durationMs)
+        )
+        parseTikTokPackResponse(raw, segments, durationMs)
+    }
+
+    suspend fun generateTikTokPackWithGroq(
+        segments: List<TranscriptSegment>,
+        durationMs: Long,
+        apiKey: String
+    ): com.example.media.TikTokPackResult = withContext(Dispatchers.IO) {
+        val raw = executeGroqWithModelFallback(
+            apiKey = apiKey.trim(),
+            systemPrompt = TIKTOK_PACK_SYSTEM_PROMPT,
+            userPrompt = buildTikTokPackPrompt(segments, durationMs),
+            useJsonMode = true
+        )
+        parseTikTokPackResponse(raw, segments, durationMs)
+    }
+
+    private fun buildTikTokPackPrompt(
+        segments: List<TranscriptSegment>,
+        durationMs: Long
+    ): String {
+        val arr = JSONArray()
+        segments.take(60).forEach { seg ->
+            val text = seg.burmeseText.ifBlank { seg.originalText }.trim()
+            if (text.isNotEmpty()) {
+                arr.put(JSONObject().apply {
+                    put("start_ms", seg.startMs)
+                    put("end_ms", seg.endMs)
+                    put("text", text)
+                })
+            }
+        }
+        return """
+            Video duration: ${durationMs}ms (${String.format(Locale.US, "%.1f", durationMs / 1000.0)}s).
+            Dialogue timeline JSON:
+            $arr
+
+            Tasks:
+            1. Pick "best_timestamp_ms": the single MOST interesting, dramatic, emotional, or curiosity-grabbing moment in the story for a viral TikTok cover thumbnail (must be between 0 and $durationMs).
+            2. Write "caption": a short, punchy, scroll-stopping everyday spoken Myanmar Unicode hook headline (5 to 12 words MAX, NO hashtags, NO quotes, NO markdown) to place at the TOP-CENTER of the TikTok thumbnail.
+            3. Write "hashtags": 8 to 12 relevant TikTok hashtags matching this story (MUST include "#Foryou" and "#fyp", plus Burmese & English genre/plot hashtags specific to this story).
+
+            Return strictly valid JSON:
+            {
+              "best_timestamp_ms": 12500,
+              "caption": "...",
+              "hashtags": ["#Foryou", "#fyp", "#MyanmarRecap", "..."]
+            }
+        """.trimIndent()
+    }
+
+    private fun parseTikTokPackResponse(
+        raw: String,
+        segments: List<TranscriptSegment>,
+        durationMs: Long
+    ): com.example.media.TikTokPackResult {
+        val fallback = com.example.media.ThumbnailGenerator.selectFallbackTikTokPack(segments, durationMs)
+        val json = runCatching { JSONObject(extractJsonObjectText(raw)) }.getOrNull() ?: return fallback
+        val ts = json.optLong("best_timestamp_ms", fallback.bestTimestampMs)
+            .coerceIn(0L, durationMs.coerceAtLeast(1000L))
+        val cap = sanitizeBurmeseOutput(json.optString("caption", ""))
+            .replace("\"", "")
+            .replace(Regex("""#\S+"""), "")
+            .trim()
+            .ifBlank { fallback.caption }
+        val tagsArr = json.optJSONArray("hashtags")
+        val rawTags = buildList {
+            if (tagsArr != null) {
+                for (i in 0 until tagsArr.length()) {
+                    val t = tagsArr.optString(i, "").trim()
+                    if (t.isNotBlank()) add(t)
+                }
+            }
+        }
+        val normalizedTags = com.example.media.ThumbnailGenerator.normalizeHashtags(
+            if (rawTags.isNotEmpty()) rawTags else fallback.hashtags
+        )
+        return com.example.media.TikTokPackResult(
+            bestTimestampMs = ts,
+            caption = cap,
+            hashtags = normalizedTags
+        )
+    }
+
+    private val TIKTOK_PACK_SYSTEM_PROMPT = """
+        You are a viral Myanmar TikTok Movie Recap strategist.
+        Read the full story dialogue timeline carefully to understand the plot, climax, twist, and emotional peak.
+        Choose the single most engaging timestamp for the TikTok 9:16 cover thumbnail, write a short natural everyday spoken Myanmar Unicode hook caption (no literary/bookish words, no quotes, no hashtags), and generate story-matched TikTok hashtags including #Foryou and #fyp.
+        Return valid JSON ONLY.
+    """.trimIndent()
+
     private fun executeGeminiWithModelFallback(
         apiKey: String,
         systemPrompt: String,

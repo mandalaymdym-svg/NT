@@ -82,6 +82,13 @@ data class StudioUiState(
     val renderError: String? = null,
     val exportResult: RecapExportResult? = null,
     val isSavingVideo: Boolean = false,
+    val thumbnailCaption: String = "",
+    val thumbnailHashtagsText: String = "",
+    val thumbnailTimestampMs: Long = 0L,
+    val thumbnailRawFramePath: String = "",
+    val isGeneratingThumbnail: Boolean = false,
+    val isSavingThumbnail: Boolean = false,
+    val savedThumbnailUri: String? = null,
     val userNotice: String? = null
 )
 
@@ -110,6 +117,7 @@ class StudioViewModel(
 
     private var pipelineJob: Job? = null
     private var renderJob: Job? = null
+    private var thumbnailJob: Job? = null
     private var lastPersistedJob: RecapJobEntity? = null
 
     init {
@@ -159,6 +167,8 @@ class StudioViewModel(
         pipelineJob = null
         renderJob?.cancel()
         renderJob = null
+        thumbnailJob?.cancel()
+        thumbnailJob = null
         super.onCleared()
     }
 
@@ -254,6 +264,9 @@ class StudioViewModel(
         if (restoredMeta != null) {
             _uiState.update { it.copy(videoMeta = restoredMeta, uploadError = null) }
         }
+        if (job.isValidated && !job.outputVideoPath.isNullOrBlank() && File(job.outputVideoPath).exists()) {
+            generateTikTokThumbnailAndHashtags(forceRegenerate = false)
+        }
     }
 
     fun deleteProject(jobId: String) {
@@ -280,6 +293,13 @@ class StudioViewModel(
                         exportResult = null,
                         pipelineError = null,
                         overallProgress = 0f,
+                        thumbnailCaption = "",
+                        thumbnailHashtagsText = "",
+                        thumbnailTimestampMs = 0L,
+                        thumbnailRawFramePath = "",
+                        isGeneratingThumbnail = false,
+                        isSavingThumbnail = false,
+                        savedThumbnailUri = null,
                         statusHeadline = "လုပ်ငန်းစဉ် စတင်ရန် အသင့်ဖြစ်နေပါပြီ",
                         pipelineSteps = PipelineStepType.entries.map { step -> PipelineStepUi(step) }
                     )
@@ -332,6 +352,13 @@ class StudioViewModel(
                         pipelineSteps = PipelineStepType.entries.map { step -> PipelineStepUi(step) },
                         exportResult = null,
                         pipelineError = null,
+                        thumbnailCaption = "",
+                        thumbnailHashtagsText = "",
+                        thumbnailTimestampMs = 0L,
+                        thumbnailRawFramePath = "",
+                        isGeneratingThumbnail = false,
+                        isSavingThumbnail = false,
+                        savedThumbnailUri = null,
                         userNotice = "ဗီဒီယို ရွေးချယ်ပြီးပါပြီ (${meta.aspectRatioLabel})"
                     )
                 }
@@ -1093,6 +1120,8 @@ class StudioViewModel(
                         )
                     )
                 }
+                // Auto-start final MP4 rendering immediately without requiring an extra tap!
+                renderFinalRecapVideo()
             } catch (ce: CancellationException) {
                 jobEntity = jobEntity.copy(
                     isRunning = false,
@@ -1371,6 +1400,8 @@ class StudioViewModel(
                         userNotice = "Final MP4 ထုတ်လုပ်ပြီး Preview ကြည့်ရှုနိုင်ပါပြီ$skipNote"
                     )
                 }
+                // Automatically generate AI TikTok 9:16 Thumbnail (best scene + top-center caption) & Hashtags!
+                generateTikTokThumbnailAndHashtags(forceRegenerate = true)
             } catch (te: TimeoutCancellationException) {
                 runCatching { if (outMp4File.exists()) outMp4File.delete() }
                 val msg = "ဗီဒီယို Render အချိန် ကျော်လွန်သွားပါသည် (Render Timeout)။ ထပ်မံကြိုးစားပါ။"
@@ -1479,6 +1510,138 @@ class StudioViewModel(
                     it.copy(
                         isSavingVideo = false,
                         userNotice = "MP4 Download မအောင်မြင်ပါ - ${err.message}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun updateThumbnailCaption(newCaption: String) {
+        _uiState.update { it.copy(thumbnailCaption = newCaption, savedThumbnailUri = null) }
+    }
+
+    fun updateThumbnailHashtagsText(newText: String) {
+        _uiState.update { it.copy(thumbnailHashtagsText = newText) }
+    }
+
+    fun generateTikTokThumbnailAndHashtags(forceRegenerate: Boolean = false) {
+        val state = _uiState.value
+        if (state.isGeneratingThumbnail) return
+        if (!forceRegenerate && state.thumbnailRawFramePath.isNotBlank() && File(state.thumbnailRawFramePath).exists()) {
+            return
+        }
+        val export = state.exportResult ?: return
+        val segments = export.segments.ifEmpty {
+            lastPersistedJob?.segmentsJson?.let { RecapJobRepository.decodeSegments(it) } ?: emptyList()
+        }
+        val targetDurationMs = export.durationMs.coerceAtLeast(state.videoMeta?.durationMs ?: 1000L)
+        val mp4Path = export.outputVideoPath.takeIf { it.isNotBlank() && File(it).exists() }
+        val fallbackUri = state.videoMeta?.uri
+
+        thumbnailJob?.cancel()
+        thumbnailJob = viewModelScope.launch {
+            _uiState.update { it.copy(isGeneratingThumbnail = true, savedThumbnailUri = null) }
+            try {
+                val settings = apiSettings.value
+                val creds = runCatching { settingsRepo.resolveBackendCredentials(settings) }.getOrNull()
+                val aiPack = if (creds != null && segments.isNotEmpty()) {
+                    runCatching {
+                        runTranslationWithFallback(creds, settings.llmEngine) { isGemini, key ->
+                            if (isGemini) {
+                                apiClient.generateTikTokPackWithGemini(segments, targetDurationMs, key)
+                            } else {
+                                apiClient.generateTikTokPackWithGroq(segments, targetDurationMs, key)
+                            }
+                        }
+                    }.getOrNull()
+                } else null
+
+                val chosen = aiPack ?: com.example.media.ThumbnailGenerator.selectFallbackTikTokPack(
+                    segments = segments,
+                    durationMs = targetDurationMs,
+                    fallbackTitle = state.videoMeta?.displayName?.substringBeforeLast('.')
+                        ?.takeIf { it.isNotBlank() } ?: "ဒီဇာတ်လမ်းလေး ကြည့်ကြည့်ပါ"
+                )
+
+                val outDir = File(context.filesDir, "exports").apply { mkdirs() }
+                val previousRawPath = state.thumbnailRawFramePath
+                val rawBgFile = File(outDir, "NT_Recap_ThumbBg_${export.jobId.ifBlank { "last" }}_${System.currentTimeMillis()}.jpg")
+                com.example.media.ThumbnailGenerator.extractBestRawFrame(
+                    context = context,
+                    preferredMp4Path = mp4Path,
+                    fallbackVideoUri = fallbackUri,
+                    timestampMs = chosen.bestTimestampMs,
+                    outFile = rawBgFile
+                )
+
+                _uiState.update {
+                    it.copy(
+                        thumbnailCaption = chosen.caption,
+                        thumbnailHashtagsText = chosen.hashtags.joinToString(" "),
+                        thumbnailTimestampMs = chosen.bestTimestampMs,
+                        thumbnailRawFramePath = rawBgFile.absolutePath,
+                        isGeneratingThumbnail = false
+                    )
+                }
+                if (previousRawPath.isNotBlank() && previousRawPath != rawBgFile.absolutePath) {
+                    runCatching { File(previousRawPath).delete() }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                val fallback = com.example.media.ThumbnailGenerator.selectFallbackTikTokPack(segments, targetDurationMs)
+                _uiState.update {
+                    it.copy(
+                        thumbnailCaption = it.thumbnailCaption.ifBlank { fallback.caption },
+                        thumbnailHashtagsText = it.thumbnailHashtagsText.ifBlank { fallback.hashtags.joinToString(" ") },
+                        isGeneratingThumbnail = false,
+                        userNotice = "Thumbnail ထုတ်ယူရာတွင် အမှားဖြစ်ပွားပါသည် - ${e.message}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun downloadThumbnailToGallery() {
+        val state = _uiState.value
+        val rawPath = state.thumbnailRawFramePath
+        if (rawPath.isBlank() || !File(rawPath).exists()) {
+            _uiState.update { it.copy(userNotice = "Thumbnail ပုံ မရှိသေးပါ။ ခဏစောင့်ပါ သို့မဟုတ် AI ပြန်ထုတ် နှိပ်ပါ။") }
+            return
+        }
+        if (state.isSavingThumbnail) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingThumbnail = true) }
+            runCatching {
+                val outDir = File(context.filesDir, "exports").apply { mkdirs() }
+                val finalFile = File(outDir, "NT_Recap_Thumb_${System.currentTimeMillis()}.jpg")
+                com.example.media.ThumbnailGenerator.renderFinalThumbnailWithCaption(
+                    context = context,
+                    rawBgFile = File(rawPath),
+                    caption = state.thumbnailCaption,
+                    fontFamily = state.overlayConfig.subtitleConfig.fontFamily,
+                    outFile = finalFile
+                )
+                val safeTitle = (state.videoMeta?.displayName ?: "NT_Recap")
+                    .substringBeforeLast('.')
+                    .replace(Regex("[^A-Za-z0-9_-]"), "_")
+                    .take(20)
+                    .ifBlank { "NT_Recap" }
+                val displayName = "NT_Thumb_${safeTitle}_${System.currentTimeMillis()}.jpg"
+                com.example.media.ThumbnailGenerator.saveThumbnailToGallery(context, finalFile, displayName)
+            }.onSuccess { savedUri ->
+                _uiState.update {
+                    it.copy(
+                        isSavingThumbnail = false,
+                        savedThumbnailUri = savedUri,
+                        userNotice = "Gallery (Pictures/NT Recap) ထဲသို့ TikTok Thumbnail သိမ်းဆည်းပြီးပါပြီ"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isSavingThumbnail = false,
+                        userNotice = "Thumbnail Download မအောင်မြင်ပါ - ${err.message}"
                     )
                 }
             }

@@ -291,19 +291,22 @@ class VoiceoverUiRobolectricTest {
         }
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithTag("render_video_button").performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("render_video_button").assertDoesNotExist()
         composeTestRule.onNodeWithTag("render_progress_card").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("render_error_banner").performScrollTo().assertIsDisplayed()
     }
 
     @Test
-    fun `process screen shows preview player validation badge and download button only after validated render`() {
+    fun `process screen shows clean video player TikTok thumbnail caption editor and hashtags copy all after validated render`() {
         var downloadClicked = false
+        var captionEdited = ""
         val state = StudioUiState(
             overallProgress = 1.0f,
             canRenderFinalMp4 = true,
             renderStage = RenderStage.COMPLETED,
             renderProgress = 1.0f,
+            thumbnailCaption = "ဒီအခန်းက အရမ်းမိုက်တယ်",
+            thumbnailHashtagsText = "#Foryou #fyp #MyanmarRecap #PlotTwist",
             exportResult = RecapExportResult(
                 jobId = "job_final",
                 outputVideoPath = "/tmp/final_recap_test.mp4",
@@ -314,7 +317,7 @@ class VoiceoverUiRobolectricTest {
                 codecSummary = "H.264 / AAC MP4",
                 subtitleFontUsed = SubtitleFontFamily.ZAWGYI_ONE.label,
                 isValidated = true,
-                validationSummary = "Video + AI Audio (မူရင်းအသံ 0%) • Frame & Audio စစ်ဆေးပြီး",
+                validationSummary = "Video + AI Audio (မူရင်းအသံ 0%)",
                 voiceoverProviderSummary = "Nara Mini v1 ($NARA_MINI_MODEL_ID)"
             )
         )
@@ -327,19 +330,47 @@ class VoiceoverUiRobolectricTest {
                     onRetry = {},
                     onRenderFinalVideo = {},
                     onDownloadVideo = { downloadClicked = true },
-                    onGoToStudio = {}
+                    onGoToStudio = {},
+                    onThumbnailCaptionChange = { captionEdited = it }
                 )
             }
         }
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithTag("export_provider_badge").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithTag("mp4_validation_badge").performScrollTo().assertIsDisplayed()
+        // Redundant render button & noisy diagnostic lines must NOT be shown
+        composeTestRule.onNodeWithTag("render_video_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("export_provider_badge").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("mp4_validation_badge").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("timing_conflict_badge").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("part3_ready_badge").assertDoesNotExist()
+
+        // Clean Video Player + Download MP4
         composeTestRule.onNodeWithTag("export_preview_play_pause").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("download_video_button").performScrollTo().assertIsDisplayed().performClick()
         assertTrue(downloadClicked)
-        composeTestRule.onNodeWithTag("part3_ready_badge").assertDoesNotExist()
-        composeTestRule.onNodeWithText("Burmese Dialogue Segment").assertDoesNotExist()
+
+        // TikTok 9:16 Thumbnail + Editable Top-Center Caption + Download
+        composeTestRule.onNodeWithTag("tiktok_thumbnail_card").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("thumbnail_caption_input").performScrollTo().assertIsDisplayed().performTextInput("!")
+        assertTrue(captionEdited.contains("!"))
+        composeTestRule.onNodeWithTag("download_thumbnail_button").performScrollTo().assertIsDisplayed()
+
+        // Story-Matched Hashtags + Copy All
+        composeTestRule.onNodeWithTag("tiktok_hashtags_card").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("copy_hashtags_button").performScrollTo().assertIsDisplayed().performClick()
+    }
+
+    @Test
+    fun `thumbnail generator fallback picks dramatic segment and keeps Foryou hashtag`() {
+        val segs = listOf(
+            com.example.model.TranscriptSegment(0, 0L, 3000L, "Hello there.", burmeseText = "မင်္ဂလာပါ"),
+            com.example.model.TranscriptSegment(1, 5000L, 9000L, "Wait, that was a secret betrayal!", burmeseText = "ခဏနေဦး! ဒါက လျှို့ဝှက်လိမ်လည်မှုကြီးပဲ!")
+        )
+        val pack = com.example.media.ThumbnailGenerator.selectFallbackTikTokPack(segs, 15_000L)
+        assertTrue(pack.bestTimestampMs in 5000L..9000L)
+        assertTrue(pack.hashtags.any { it.equals("#Foryou", ignoreCase = true) })
+        assertTrue(pack.hashtags.any { it.equals("#fyp", ignoreCase = true) })
+        assertTrue(pack.hashtags.any { it.equals("#PlotTwist", ignoreCase = true) })
     }
 
     @Test

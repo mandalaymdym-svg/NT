@@ -1,7 +1,11 @@
 package com.example.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.SurfaceTexture
 import android.media.AudioAttributes
+import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.view.Surface
 import android.view.TextureView
@@ -11,6 +15,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -28,8 +33,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Pause
@@ -46,6 +53,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -64,15 +73,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import com.example.model.PipelineStepStatus
 import com.example.model.PipelineStepUi
+import com.example.subtitle.MyanmarSubtitleConverter
+import com.example.ui.components.resolveComposeSubtitleFont
 import com.example.ui.theme.DarkBlueCard
 import com.example.ui.theme.DarkBlueSurface
 import com.example.ui.theme.DeepNavy
@@ -85,9 +102,9 @@ import com.example.ui.theme.SoftBlueText
 import com.example.ui.theme.TextWhite
 import com.example.ui.theme.VideoViewportBg
 import com.example.viewmodel.StudioUiState
-import com.example.viewmodel.formatFileSize
 import com.example.viewmodel.formatMs
 import kotlinx.coroutines.delay
+import java.io.File
 
 @Composable
 fun ProcessExportScreen(
@@ -96,13 +113,19 @@ fun ProcessExportScreen(
     onRetry: () -> Unit,
     onRenderFinalVideo: () -> Unit,
     onDownloadVideo: () -> Unit,
-    onGoToStudio: () -> Unit
+    onGoToStudio: () -> Unit,
+    onThumbnailCaptionChange: (String) -> Unit = {},
+    onHashtagsChange: (String) -> Unit = {},
+    onRegenerateThumbnail: () -> Unit = {},
+    onDownloadThumbnail: () -> Unit = {}
 ) {
+    val context = LocalContext.current
     val result = uiState.exportResult
     val isFinalMp4Ready = result != null && result.outputVideoPath.isNotBlank() && result.isValidated
     val allStepsDone = uiState.canRenderFinalMp4 || uiState.isRenderingVideo || isFinalMp4Ready
     var showStepsOverview by remember(allStepsDone) { mutableStateOf(false) }
     val showExportPage = allStepsDone && !showStepsOverview
+    var copiedHashtags by remember(uiState.thumbnailHashtagsText) { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -111,7 +134,7 @@ fun ProcessExportScreen(
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // Compact Top Header
         Row(
@@ -119,21 +142,13 @@ fun ProcessExportScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (showExportPage) "ဗီဒီယို ထုတ်လုပ်ရန် & Download" else "လုပ်ဆောင်မှု အခြေအနေ",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = NeonCyan,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = uiState.statusHeadline,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (uiState.pipelineError != null) ErrorCrimson else SoftBlueText,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                )
-            }
+            Text(
+                text = if (showExportPage) "ထုတ်လုပ်မှု ရလဒ်" else "လုပ်ဆောင်မှု အခြေအနေ",
+                style = MaterialTheme.typography.titleLarge,
+                color = NeonCyan,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
             if (uiState.isProcessing) {
                 OutlinedButton(
                     onClick = onCancel,
@@ -157,7 +172,7 @@ fun ProcessExportScreen(
                         .testTag("toggle_steps_overview_button")
                 ) {
                     Text(
-                        text = if (showExportPage) "7 Steps" else "Render / Save",
+                        text = if (showExportPage) "7 Steps" else "Export",
                         style = MaterialTheme.typography.labelSmall,
                         color = NeonCyan
                     )
@@ -240,7 +255,7 @@ fun ProcessExportScreen(
                 }
             }
 
-            // Ultra-compact 7 Pipeline Stages (fit cleanly on a single screen!)
+            // Ultra-compact 7 Pipeline Stages
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 uiState.pipelineSteps.forEach { step ->
                     PipelineStepCard(step)
@@ -286,46 +301,7 @@ fun ProcessExportScreen(
             }
         }
 
-        // Render Video button (always shown on Export page, and disabled below steps when still running)
-        Button(
-            onClick = onRenderFinalVideo,
-            enabled = uiState.canRenderFinalMp4 && !uiState.isProcessing && !uiState.isRenderingVideo,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(50.dp)
-                .testTag("render_video_button"),
-            shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = ElectricBlue,
-                contentColor = Color.White,
-                disabledContainerColor = DarkBlueCard,
-                disabledContentColor = SoftBlueText.copy(alpha = 0.55f)
-            )
-        ) {
-            if (uiState.isRenderingVideo) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    color = NeonCyan,
-                    strokeWidth = 2.5.dp
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "${uiState.renderStage.label} (${(uiState.renderProgress * 100).toInt()}%)",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
-            } else {
-                Icon(Icons.Rounded.VideoFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = "ဗီဒီယို ထုတ်လုပ်မည်",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-
-        // Real Render Progress Card
+        // Auto-render Progress Card (appears immediately when Step 7 finishes — no tap needed!)
         if (uiState.isRenderingVideo) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
@@ -336,20 +312,30 @@ fun ProcessExportScreen(
                     .testTag("render_progress_card")
             ) {
                 Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = uiState.renderStage.label,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = NeonCyan,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                color = NeonCyan,
+                                strokeWidth = 2.5.dp
+                            )
+                            Text(
+                                text = uiState.renderStage.label,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = NeonCyan,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                         Text(
                             text = "${(uiState.renderProgress * 100).toInt()}%",
                             style = MaterialTheme.typography.titleSmall,
@@ -361,7 +347,7 @@ fun ProcessExportScreen(
                         progress = { uiState.renderProgress.coerceIn(0f, 1f) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(7.dp)
+                            .height(8.dp)
                             .clip(RoundedCornerShape(6.dp)),
                         color = NeonCyan,
                         trackColor = DeepNavy
@@ -375,7 +361,7 @@ fun ProcessExportScreen(
             }
         }
 
-        // Render Error Banner
+        // Render Error Banner + Manual Retry button (ONLY when auto-render failed)
         if (uiState.renderError != null) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = ErrorCrimson.copy(alpha = 0.14f)),
@@ -385,76 +371,69 @@ fun ProcessExportScreen(
                     .fillMaxWidth()
                     .testTag("render_error_banner")
             ) {
-                Row(
+                Column(
                     modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = ErrorCrimson)
-                    Text(
-                        text = uiState.renderError,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = TextWhite
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = ErrorCrimson)
+                        Text(
+                            text = uiState.renderError,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextWhite
+                        )
+                    }
+                    if (!uiState.isRenderingVideo) {
+                        Button(
+                            onClick = onRenderFinalVideo,
+                            colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("render_video_button")
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("ဗီဒီယို ပြန်ထုတ်မည်", fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
         }
 
-        // Clean Final MP4 Preview & Download Card (shown ONLY when MP4 is validated; NO "AI Voiceover Audio Pipeline အသင့်ဖြစ်ပါပြီ" card!)
+        // Show subtle manual trigger ONLY if legacy unrendered job is opened and not auto-running
+        if (allStepsDone && !isFinalMp4Ready && !uiState.isRenderingVideo && uiState.renderError == null) {
+            Button(
+                onClick = onRenderFinalVideo,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("render_video_button"),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue, contentColor = Color.White)
+            ) {
+                Icon(Icons.Rounded.VideoFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("ဗီဒီယို ထုတ်လုပ်မည်", fontWeight = FontWeight.Bold)
+            }
+        }
+
+        // 1. Clean Render Video Card (NO extra diagnostic/validation/timing text lines!)
         if (isFinalMp4Ready && result != null) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
                 shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.5.dp, EmeraldSuccess.copy(alpha = 0.65f))
+                border = BorderStroke(1.5.dp, EmeraldSuccess.copy(alpha = 0.6f))
             ) {
                 Column(
                     modifier = Modifier.padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "ထုတ်လုပ်ပြီး MP4 ဗီဒီယို",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = TextWhite,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "${result.videoWidth}×${result.videoHeight} • ${formatMs(result.durationMs)} • ${formatFileSize(result.fileSizeBytes)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = EmeraldSuccess
-                            )
-                            Text(
-                                text = "${result.voiceoverProviderSummary} • ${result.subtitleFontUsed}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = NeonCyan,
-                                modifier = Modifier.testTag("export_provider_badge")
-                            )
-                            if (result.validationSummary.isNotBlank()) {
-                                Text(
-                                    text = result.validationSummary,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = EmeraldSuccess,
-                                    modifier = Modifier.testTag("mp4_validation_badge")
-                                )
-                            }
-                            if (result.timingConflictCount > 0) {
-                                Text(
-                                    text = "Timing Conflict: ${result.timingConflictCount} ခု",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = ErrorCrimson,
-                                    modifier = Modifier.testTag("timing_conflict_badge")
-                                )
-                            }
-                        }
-                        Icon(Icons.Rounded.CheckCircle, contentDescription = "အသင့်ဖြစ်သည်", tint = EmeraldSuccess)
-                    }
-
                     ExportedVideoPreviewPlayer(
                         videoPath = result.outputVideoPath,
                         durationMs = result.durationMs,
@@ -483,9 +462,9 @@ fun ProcessExportScreen(
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 text = if (result.savedVideoUri != null) {
-                                    "Gallery ထဲ သိမ်းပြီးပါပြီ (${result.videoWidth}×${result.videoHeight})"
+                                    "Gallery ထဲ သိမ်းပြီးပါပြီ"
                                 } else {
-                                    "Download MP4 (${formatMs(result.durationMs)})"
+                                    "Download MP4"
                                 },
                                 fontWeight = FontWeight.Bold
                             )
@@ -493,9 +472,331 @@ fun ProcessExportScreen(
                     }
                 }
             }
+
+            // 2. AI TikTok Thumbnail (9:16) with Editable Top-Center Caption + Download
+            TikTokThumbnailCard(
+                rawBgPath = uiState.thumbnailRawFramePath,
+                caption = uiState.thumbnailCaption,
+                subtitleFontFamily = uiState.overlayConfig.subtitleConfig.fontFamily,
+                isGenerating = uiState.isGeneratingThumbnail,
+                isSaving = uiState.isSavingThumbnail,
+                isSaved = uiState.savedThumbnailUri != null,
+                onCaptionChange = onThumbnailCaptionChange,
+                onRegenerate = onRegenerateThumbnail,
+                onDownload = onDownloadThumbnail
+            )
+
+            // 3. AI Story-Matched TikTok Hashtags + Copy All
+            TikTokHashtagsCard(
+                hashtagsText = uiState.thumbnailHashtagsText,
+                isGenerating = uiState.isGeneratingThumbnail,
+                copied = copiedHashtags,
+                onHashtagsChange = {
+                    copiedHashtags = false
+                    onHashtagsChange(it)
+                },
+                onCopyAll = {
+                    val toCopy = uiState.thumbnailHashtagsText.trim()
+                    if (toCopy.isNotEmpty()) {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        clipboard?.setPrimaryClip(ClipData.newPlainText("TikTok Hashtags", toCopy))
+                        copiedHashtags = true
+                    }
+                }
+            )
         }
 
         Spacer(Modifier.height(10.dp))
+    }
+}
+
+@Composable
+private fun TikTokThumbnailCard(
+    rawBgPath: String,
+    caption: String,
+    subtitleFontFamily: com.example.model.SubtitleFontFamily,
+    isGenerating: Boolean,
+    isSaving: Boolean,
+    isSaved: Boolean,
+    onCaptionChange: (String) -> Unit,
+    onRegenerate: () -> Unit,
+    onDownload: () -> Unit
+) {
+    val bgFile = remember(rawBgPath) { rawBgPath.takeIf { it.isNotBlank() }?.let { File(it) } }
+    val hasBg = bgFile != null && bgFile.exists()
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, OutlineCyanGlow),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("tiktok_thumbnail_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "TikTok Thumbnail (9:16)",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = NeonCyan,
+                    fontWeight = FontWeight.Bold
+                )
+                OutlinedButton(
+                    onClick = onRegenerate,
+                    enabled = !isGenerating,
+                    shape = RoundedCornerShape(9.dp),
+                    border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.6f)),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("regenerate_thumbnail_button")
+                ) {
+                    if (isGenerating) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            color = NeonCyan,
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(15.dp))
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "AI ပြန်ထုတ်",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NeonCyan,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            // Live 9:16 TikTok Cover Preview with Top-Center Caption
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.62f)
+                    .aspectRatio(9f / 16f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(DeepNavy)
+                    .border(1.5.dp, NeonCyan.copy(alpha = 0.65f), RoundedCornerShape(14.dp)),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                if (hasBg) {
+                    AsyncImage(
+                        model = bgFile,
+                        contentDescription = "AI TikTok Thumbnail",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (isGenerating) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CircularProgressIndicator(color = NeonCyan, modifier = Modifier.size(28.dp))
+                            Text(
+                                text = "AI အကောင်းဆုံးအခန်း ရွေးနေ...",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SoftBlueText,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp)
+                            )
+                        }
+                    }
+                } else {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "Thumbnail အသင့်မဖြစ်သေးပါ",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SoftBlueText,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp)
+                        )
+                    }
+                }
+
+                // Live Top-Center Caption Overlay (matches exact exported 1080x1920 JPEG!)
+                if (caption.isNotBlank()) {
+                    val fontFamily = resolveComposeSubtitleFont(subtitleFontFamily)
+                    val displayText = remember(caption, subtitleFontFamily) {
+                        MyanmarSubtitleConverter.toDisplayText(caption.trim(), subtitleFontFamily)
+                    }
+                    val fontSizeSp = when {
+                        caption.length <= 18 -> 16.sp
+                        caption.length <= 32 -> 14.sp
+                        else -> 12.sp
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 20.dp, start = 12.dp, end = 12.dp),
+                        contentAlignment = Alignment.TopCenter
+                    ) {
+                        Text(
+                            text = displayText,
+                            textAlign = TextAlign.Center,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                            style = TextStyle(
+                                fontFamily = fontFamily,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = fontSizeSp,
+                                lineHeight = (fontSizeSp.value * 1.28f).sp,
+                                color = Color.Black,
+                                drawStyle = Stroke(width = 5f, join = StrokeJoin.Round)
+                            )
+                        )
+                        Text(
+                            text = displayText,
+                            textAlign = TextAlign.Center,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                            style = TextStyle(
+                                fontFamily = fontFamily,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = fontSizeSp,
+                                lineHeight = (fontSizeSp.value * 1.28f).sp,
+                                color = Color.White
+                            )
+                        )
+                    }
+                }
+            }
+
+            // Editable Top-Center Caption Field
+            OutlinedTextField(
+                value = caption,
+                onValueChange = onCaptionChange,
+                label = { Text("Thumbnail Caption (အပေါ်လယ်ထိပ်)") },
+                placeholder = { Text("AI Caption ကို စိတ်ကြိုက်ပြင်ရေးနိုင်ပါသည်") },
+                maxLines = 3,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = NeonCyan,
+                    unfocusedBorderColor = OutlineCyanGlow,
+                    focusedTextColor = TextWhite,
+                    unfocusedTextColor = TextWhite,
+                    focusedLabelColor = NeonCyan,
+                    unfocusedLabelColor = SoftBlueText
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("thumbnail_caption_input")
+            )
+
+            Button(
+                onClick = onDownload,
+                enabled = hasBg && !isSaving && !isGenerating,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("download_thumbnail_button")
+            ) {
+                if (isSaving) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        color = Color.White,
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (isSaved) "Thumbnail သိမ်းပြီးပါပြီ" else "Download Thumbnail",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TikTokHashtagsCard(
+    hashtagsText: String,
+    isGenerating: Boolean,
+    copied: Boolean,
+    onHashtagsChange: (String) -> Unit,
+    onCopyAll: () -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, OutlineCyanGlow),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("tiktok_hashtags_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "TikTok Hashtags",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = NeonCyan,
+                    fontWeight = FontWeight.Bold
+                )
+                Button(
+                    onClick = onCopyAll,
+                    enabled = hashtagsText.isNotBlank() && !isGenerating,
+                    shape = RoundedCornerShape(9.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (copied) EmeraldSuccess else ElectricBlue,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("copy_hashtags_button")
+                ) {
+                    Icon(
+                        imageVector = if (copied) Icons.Rounded.CheckCircle else Icons.Rounded.ContentCopy,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = if (copied) "ကူးယူပြီးပါပြီ" else "Copy All",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = hashtagsText,
+                onValueChange = onHashtagsChange,
+                placeholder = {
+                    Text(if (isGenerating) "AI Hashtags ရေးပေးနေသည်..." else "#Foryou #fyp #MyanmarRecap")
+                },
+                minLines = 2,
+                maxLines = 4,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = NeonCyan,
+                    unfocusedBorderColor = OutlineCyanGlow,
+                    focusedTextColor = TextWhite,
+                    unfocusedTextColor = TextWhite
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("tiktok_hashtags_input")
+            )
+        }
     }
 }
 
@@ -554,14 +855,14 @@ private fun PipelineStepCard(step: PipelineStepUi) {
                     fontWeight = FontWeight.SemiBold,
                     color = if (step.status == PipelineStepStatus.PENDING) SoftBlueText else TextWhite,
                     maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = step.detail,
                     style = MaterialTheme.typography.labelSmall,
                     color = if (step.status == PipelineStepStatus.FAILED) ErrorCrimson else SoftBlueText,
                     maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -587,10 +888,10 @@ private fun ExportedVideoPreviewPlayer(
 
     val posterBitmap = remember(videoPath) {
         runCatching {
-            val retriever = android.media.MediaMetadataRetriever()
+            val retriever = MediaMetadataRetriever()
             try {
                 retriever.setDataSource(videoPath)
-                retriever.getFrameAtTime(500_000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                retriever.getFrameAtTime(500_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                     ?: retriever.getFrameAtTime(0L)
             } finally {
                 runCatching { retriever.release() }
@@ -834,5 +1135,3 @@ private fun ExportedVideoPreviewPlayer(
         }
     }
 }
-
-

@@ -225,7 +225,11 @@ private fun StudioShell() {
                     onRetry = studioViewModel::retryFailedPipeline,
                     onRenderFinalVideo = studioViewModel::renderFinalRecapVideo,
                     onDownloadVideo = studioViewModel::downloadVideoToGallery,
-                    onGoToStudio = { navigateToTab(AppTab.STUDIO) }
+                    onGoToStudio = { navigateToTab(AppTab.STUDIO) },
+                    onThumbnailCaptionChange = studioViewModel::updateThumbnailCaption,
+                    onHashtagsChange = studioViewModel::updateThumbnailHashtagsText,
+                    onRegenerateThumbnail = { studioViewModel.generateTikTokThumbnailAndHashtags(forceRegenerate = true) },
+                    onDownloadThumbnail = studioViewModel::downloadThumbnailToGallery
                 )
             }
 
