@@ -706,7 +706,7 @@ class RecapApiClient(
         }
 
         throw VoiceProviderUnavailableException(
-            "Nara Mini v1 ($NARA_MINI_MODEL_ID) မှ အသံထုတ်လုပ်၍ မရပါ - ${lastError?.message ?: "Server မအောင်မြင်ပါ"}",
+            "Nara Mini v1 ($NARA_MINI_MODEL_ID) မှ အသံထုတ်လုပ်၍ မရပါ - ${redactSecrets(lastError?.message, huggingFaceToken).ifBlank { "Server မအောင်မြင်ပါ" }}",
             lastError
         )
     }
@@ -798,7 +798,7 @@ class RecapApiClient(
         }
 
         if (errorData != null) {
-            throw IllegalStateException("Nara Mini v1 Inference အမှား - $errorData")
+            throw IllegalStateException("Nara Mini v1 Inference အမှား - ${redactSecrets(errorData)}")
         }
         val jsonText = completeDataJson
             ?: throw IllegalStateException("Nara Mini v1 မှ အပြီးသတ် အသံရလဒ် မရရှိပါ။")

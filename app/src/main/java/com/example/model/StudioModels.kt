@@ -14,15 +14,6 @@ enum class AppTab(val route: String, val label: String) {
     SETTINGS("settings", "Settings")
 }
 
-data class AuthenticatedUserUi(
-    val uid: String,
-    val displayName: String,
-    val email: String,
-    val photoUrl: String? = null,
-    val providerId: String = "google.com",
-    val emailVerified: Boolean = false
-)
-
 enum class SttEngine(val label: String) {
     ASSEMBLY_AI("AssemblyAI")
 }

@@ -27,16 +27,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -47,14 +42,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.example.auth.attemptAutoSignIn
-import com.example.auth.authStateFlow
-import com.example.auth.signOutFromFirebaseAndCredentialManager
-import com.example.auth.toAuthenticatedUserUi
-import com.example.data.FirestoreUserRepository
 import com.example.model.AppTab
-import com.example.model.AuthenticatedUserUi
-import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.ProcessExportScreen
 import com.example.ui.screens.ProjectsScreen
@@ -67,9 +55,6 @@ import com.example.ui.theme.NTRecapTheme
 import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.SoftBlueText
 import com.example.viewmodel.StudioViewModel
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -81,95 +66,23 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             NTRecapTheme {
-                AppRootNavigation()
+                StudioShell()
             }
         }
     }
 }
 
 @Composable
-private fun AppRootNavigation() {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
-    val auth = remember { Firebase.auth }
-    val firestoreRepo = remember(context) {
-        val dbId = context.applicationContext.getString(R.string.firestore_database_id)
-        FirestoreUserRepository(FirebaseFirestore.getInstance(dbId), auth)
-    }
-
-    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
-    var isAutoSigningIn by remember { mutableStateOf(auth.currentUser == null) }
-
-    LaunchedEffect(Unit) {
-        if (auth.currentUser == null) {
-            attemptAutoSignIn(
-                context = context,
-                credentialManager = credentialManager,
-                scope = scope,
-                onAuthSuccess = { isAutoSigningIn = false },
-                onUnauthenticated = { isAutoSigningIn = false }
-            )
-        } else {
-            isAutoSigningIn = false
-        }
-    }
-
-    val user = currentUser
-    if (user == null) {
-        AuthScreen(isAutoSigningIn = isAutoSigningIn)
-    } else {
-        val userUi = remember(
-            user.uid,
-            user.displayName,
-            user.email,
-            user.photoUrl,
-            user.isEmailVerified
-        ) { user.toAuthenticatedUserUi() }
-
-        LaunchedEffect(user.uid) {
-            firestoreRepo.syncUserProfileOnSignIn(user)
-        }
-
-        // Key composition & ViewModel strictly by Firebase UID so switching accounts
-        // tears down active listeners and isolates user state cleanly.
-        key(user.uid) {
-            AuthenticatedStudioShell(
-                currentUserId = user.uid,
-                currentUserUi = userUi,
-                firestoreRepo = firestoreRepo,
-                onSignOutRequested = { prepareCleanup ->
-                    signOutFromFirebaseAndCredentialManager(
-                        credentialManager = credentialManager,
-                        scope = scope,
-                        onBeforeSignOut = prepareCleanup
-                    )
-                }
-            )
-        }
-    }
-}
-
-@Composable
-private fun AuthenticatedStudioShell(
-    currentUserId: String,
-    currentUserUi: AuthenticatedUserUi,
-    firestoreRepo: FirestoreUserRepository,
-    onSignOutRequested: (suspend () -> Unit) -> Unit
-) {
+private fun StudioShell() {
     val studioViewModel: StudioViewModel = viewModel(
-        key = currentUserId,
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
-                val dbId = app.getString(R.string.firestore_database_id)
-                val repo = FirestoreUserRepository(FirebaseFirestore.getInstance(dbId))
                 StudioViewModel(
                     appContext = app.applicationContext,
-                    currentUserId = currentUserId,
-                    firestoreRepo = repo
+                    currentUserId = "default_local"
                 )
             }
         }
@@ -329,7 +242,6 @@ private fun AuthenticatedStudioShell(
             composable(AppTab.SETTINGS.route) {
                 SettingsScreen(
                     currentSettings = apiSettings,
-                    currentUser = currentUserUi,
                     diagnosticState = diagnosticState,
                     onSaveSettings = { updated ->
                         studioViewModel.saveApiSettings(updated, "ပြင်ဆင်ချက်များကို သိမ်းဆည်းပြီးပါပြီ")
@@ -337,10 +249,7 @@ private fun AuthenticatedStudioShell(
                     onTestConnections = studioViewModel::testProviderConnections,
                     onSaveSingleKey = studioViewModel::saveSingleApiKey,
                     onDeleteApiKey = studioViewModel::deleteApiKey,
-                    onTestSingleProvider = studioViewModel::testSingleProviderConnection,
-                    onSignOutClick = {
-                        onSignOutRequested { studioViewModel.prepareForSignOut() }
-                    }
+                    onTestSingleProvider = studioViewModel::testSingleProviderConnection
                 )
             }
         }

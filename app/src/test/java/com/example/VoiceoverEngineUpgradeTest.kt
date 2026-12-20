@@ -787,5 +787,29 @@ class VoiceoverEngineUpgradeTest {
             db.close()
         }
     }
+
+    @Test
+    fun `local StudioViewModel loads encrypted personal api keys without login`() = kotlinx.coroutines.runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = SettingsRepository(context, "default_local")
+        repo.deleteAllApiKeys()
+        repo.saveSingleApiKey(ApiKeyField.ASSEMBLY_AI, "aai_local_secret")
+        repo.saveSingleApiKey(ApiKeyField.GROQ_PRIMARY, "gsk_local_secret")
+
+        val vm = com.example.viewmodel.StudioViewModel(
+            appContext = context,
+            currentUserId = "default_local"
+        )
+        val deadline = System.currentTimeMillis() + 5000L
+        while (vm.apiSettings.value.assemblyKey.isBlank() && System.currentTimeMillis() < deadline) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.sleep(20L)
+        }
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals("aai_local_secret", vm.apiSettings.value.assemblyKey)
+        assertEquals("gsk_local_secret", vm.apiSettings.value.groqKey1)
+
+        repo.deleteAllApiKeys()
+    }
 }
 

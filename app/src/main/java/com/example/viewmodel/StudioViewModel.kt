@@ -2,7 +2,6 @@ package com.example.viewmodel
 
 import android.content.Context
 import android.net.Uri
-import android.util.Log
 import androidx.core.content.res.ResourcesCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -10,8 +9,6 @@ import com.example.R
 import com.example.audio.DialogueSelector
 import com.example.audio.LanguageAndVoiceRouter
 import com.example.audio.VoiceoverRouter
-import com.example.data.FirestoreRecapProject
-import com.example.data.FirestoreUserRepository
 import com.example.data.RecapJobEntity
 import com.example.data.RecapJobRepository
 import com.example.data.ResolvedBackendCredentials
@@ -42,18 +39,13 @@ import com.example.model.VideoQualityOption
 import com.example.model.WatermarkConfig
 import com.example.network.RecapApiClient
 import com.example.subtitle.SubtitleCueGenerator
-import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
@@ -88,8 +80,7 @@ data class StudioUiState(
 
 class StudioViewModel(
     private val appContext: Context,
-    private val currentUserId: String,
-    private val firestoreRepo: FirestoreUserRepository? = null
+    private val currentUserId: String = "default_local"
 ) : ViewModel() {
 
     private val context: Context = appContext.applicationContext
@@ -98,22 +89,11 @@ class StudioViewModel(
     private val apiClient = RecapApiClient()
     private val voiceoverRouter = VoiceoverRouter(apiClient)
 
-    val apiSettings: StateFlow<ApiSettings> = settingsRepo.apiSettingsFlow
-        .stateIn(viewModelScope, SharingStarted.Eagerly, ApiSettings())
+    private val _apiSettings = MutableStateFlow(ApiSettings())
+    val apiSettings: StateFlow<ApiSettings> = _apiSettings.asStateFlow()
 
-    val allProjects: StateFlow<List<RecapJobEntity>> = jobRepo.allJobsFlow
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-
-    val cloudProjects: StateFlow<List<FirestoreRecapProject>> = (
-        firestoreRepo?.observeUserProjects(currentUserId) ?: flowOf(emptyList())
-        ).catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            Log.w("StudioVM", "Cloud project history unavailable", firestoreError ?: error)
-            emit(emptyList())
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+    private val _allProjects = MutableStateFlow<List<RecapJobEntity>>(emptyList())
+    val allProjects: StateFlow<List<RecapJobEntity>> = _allProjects.asStateFlow()
 
     private val _uiState = MutableStateFlow(StudioUiState())
     val uiState: StateFlow<StudioUiState> = _uiState.asStateFlow()
@@ -122,9 +102,20 @@ class StudioViewModel(
     val diagnosticState: StateFlow<ProviderDiagnosticState> = _diagnosticState.asStateFlow()
 
     private var pipelineJob: Job? = null
+    private var renderJob: Job? = null
     private var lastPersistedJob: RecapJobEntity? = null
 
     init {
+        viewModelScope.launch {
+            settingsRepo.apiSettingsFlow.collect { latest ->
+                _apiSettings.value = latest
+            }
+        }
+        viewModelScope.launch {
+            jobRepo.allJobsFlow.collect { latest ->
+                _allProjects.value = latest
+            }
+        }
         viewModelScope.launch {
             val savedName = settingsRepo.savedWatermarkFlow.first()
             val currentCfg = settingsRepo.apiSettingsFlow.first()
@@ -157,46 +148,15 @@ class StudioViewModel(
                 lastPersistedJob = latestJob
                 restoreJobIntoUi(latestJob)
             }
-
-            firestoreRepo?.observeUserPreferences(currentUserId)
-                ?.catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    Log.w("StudioVM", "Remote preference sync failed", firestoreError ?: error)
-                }
-                ?.collect { remotePrefs ->
-                    if (remotePrefs != null) {
-                        val gender = enumValues<com.example.model.VoiceGender>()
-                            .firstOrNull { it.name == remotePrefs.voiceGender } ?: com.example.model.VoiceGender.FEMALE
-                        val font = enumValues<SubtitleFontFamily>()
-                            .firstOrNull { it.name == remotePrefs.subtitleFont } ?: SubtitleFontFamily.ZAWGYI_ONE
-                        val aspect = enumValues<VideoAspectRatioOption>()
-                            .firstOrNull { it.name == remotePrefs.videoAspectRatio } ?: VideoAspectRatioOption.ORIGINAL
-                        val quality = enumValues<VideoQualityOption>()
-                            .firstOrNull { it.name == remotePrefs.videoQuality } ?: VideoQualityOption.FHD_1080P
-                        settingsRepo.saveNonSecretPreferences(
-                            voiceGender = gender,
-                            speakingSpeed = remotePrefs.speakingSpeed.toFloat(),
-                            voiceVolume = remotePrefs.voiceVolume.toFloat(),
-                            subtitleEnabled = remotePrefs.subtitleEnabled,
-                            subtitleFont = font,
-                            subtitleSizeSp = remotePrefs.subtitleSizeSp.toFloat(),
-                            subtitleVerticalPosition = remotePrefs.subtitleVerticalPosition.toFloat(),
-                            videoAspectRatio = aspect,
-                            videoQuality = quality,
-                            watermarkName = remotePrefs.watermarkName
-                        )
-                    }
-                }
         }
     }
 
-    fun prepareForSignOut() {
+    override fun onCleared() {
         pipelineJob?.cancel()
         pipelineJob = null
-        lastPersistedJob = null
+        renderJob?.cancel()
+        renderJob = null
+        super.onCleared()
     }
 
     private fun restoreJobIntoUi(job: RecapJobEntity) {
@@ -301,7 +261,6 @@ class StudioViewModel(
                 job?.preparedAudioPath?.takeIf { it.isNotBlank() }?.let { runCatching { File(it).delete() } }
                 job?.timelineJsonPath?.takeIf { it.isNotBlank() }?.let { runCatching { File(it).delete() } }
                 jobRepo.deleteJob(jobId)
-                firestoreRepo?.deleteProjectMetadata(currentUserId, jobId)
             }
             if (_uiState.value.activeJobId == jobId) {
                 lastPersistedJob = null
@@ -405,7 +364,6 @@ class StudioViewModel(
                     subtitleVerticalPosition = updated.verticalPosition
                 )
                 settingsRepo.saveApiSettings(updatedSettings)
-                firestoreRepo?.saveUserPreferences(currentUserId, updatedSettings, state.overlayConfig.watermarkConfig.text)
             }
             state.copy(
                 overlayConfig = state.overlayConfig.copy(subtitleConfig = updated)
@@ -428,7 +386,6 @@ class StudioViewModel(
             val updatedWm = transform(state.overlayConfig.watermarkConfig)
             viewModelScope.launch {
                 settingsRepo.saveBrandingDefaults(updatedWm.text, 0.0f)
-                firestoreRepo?.saveUserPreferences(currentUserId, apiSettings.value, updatedWm.text)
             }
             state.copy(overlayConfig = state.overlayConfig.copy(watermarkConfig = updatedWm))
         }
@@ -445,7 +402,6 @@ class StudioViewModel(
                     videoQuality = quality
                 )
                 settingsRepo.saveApiSettings(updatedSettings)
-                firestoreRepo?.saveUserPreferences(currentUserId, updatedSettings, state.overlayConfig.watermarkConfig.text)
             }
             state.copy(
                 overlayConfig = state.overlayConfig.copy(
@@ -469,11 +425,6 @@ class StudioViewModel(
     ) {
         viewModelScope.launch {
             settingsRepo.saveApiSettings(newSettings)
-            firestoreRepo?.saveUserPreferences(
-                userId = currentUserId,
-                settings = newSettings,
-                watermarkName = _uiState.value.overlayConfig.watermarkConfig.text
-            )
             _uiState.update { state ->
                 state.copy(
                     userNotice = message,
@@ -740,7 +691,6 @@ class StudioViewModel(
             )
             lastPersistedJob = jobEntity
             jobRepo.saveJob(jobEntity)
-            firestoreRepo?.upsertProjectMetadata(currentUserId, jobEntity)
 
             _uiState.update {
                 it.copy(
@@ -1024,7 +974,6 @@ class StudioViewModel(
                 )
                 lastPersistedJob = jobEntity
                 jobRepo.saveJob(jobEntity)
-                firestoreRepo?.upsertProjectMetadata(currentUserId, jobEntity)
 
                 markStep(
                     currentStep,
@@ -1089,7 +1038,6 @@ class StudioViewModel(
                 )
                 lastPersistedJob = jobEntity
                 runCatching { jobRepo.saveJob(jobEntity) }
-                firestoreRepo?.upsertProjectMetadata(currentUserId, jobEntity)
 
                 _uiState.update {
                     it.copy(
@@ -1141,7 +1089,8 @@ class StudioViewModel(
         }
 
         val overlaySnap = state.overlayConfig
-        viewModelScope.launch {
+        renderJob?.cancel()
+        renderJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isRenderingVideo = true,
@@ -1287,7 +1236,6 @@ class StudioViewModel(
                 )
                 lastPersistedJob = updatedJob
                 runCatching { jobRepo.saveJob(updatedJob) }
-                firestoreRepo?.upsertProjectMetadata(currentUserId, updatedJob)
 
                 _uiState.update {
                     it.copy(

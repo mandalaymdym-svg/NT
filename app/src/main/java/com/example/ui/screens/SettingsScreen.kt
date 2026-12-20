@@ -19,11 +19,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -31,12 +29,10 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Subtitles
-import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -79,10 +75,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import com.example.model.ApiKeyField
 import com.example.model.ApiSettings
-import com.example.model.AuthenticatedUserUi
 import com.example.model.ProviderDiagnosticState
 import com.example.model.SubtitleFontFamily
 import com.example.model.VideoAspectRatioOption
@@ -105,14 +99,12 @@ import java.util.Locale
 @Composable
 fun SettingsScreen(
     currentSettings: ApiSettings,
-    currentUser: AuthenticatedUserUi? = null,
     diagnosticState: ProviderDiagnosticState = ProviderDiagnosticState(),
     onSaveSettings: (ApiSettings) -> Unit,
     onTestConnections: (ApiSettings) -> Unit = {},
     onSaveSingleKey: (ApiKeyField, String) -> Unit = { _, _ -> },
     onDeleteApiKey: (ApiKeyField) -> Unit = {},
-    onTestSingleProvider: (ApiKeyField, String) -> Unit = { _, _ -> },
-    onSignOutClick: () -> Unit = {}
+    onTestSingleProvider: (ApiKeyField, String) -> Unit = { _, _ -> }
 ) {
     var draft by remember(currentSettings) { mutableStateOf(currentSettings) }
     var showVaultInputs by remember { mutableStateOf(false) }
@@ -189,13 +181,6 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            if (currentUser != null) {
-                UserAccountProfileCard(
-                    user = currentUser,
-                    onSignOutClick = onSignOutClick
-                )
-            }
-
             // 1. မြန်မာ Voiceover Settings (Voice Gender, Voice Speed, Voice Volume)
             Card(
                 colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
@@ -968,151 +953,3 @@ private fun ProviderStatusRow(
         )
     }
 }
-
-@Composable
-private fun UserAccountProfileCard(
-    user: AuthenticatedUserUi,
-    onSignOutClick: () -> Unit
-) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
-        shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.65f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("user_profile_card")
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                if (!user.photoUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = user.photoUrl,
-                        contentDescription = "User Profile Photo",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(CircleShape)
-                    )
-                } else {
-                    Surface(
-                        color = ElectricBlueContainer,
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.6f)),
-                        modifier = Modifier.size(52.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AccountCircle,
-                            contentDescription = "User Profile Avatar",
-                            tint = NeonCyan,
-                            modifier = Modifier.padding(10.dp)
-                        )
-                    }
-                }
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = user.displayName,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = user.email.ifBlank { "Google Account" },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SoftBlueText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Surface(
-                    color = if (user.emailVerified) EmeraldSuccess.copy(alpha = 0.16f) else AmberWarning.copy(alpha = 0.16f),
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(
-                        1.dp,
-                        if (user.emailVerified) EmeraldSuccess.copy(alpha = 0.6f) else AmberWarning.copy(alpha = 0.6f)
-                    ),
-                    modifier = Modifier.testTag("email_verified_badge")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.VerifiedUser,
-                            contentDescription = null,
-                            tint = if (user.emailVerified) EmeraldSuccess else AmberWarning,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Text(
-                            text = if (user.emailVerified) "Verified" else "Unverified",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (user.emailVerified) EmeraldSuccess else AmberWarning,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
-
-            Surface(
-                color = DarkBlueCard,
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, OutlineCyanGlow.copy(alpha = 0.55f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = "Firebase UID: ${user.uid}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = SoftBlueText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("profile_uid_text")
-                    )
-                    Text(
-                        text = "Sign-in Method: Google Account (${user.providerId}) • သီးသန့် Data Isolation ဖွင့်ထားသည်",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = NeonCyan
-                    )
-                }
-            }
-
-            OutlinedButton(
-                onClick = onSignOutClick,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, ErrorCrimson.copy(alpha = 0.75f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("logout_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Logout,
-                    contentDescription = "အကောင့်မှ ထွက်မည်",
-                    tint = ErrorCrimson,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "အကောင့်မှ ထွက်မည် (Logout)",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = ErrorCrimson,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-    }
-}
-

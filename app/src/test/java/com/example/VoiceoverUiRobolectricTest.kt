@@ -14,7 +14,6 @@ import com.example.model.APP_BRAND_NAME
 import com.example.model.ApiKeyField
 import com.example.model.ApiSettings
 import com.example.model.AppTab
-import com.example.model.AuthenticatedUserUi
 import com.example.model.NARA_MINI_MODEL_ID
 import com.example.model.PipelineStepStatus
 import com.example.model.PipelineStepType
@@ -29,7 +28,6 @@ import com.example.model.SubtitleFontFamily
 import com.example.model.VideoAspectRatioOption
 import com.example.model.VideoQualityOption
 import com.example.model.VoiceGender
-import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.ProcessExportScreen
 import com.example.ui.screens.ProjectsScreen
@@ -409,69 +407,4 @@ class VoiceoverUiRobolectricTest {
         composeTestRule.onNodeWithTag("save_assembly_key_button").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("delete_assembly_key_button").performScrollTo().assertIsEnabled()
     }
-
-    @Test
-    fun `auth screen renders text-only branding Google sign in error state and legal dialogs`() {
-        composeTestRule.setContent {
-            NTRecapTheme {
-                AuthScreen(
-                    onGoogleSignInOverride = { _, _, onError ->
-                        onError("စမ်းသပ် Google Sign-In Error")
-                    }
-                )
-            }
-        }
-        composeTestRule.waitForIdle()
-
-        composeTestRule.onNodeWithTag("auth_brand_header").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("google_sign_in_button").performScrollTo().assertIsDisplayed().performClick()
-        composeTestRule.waitForIdle()
-
-        composeTestRule.onNodeWithTag("auth_error_banner").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithTag("email_auth_notice_card").performScrollTo().assertIsDisplayed()
-
-        composeTestRule.onNodeWithTag("privacy_policy_button").performScrollTo().performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("NT Recap Privacy Policy").assertIsDisplayed()
-        composeTestRule.onNodeWithText("နားလည်ပါပြီ").performClick()
-        composeTestRule.waitForIdle()
-
-        composeTestRule.onNodeWithTag("terms_of_service_button").performScrollTo().performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("NT Recap Terms of Service").assertIsDisplayed()
-    }
-
-    @Test
-    fun `settings screen shows authenticated user profile uid email verified status and logout button`() {
-        var logoutClicked = false
-        val profile = AuthenticatedUserUi(
-            uid = "uid_google_123456",
-            displayName = "Mandalay Studio",
-            email = "mandalay@example.com",
-            photoUrl = null,
-            providerId = "google.com",
-            emailVerified = true
-        )
-
-        composeTestRule.setContent {
-            NTRecapTheme {
-                SettingsScreen(
-                    currentSettings = ApiSettings(),
-                    currentUser = profile,
-                    onSaveSettings = {},
-                    onSignOutClick = { logoutClicked = true }
-                )
-            }
-        }
-        composeTestRule.waitForIdle()
-
-        composeTestRule.onNodeWithTag("user_profile_card").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Mandalay Studio").assertIsDisplayed()
-        composeTestRule.onNodeWithText("mandalay@example.com").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("email_verified_badge").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("profile_uid_text").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("logout_button").performClick()
-        assertTrue(logoutClicked)
-    }
 }
-

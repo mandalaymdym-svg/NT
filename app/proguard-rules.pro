@@ -1,21 +1,30 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# NT Recap Release ProGuard / R8 Rules
+# Note: isMinifyEnabled is currently false in app/build.gradle.kts; these rules
+# ensure safe shrinking/obfuscation if R8 minification is enabled for Release APK.
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Preserve stack trace line numbers (obfuscated filenames) for crash debugging
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
+-keepattributes Signature,InnerClasses,EnclosingMethod,AnnotationDefault,*Annotation*
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Room Database entities and DAOs
+-keep @androidx.room.Entity class * { *; }
+-keep @androidx.room.Dao interface * { *; }
+-keep class * extends androidx.room.RoomDatabase { *; }
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Keep NT Recap local data models & JSON-serialized structures
+-keep class com.example.data.RecapJobEntity { *; }
+-keep class com.example.model.** { *; }
+
+# OkHttp (used by RecapApiClient)
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-keepnames class okhttp3.internal.publicsuffix.PublicSuffixDatabase
+
+# AndroidX / Kotlin Coroutines
+-dontwarn kotlinx.coroutines.**
+-keepclassmembers class kotlinx.coroutines.internal.MainDispatcherFactory { *; }
+-keepclassmembers class kotlinx.coroutines.CoroutineExceptionHandler { *; }
+
+# Suppress harmless warnings from unused optional annotations
+-dontwarn org.jetbrains.annotations.**
