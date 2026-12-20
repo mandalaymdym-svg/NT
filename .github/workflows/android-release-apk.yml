@@ -75,6 +75,15 @@ jobs:
             touch .env.example
             echo "::warning::Created empty .env.example because it was missing from the repository."
           fi
+          for obsolete_file in \
+            app/src/main/java/com/example/auth/AuthManager.kt \
+            app/src/main/java/com/example/ui/screens/AuthScreen.kt \
+            app/src/main/java/com/example/data/FirestoreUserRepository.kt; do
+            if [ -f "$obsolete_file" ]; then
+              rm -f "$obsolete_file"
+              echo "::warning::Removed obsolete Google Login file left over from an older sync: ${obsolete_file}"
+            fi
+          done
           rm -f gradle-build.log
           if ./gradlew :app:assembleRelease \
               --no-daemon \
@@ -85,13 +94,25 @@ jobs:
             echo "Release APK build succeeded."
           else
             EXIT_CODE=$?
-            ERROR_SUMMARY=$(awk '
-              /^FAILURE:/ || /^\* What went wrong:/ || /^e: / || /^> / || /^Caused by:/ { show=1 }
-              /^\* Try:/ { show=0 }
+            ERROR_LINES=$(grep -E '^e: |FAILED$|^Caused by:' gradle-build.log | head -n 25 || true)
+            FAILURE_BLOCK=$(awk '
+              /^FAILURE:/ || /^\* What went wrong:/ { show=1 }
+              /^\* Try:/ || /^BUILD FAILED/ { show=0 }
               show { print }
-            ' gradle-build.log | head -n 40)
+            ' gradle-build.log | head -n 30)
+            ERROR_SUMMARY=""
+            if [ -n "$ERROR_LINES" ]; then
+              ERROR_SUMMARY="${ERROR_LINES}"
+            fi
+            if [ -n "$FAILURE_BLOCK" ]; then
+              if [ -n "$ERROR_SUMMARY" ]; then
+                ERROR_SUMMARY="${ERROR_SUMMARY}"$'\n'"${FAILURE_BLOCK}"
+              else
+                ERROR_SUMMARY="${FAILURE_BLOCK}"
+              fi
+            fi
             if [ -z "$ERROR_SUMMARY" ]; then
-              ERROR_SUMMARY=$(tail -n 30 gradle-build.log)
+              ERROR_SUMMARY=$(tail -n 25 gradle-build.log)
             fi
             {
               echo "### Build Signed Release APK Failed"
@@ -99,7 +120,7 @@ jobs:
               echo "$ERROR_SUMMARY"
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
-            SINGLE_LINE=$(echo "$ERROR_SUMMARY" | head -n 12 | tr '\n' ' ' | sed 's/  */ /g')
+            SINGLE_LINE=$(printf '%s' "$ERROR_SUMMARY" | head -n 20 | tr '\n' ' ' | sed 's/  */ /g' | cut -c1-900)
             echo "::error title=Gradle Release Build Error::${SINGLE_LINE}"
             exit "$EXIT_CODE"
           fi
