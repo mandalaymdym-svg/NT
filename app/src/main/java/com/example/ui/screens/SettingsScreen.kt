@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -69,6 +70,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -645,7 +647,10 @@ fun SettingsScreen(
                                 visibilityTag = "toggle_visibility_assembly_key",
                                 saveTag = "save_assembly_key_button",
                                 deleteTag = "delete_assembly_key_button",
-                                testTagName = "test_assembly_key_button"
+                                testTagName = "test_assembly_key_button",
+                                getKeyUrl = "https://www.assemblyai.com/app/account",
+                                getKeyLabel = "Get AssemblyAI Key",
+                                getKeyTag = "get_assembly_key_link"
                             )
 
                             PersonalApiKeyManagerCard(
@@ -667,7 +672,10 @@ fun SettingsScreen(
                                 visibilityTag = "toggle_visibility_groq_key_1",
                                 saveTag = "save_groq_key_1_button",
                                 deleteTag = "delete_groq_key_1_button",
-                                testTagName = "test_groq_key_1_button"
+                                testTagName = "test_groq_key_1_button",
+                                getKeyUrl = "https://console.groq.com/keys",
+                                getKeyLabel = "Get Groq Key",
+                                getKeyTag = "get_groq_key_1_link"
                             )
 
                             PersonalApiKeyManagerCard(
@@ -689,12 +697,15 @@ fun SettingsScreen(
                                 visibilityTag = "toggle_visibility_groq_key_2",
                                 saveTag = "save_groq_key_2_button",
                                 deleteTag = "delete_groq_key_2_button",
-                                testTagName = "test_groq_key_2_button"
+                                testTagName = "test_groq_key_2_button",
+                                getKeyUrl = "https://console.groq.com/keys",
+                                getKeyLabel = "Get Groq Key",
+                                getKeyTag = "get_groq_key_2_link"
                             )
 
                             PersonalApiKeyManagerCard(
                                 title = "Gemini API Key (Free Tier — Billing မလိုပါ)",
-                                helperNote = "Google AI Studio (aistudio.google.com) မှ Billing မချိတ်ဘဲ Free Key ယူပြီး ထည့်သွင်းနိုင်ပါသည်။ Groq အစား (သို့မဟုတ်) Backup အနေဖြင့် အလုပ်လုပ်ပါမည်။",
+                                helperNote = "Google AI Studio မှ Billing မချိတ်ဘဲ Free Key ယူပြီး ထည့်သွင်းနိုင်ပါသည်။ Groq အစား (သို့မဟုတ်) Backup အနေဖြင့် အလုပ်လုပ်ပါမည်။",
                                 label = "Gemini Free API Key (Optional)",
                                 value = draft.geminiKey,
                                 isSavedOnDevice = currentSettings.geminiKey.isNotBlank(),
@@ -711,7 +722,10 @@ fun SettingsScreen(
                                 visibilityTag = "toggle_visibility_gemini_key",
                                 saveTag = "save_gemini_key_button",
                                 deleteTag = "delete_gemini_key_button",
-                                testTagName = "test_gemini_key_button"
+                                testTagName = "test_gemini_key_button",
+                                getKeyUrl = "https://aistudio.google.com/apikey",
+                                getKeyLabel = "Get Free Gemini Key",
+                                getKeyTag = "get_gemini_key_link"
                             )
 
                             PersonalApiKeyManagerCard(
@@ -734,7 +748,10 @@ fun SettingsScreen(
                                 saveTag = "save_hf_token_button",
                                 deleteTag = "delete_hf_token_button",
                                 testTagName = "test_hf_token_button",
-                                allowTestWhenEmpty = true
+                                allowTestWhenEmpty = true,
+                                getKeyUrl = "https://huggingface.co/settings/tokens",
+                                getKeyLabel = "Get HF Token",
+                                getKeyTag = "get_hf_token_link"
                             )
                         }
                     }
@@ -805,9 +822,13 @@ private fun PersonalApiKeyManagerCard(
     saveTag: String,
     deleteTag: String,
     testTagName: String,
-    allowTestWhenEmpty: Boolean = false
+    allowTestWhenEmpty: Boolean = false,
+    getKeyUrl: String = "",
+    getKeyLabel: String = "Get Key",
+    getKeyTag: String = ""
 ) {
     var keyVisible by remember { mutableStateOf(false) }
+    val uriHandler = LocalUriHandler.current
 
     Surface(
         color = DarkBlueCard,
@@ -855,6 +876,34 @@ private fun PersonalApiKeyManagerCard(
                 style = MaterialTheme.typography.labelSmall,
                 color = SoftBlueText
             )
+
+            if (getKeyUrl.isNotBlank()) {
+                OutlinedButton(
+                    onClick = { runCatching { uriHandler.openUri(getKeyUrl) } },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag(getKeyTag.ifBlank { "${inputTag}_get_key_link" })
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                        contentDescription = null,
+                        tint = ElectricBlue,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "$getKeyLabel (Key ရယူရန်)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ElectricBlue,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
 
             OutlinedTextField(
                 value = value,
