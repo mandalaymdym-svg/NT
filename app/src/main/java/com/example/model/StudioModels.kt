@@ -19,7 +19,8 @@ enum class SttEngine(val label: String) {
 }
 
 enum class LlmEngine(val label: String) {
-    GROQ_LLAMA("Groq Llama")
+    GROQ_LLAMA("Groq Llama"),
+    GEMINI_FREE("Gemini (Free Tier)")
 }
 
 // Nara Mini v1 (YeeNyunn/nara-mini-v1) is the ONLY TTS engine for NT Recap.
@@ -89,12 +90,15 @@ enum class ApiKeyField {
     ASSEMBLY_AI,
     GROQ_PRIMARY,
     GROQ_BACKUP,
+    GEMINI,
     HUGGING_FACE
 }
 
 data class ProviderDiagnosticState(
     val groqConnected: Boolean? = null,
     val groqStatus: String = "စစ်ဆေးမထားပါ",
+    val geminiConnected: Boolean? = null,
+    val geminiStatus: String = "စစ်ဆေးမထားပါ",
     val assemblyConnected: Boolean? = null,
     val assemblyStatus: String = "စစ်ဆေးမထားပါ",
     val naraConnected: Boolean? = null,
@@ -107,6 +111,7 @@ data class ApiSettings(
     val hasEnvGroqKey: Boolean = false,
     val groqKey1: String = "",
     val groqKey2: String = "",
+    val geminiKey: String = "",
     val assemblyKey: String = "",
     val huggingFaceToken: String = "",
     val sttEngine: SttEngine = SttEngine.ASSEMBLY_AI,
@@ -130,9 +135,11 @@ data class ApiSettings(
         return other.takeIf { it.isNotBlank() && it != primary }
     }
 
+    fun hasTranslationKey(): Boolean = activeGroqKey().isNotBlank() || geminiKey.isNotBlank()
+
     fun missingRequiredProviders(): List<String> = buildList {
         if (assemblyKey.isBlank()) add("AssemblyAI")
-        if (activeGroqKey().isBlank()) add("Groq")
+        if (!hasTranslationKey()) add("Groq")
     }
 
     fun hasAllRequiredKeys(): Boolean = missingRequiredProviders().isEmpty()

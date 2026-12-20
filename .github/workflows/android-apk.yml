@@ -73,7 +73,7 @@ jobs:
               -keysize 2048 \
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
-            echo "::warning::Generated a new debug.keystore and cached it for future runs. For permanent updates (even after cache expiry), save it as the DEBUG_KEYSTORE_BASE64 GitHub Secret."
+            echo "Generated a new debug.keystore and cached it for future runs. For permanent updates (even after cache expiry), save it as the DEBUG_KEYSTORE_BASE64 GitHub Secret."
           fi
 
       - name: Build Debug APK
@@ -84,7 +84,7 @@ jobs:
           set -o pipefail
           if [ ! -f .env.example ]; then
             touch .env.example
-            echo "::warning::Created empty .env.example because it was missing from the repository."
+            echo "Created empty .env.example because it was missing from the repository."
           fi
           for obsolete_file in \
             app/src/main/java/com/example/auth/AuthManager.kt \
@@ -92,7 +92,7 @@ jobs:
             app/src/main/java/com/example/data/FirestoreUserRepository.kt; do
             if [ -f "$obsolete_file" ]; then
               rm -f "$obsolete_file"
-              echo "::warning::Removed obsolete Google Login file left over from an older sync: ${obsolete_file}"
+              echo "Removed obsolete Google Login file left over from an older sync: ${obsolete_file}"
             fi
           done
           rm -f gradle-build.log
@@ -137,7 +137,7 @@ jobs:
           fi
 
       - name: Upload APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: NT-Android-APK
           path: app/build/outputs/apk/debug/*.apk

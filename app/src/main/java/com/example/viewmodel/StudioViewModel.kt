@@ -178,8 +178,8 @@ class StudioViewModel(
         val restoredExport = if (job.isCompleted && (hasExportedVideo || hasPreparedAudio)) {
             RecapExportResult(
                 jobId = job.jobId,
-                outputVideoPath = if (hasExportedVideo) outVideoFile!!.absolutePath else "",
-                preparedAudioPath = if (hasPreparedAudio) preparedWavFile!!.absolutePath else "",
+                outputVideoPath = if (hasExportedVideo) outVideoFile.absolutePath else "",
+                preparedAudioPath = if (hasPreparedAudio) preparedWavFile.absolutePath else "",
                 timelineJsonPath = job.timelineJsonPath.orEmpty(),
                 durationMs = job.outputDurationMs.coerceAtLeast(job.videoDurationMs),
                 fileSizeBytes = job.outputFileSizeBytes.coerceAtLeast(
@@ -455,6 +455,7 @@ class StudioViewModel(
             ApiKeyField.ASSEMBLY_AI -> apiSettings.value.assemblyKey.isNotBlank()
             ApiKeyField.GROQ_PRIMARY -> apiSettings.value.groqKey1.isNotBlank()
             ApiKeyField.GROQ_BACKUP -> apiSettings.value.groqKey2.isNotBlank()
+            ApiKeyField.GEMINI -> apiSettings.value.geminiKey.isNotBlank()
             ApiKeyField.HUGGING_FACE -> apiSettings.value.huggingFaceToken.isNotBlank()
         }
         viewModelScope.launch {
@@ -465,6 +466,7 @@ class StudioViewModel(
                     when (field) {
                         ApiKeyField.ASSEMBLY_AI -> diag.copy(assemblyConnected = null, assemblyStatus = "Key သိမ်းဆည်းပြီး • စစ်ဆေးနိုင်သည်")
                         ApiKeyField.GROQ_PRIMARY, ApiKeyField.GROQ_BACKUP -> diag.copy(groqConnected = null, groqStatus = "Key သိမ်းဆည်းပြီး • စစ်ဆေးနိုင်သည်")
+                        ApiKeyField.GEMINI -> diag.copy(geminiConnected = null, geminiStatus = "Key သိမ်းဆည်းပြီး • စစ်ဆေးနိုင်သည်")
                         ApiKeyField.HUGGING_FACE -> diag.copy(naraConnected = null, naraStatus = "Token သိမ်းဆည်းပြီး ($NARA_MINI_MODEL_ID)")
                     }
                 }
@@ -494,6 +496,10 @@ class StudioViewModel(
                             diag.copy(groqConnected = null, groqStatus = "Key ပြောင်းလဲပြီး • ပြန်စစ်ဆေးပါ")
                         }
                     }
+                    ApiKeyField.GEMINI -> diag.copy(
+                        geminiConnected = null,
+                        geminiStatus = "Key မထည့်ရသေးပါ"
+                    )
                     ApiKeyField.HUGGING_FACE -> diag.copy(
                         naraConnected = null,
                         naraStatus = "API Key မလိုအပ်ပါ ($NARA_MINI_MODEL_ID)"
@@ -544,6 +550,24 @@ class StudioViewModel(
                         )
                     }
                 }
+                ApiKeyField.GEMINI -> {
+                    if (trimmed.isEmpty()) {
+                        _diagnosticState.update { it.copy(geminiConnected = false, geminiStatus = "Gemini Key ထည့်သွင်းပါ") }
+                        return@launch
+                    }
+                    _diagnosticState.update { it.copy(isTesting = true, geminiStatus = "စစ်ဆေးနေသည်...") }
+                    val res = runCatching { apiClient.testGeminiConnection(trimmed) }
+                    _diagnosticState.update {
+                        it.copy(
+                            isTesting = false,
+                            geminiConnected = res.isSuccess,
+                            geminiStatus = res.fold(
+                                onSuccess = { s -> s },
+                                onFailure = { e -> RecapApiClient.redactSecrets(e.message, trimmed).ifBlank { "မအောင်မြင်ပါ" } }
+                            )
+                        )
+                    }
+                }
                 ApiKeyField.HUGGING_FACE -> {
                     _diagnosticState.update { it.copy(isTesting = true, naraStatus = "Nara Mini v1 စစ်ဆေးနေသည်...") }
                     val res = runCatching {
@@ -574,6 +598,7 @@ class StudioViewModel(
                 it.copy(
                     isTesting = true,
                     groqStatus = if (creds.groqPrimaryKey.isNotBlank()) "စစ်ဆေးနေသည်..." else "Key မထည့်ရသေးပါ",
+                    geminiStatus = if (creds.geminiKey.isNotBlank()) "စစ်ဆေးနေသည်..." else "Key မထည့်ရသေးပါ",
                     assemblyStatus = if (creds.assemblyAiKey.isNotBlank()) "စစ်ဆေးနေသည်..." else "Key မထည့်ရသေးပါ",
                     naraStatus = "Nara Mini v1 ချိတ်ဆက်မှု စစ်ဆေးနေသည်..."
                 )
@@ -581,6 +606,10 @@ class StudioViewModel(
 
             val groqRes = if (creds.groqPrimaryKey.isNotBlank()) {
                 runCatching { apiClient.testGroqConnection(creds.groqPrimaryKey) }
+            } else null
+
+            val geminiRes = if (creds.geminiKey.isNotBlank()) {
+                runCatching { apiClient.testGeminiConnection(creds.geminiKey) }
             } else null
 
             val asmRes = if (creds.assemblyAiKey.isNotBlank()) {
@@ -602,6 +631,11 @@ class StudioViewModel(
                         onSuccess = { s -> s },
                         onFailure = { e -> RecapApiClient.redactSecrets(e.message, creds.groqPrimaryKey).ifBlank { "မအောင်မြင်ပါ" } }
                     ) ?: "Key မထည့်ရသေးပါ — Settings တွင် ထည့်သွင်းပါ",
+                    geminiConnected = geminiRes?.isSuccess,
+                    geminiStatus = geminiRes?.fold(
+                        onSuccess = { s -> s },
+                        onFailure = { e -> RecapApiClient.redactSecrets(e.message, creds.geminiKey).ifBlank { "မအောင်မြင်ပါ" } }
+                    ) ?: "Key မထည့်ရသေးပါ (Free Tier)",
                     assemblyConnected = asmRes?.isSuccess,
                     assemblyStatus = asmRes?.fold(
                         onSuccess = { s -> s },
@@ -624,7 +658,7 @@ class StudioViewModel(
         }
         val missing = buildList {
             if (creds.assemblyAiKey.isBlank()) add("AssemblyAI")
-            if (creds.groqPrimaryKey.isBlank()) add("Groq")
+            if (creds.groqPrimaryKey.isBlank() && creds.geminiKey.isBlank()) add("Groq သို့မဟုတ် Gemini")
         }
         if (missing.isNotEmpty()) {
             return "${missing.joinToString(" နှင့် ")} ကိုယ်ပိုင် API Key မထည့်ရသေးပါ — Settings တွင် ထည့်သွင်းပါ။"
@@ -787,16 +821,23 @@ class StudioViewModel(
                     markStep(currentStep, PipelineStepStatus.COMPLETED, "စကားပြော Dialogue ${selectedDialogue.size} ခု ရွေးချယ်ပြီးပါပြီ")
                 }
 
-                // 4. မြန်မာဘာသာ ပြောင်းလဲခြင်း (Groq Everyday Spoken Burmese Unicode Localization)
+                // 4. မြန်မာဘာသာ ပြောင်းလဲခြင်း (Groq or Gemini Free Tier Everyday Spoken Burmese Unicode)
                 currentStep = PipelineStepType.TRANSLATE
                 var translatedSegments = selectedDialogue
                 if (!RecapJobRepository.isStageCompleted(jobEntity.completedStagesMask, currentStep) ||
                     translatedSegments.none { it.burmeseText.isNotBlank() }
                 ) {
-                    markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "Groq ဖြင့် သဘာဝကျသော မြန်မာ Unicode ဘာသာပြန်နေသည်...")
+                    val usingGemini = (settings.llmEngine == com.example.model.LlmEngine.GEMINI_FREE && creds.geminiKey.isNotBlank()) ||
+                        (creds.groqPrimaryKey.isBlank() && creds.geminiKey.isNotBlank())
+                    val providerLabel = if (usingGemini) "Gemini (Free Tier)" else "Groq"
+                    markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "$providerLabel ဖြင့် သဘာဝကျသော မြန်မာ Unicode ဘာသာပြန်နေသည်...")
                     updateProgress(0.50f, "နေ့စဉ်သုံး မြန်မာစကားပြောသို့ ပြောင်းလဲနေသည်...")
-                    translatedSegments = runGroqWithRotation(creds) { key ->
-                        apiClient.translateDialogueWithGroq(selectedDialogue, meta.durationMs, key)
+                    translatedSegments = runTranslationWithFallback(creds, settings.llmEngine) { isGemini, key ->
+                        if (isGemini) {
+                            apiClient.translateDialogueWithGemini(selectedDialogue, meta.durationMs, key)
+                        } else {
+                            apiClient.translateDialogueWithGroq(selectedDialogue, meta.durationMs, key)
+                        }
                     }
                     val normalized = LanguageAndVoiceRouter.normalizeSegments(
                         translatedSegments.mapIndexed { idx, seg ->
@@ -806,12 +847,12 @@ class StudioViewModel(
                         }
                     )
                     if (normalized.isEmpty()) {
-                        throw IllegalStateException("Groq မှ မြန်မာဘာသာပြန် စာသား ရရှိခြင်း မရှိပါ။")
+                        throw IllegalStateException("$providerLabel မှ မြန်မာဘာသာပြန် စာသား ရရှိခြင်း မရှိပါ။")
                     }
                     translatedSegments = normalized
                     jobEntity = jobEntity.copy(segmentsJson = RecapJobRepository.encodeSegments(normalized))
                     persistProgress(currentStep, 0.58f, "မြန်မာ Unicode ဘာသာပြန်ပြီး", completed = true)
-                    markStep(currentStep, PipelineStepStatus.COMPLETED, "မြန်မာ Dialogue ${normalized.size} ခု အသင့်ဖြစ်ပါပြီ")
+                    markStep(currentStep, PipelineStepStatus.COMPLETED, "မြန်မာ Dialogue ${normalized.size} ခု အသင့်ဖြစ်ပါပြီ ($providerLabel)")
                 }
 
                 // 5. မြန်မာအသံ ထုတ်လုပ်ခြင်း (Nara Mini v1 ONLY + Actual Duration Measurement & Timing Validation)
@@ -819,7 +860,7 @@ class StudioViewModel(
                 val voicedSegments = mutableListOf<TranscriptSegment>()
                 if (RecapJobRepository.isStageCompleted(jobEntity.completedStagesMask, currentStep) &&
                     translatedSegments.isNotEmpty() &&
-                    translatedSegments.all { !it.voiceAudioPath.isNullOrBlank() && File(it.voiceAudioPath!!).exists() }
+                    translatedSegments.all { path -> !path.voiceAudioPath.isNullOrBlank() && File(path.voiceAudioPath).exists() }
                 ) {
                     voicedSegments.addAll(translatedSegments)
                 } else {
@@ -851,8 +892,12 @@ class StudioViewModel(
                         while (measuredMs > maxAllowedWindowMs && attempts < 2 && textToSpeak.length > 10) {
                             attempts++
                             val condensed = runCatching {
-                                runGroqWithRotation(creds) { key ->
-                                    apiClient.condenseBurmeseSegmentForWindow(seg, maxAllowedWindowMs / 1000.0, key)
+                                runTranslationWithFallback(creds, settings.llmEngine) { isGemini, key ->
+                                    if (isGemini) {
+                                        apiClient.condenseBurmeseSegmentForWindowWithGemini(seg, maxAllowedWindowMs / 1000.0, key)
+                                    } else {
+                                        apiClient.condenseBurmeseSegmentForWindow(seg, maxAllowedWindowMs / 1000.0, key)
+                                    }
                                 }
                             }.getOrNull()
                             if (condensed.isNullOrBlank() || condensed == textToSpeak) break
@@ -1027,6 +1072,7 @@ class StudioViewModel(
                     creds.assemblyAiKey,
                     creds.groqPrimaryKey,
                     creds.groqBackupKey.orEmpty(),
+                    creds.geminiKey,
                     creds.huggingFaceToken
                 ).ifBlank { "မသိရှိသော အမှားတစ်ခု ဖြစ်ပွားခဲ့ပါသည်။" }
                 markStep(currentStep, PipelineStepStatus.FAILED, msg)
@@ -1143,7 +1189,7 @@ class StudioViewModel(
                 // Decode pure AI Voiceover WAV (0% original audio) and confirm non-silent voiceover energy.
                 // If individual segment WAVs remain, re-apply latest voiceVolume setting cleanly.
                 val latestVoiceVolume = apiSettings.value.voiceVolume
-                val voicePcm = if (segments.all { !it.voiceAudioPath.isNullOrBlank() && File(it.voiceAudioPath!!).exists() }) {
+                val voicePcm = if (segments.all { seg -> !seg.voiceAudioPath.isNullOrBlank() && File(seg.voiceAudioPath).exists() }) {
                     VideoProcessor.buildSyncedTimelineAudio(
                         context = context,
                         sourceVideoUri = meta.uri,
@@ -1298,24 +1344,39 @@ class StudioViewModel(
         }
     }
 
-    private suspend fun <T> runGroqWithRotation(
+    private suspend fun <T> runTranslationWithFallback(
         creds: ResolvedBackendCredentials,
-        block: suspend (String) -> T
+        preferredEngine: com.example.model.LlmEngine,
+        block: suspend (isGemini: Boolean, key: String) -> T
     ): T {
-        val primary = creds.groqPrimaryKey
-        if (primary.isBlank()) {
-            throw IllegalStateException("Groq ကိုယ်ပိုင် API Key မထည့်ရသေးပါ။ Settings တွင် ထည့်သွင်းပါ။")
-        }
-        return try {
-            block(primary)
-        } catch (primaryErr: Exception) {
-            val backup = creds.groqBackupKey
-            if (backup.isNullOrBlank()) {
-                val safeMsg = RecapApiClient.redactSecrets(primaryErr.message, primary)
-                throw IllegalStateException("Groq ချိတ်ဆက်မှု မအောင်မြင်ပါ ($safeMsg)။")
+        val candidates = buildList {
+            if (preferredEngine == com.example.model.LlmEngine.GEMINI_FREE) {
+                if (creds.geminiKey.isNotBlank()) add(true to creds.geminiKey)
+                if (creds.groqPrimaryKey.isNotBlank()) add(false to creds.groqPrimaryKey)
+                if (!creds.groqBackupKey.isNullOrBlank()) add(false to creds.groqBackupKey)
+            } else {
+                if (creds.groqPrimaryKey.isNotBlank()) add(false to creds.groqPrimaryKey)
+                if (!creds.groqBackupKey.isNullOrBlank()) add(false to creds.groqBackupKey)
+                if (creds.geminiKey.isNotBlank()) add(true to creds.geminiKey)
             }
-            block(backup)
         }
+        if (candidates.isEmpty()) {
+            throw IllegalStateException("Groq သို့မဟုတ် Gemini ကိုယ်ပိုင် API Key မထည့်ရသေးပါ။ Settings တွင် ထည့်သွင်းပါ။")
+        }
+        var lastError: Exception? = null
+        var lastKey = ""
+        var lastLabel = "LLM"
+        for ((isGemini, key) in candidates) {
+            lastKey = key
+            lastLabel = if (isGemini) "Gemini (Free Tier)" else "Groq"
+            try {
+                return block(isGemini, key)
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+        val safeMsg = RecapApiClient.redactSecrets(lastError?.message, lastKey, creds.geminiKey, creds.groqPrimaryKey, creds.groqBackupKey.orEmpty())
+        throw IllegalStateException("$lastLabel ချိတ်ဆက်မှု မအောင်မြင်ပါ ($safeMsg)။")
     }
 
     fun downloadVideoToGallery() {

@@ -811,5 +811,33 @@ class VoiceoverEngineUpgradeTest {
 
         repo.deleteAllApiKeys()
     }
+
+    @Test
+    fun `gemini free tier key saves encrypted enables translation without groq and redacts AIza secrets`() = kotlinx.coroutines.runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = SettingsRepository(context, "gemini_test_user")
+        repo.deleteAllApiKeys()
+
+        val fakeGeminiKey = "AIzaSyFakeTestKey1234567890"
+        repo.saveSingleApiKey(ApiKeyField.ASSEMBLY_AI, "aai_test_key")
+        repo.saveSingleApiKey(ApiKeyField.GEMINI, fakeGeminiKey)
+
+        val saved = repo.apiSettingsFlow.first()
+        assertEquals(fakeGeminiKey, saved.geminiKey)
+        assertTrue(saved.hasTranslationKey())
+        assertTrue(saved.hasAllRequiredKeys())
+        assertEquals(com.example.model.LlmEngine.GEMINI_FREE, saved.llmEngine)
+
+        val redacted = RecapApiClient.redactSecrets("Error with key $fakeGeminiKey", fakeGeminiKey)
+        assertFalse(redacted.contains(fakeGeminiKey))
+        assertTrue(redacted.contains("[REDACTED]"))
+
+        repo.deleteApiKey(ApiKeyField.GEMINI)
+        val afterDelete = repo.apiSettingsFlow.first()
+        assertEquals("", afterDelete.geminiKey)
+        assertFalse(afterDelete.hasAllRequiredKeys())
+
+        repo.deleteAllApiKeys()
+    }
 }
 

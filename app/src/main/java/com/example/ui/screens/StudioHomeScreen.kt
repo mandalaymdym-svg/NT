@@ -29,15 +29,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.BrandingWatermark
+import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BlurOn
-import androidx.compose.material.icons.rounded.BrandingWatermark
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Subtitles
-import androidx.compose.material.icons.rounded.VolumeDown
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -313,7 +313,7 @@ fun StudioHomeScreen(
                         StudioToolCard(
                             title = StudioToolTab.WATERMARK.title,
                             subtitle = StudioToolTab.WATERMARK.subtitle,
-                            icon = Icons.Rounded.BrandingWatermark,
+                            icon = Icons.AutoMirrored.Rounded.BrandingWatermark,
                             selected = uiState.activeToolTab == StudioToolTab.WATERMARK,
                             onClick = { onSelectTab(StudioToolTab.WATERMARK) },
                             modifier = Modifier
@@ -372,7 +372,7 @@ fun StudioHomeScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(Icons.Rounded.VolumeDown, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
+                                Icon(Icons.AutoMirrored.Rounded.VolumeDown, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
                                 Text(
                                     text = "မူရင်း ဗီဒီယိုအသံ (ဖယ်ရှားထားသည်)",
                                     style = MaterialTheme.typography.labelLarge,

@@ -67,6 +67,7 @@ class RecapApiClient(
                 .replace(Regex("""Bearer\s+[A-Za-z0-9._\-]+""", RegexOption.IGNORE_CASE), "Bearer [REDACTED]")
                 .replace(Regex("""gsk_[A-Za-z0-9_\-]{8,}"""), "[REDACTED]")
                 .replace(Regex("""hf_[A-Za-z0-9_\-]{8,}"""), "[REDACTED]")
+                .replace(Regex("""AIza[A-Za-z0-9_\-]{12,}"""), "[REDACTED]")
             return clean
         }
 
@@ -103,6 +104,42 @@ class RecapApiClient(
             }
         } catch (e: Exception) {
             throw IllegalStateException(redactSecrets(e.message, key).ifBlank { "Groq ချိတ်ဆက်မှု မအောင်မြင်ပါ။" }, e)
+        }
+    }
+
+    suspend fun testGeminiConnection(apiKey: String): String = withContext(Dispatchers.IO) {
+        val key = apiKey.trim()
+        if (key.isEmpty()) throw IllegalArgumentException("Gemini ကိုယ်ပိုင် API Key ထည့်သွင်းထားခြင်း မရှိပါ။")
+        val url = validateHttpsUrl("https://generativelanguage.googleapis.com/v1beta/models")
+        val req = Request.Builder()
+            .url(url)
+            .header("x-goog-api-key", key)
+            .get()
+            .build()
+        try {
+            client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException(formatHttpProviderError("Gemini", resp.code, extractErrorMsg(raw, key), key))
+                }
+                val modelsArr = JSONObject(raw).optJSONArray("models") ?: JSONArray()
+                var genCount = 0
+                for (i in 0 until modelsArr.length()) {
+                    val m = modelsArr.optJSONObject(i) ?: continue
+                    val methods = m.optJSONArray("supportedGenerationMethods")
+                    if (methods != null) {
+                        for (j in 0 until methods.length()) {
+                            if (methods.optString(j) == "generateContent") {
+                                genCount++
+                                break
+                            }
+                        }
+                    }
+                }
+                "ချိတ်ဆက်ပြီး • Valid (Free Tier • $genCount models)"
+            }
+        } catch (e: Exception) {
+            throw IllegalStateException(redactSecrets(e.message, key).ifBlank { "Gemini ချိတ်ဆက်မှု မအောင်မြင်ပါ။" }, e)
         }
     }
 
@@ -450,6 +487,212 @@ class RecapApiClient(
         val json = JSONObject(extractJsonObjectText(raw))
         sanitizeBurmeseOutput(json.optString("burmese", segment.burmeseText))
             .ifEmpty { segment.burmeseText }
+    }
+
+    // -------------------------------------------------------------------------
+    // 3B. Natural Everyday Spoken Myanmar Unicode Localization (Gemini Free Tier)
+    //     Uses Google AI Studio REST API with user-provided x-goog-api-key header.
+    //     Zero billing required (stays strictly within free-tier quota limits).
+    // -------------------------------------------------------------------------
+    suspend fun translateDialogueWithGemini(
+        segments: List<TranscriptSegment>,
+        durationMs: Long,
+        apiKey: String
+    ): List<TranscriptSegment> = withContext(Dispatchers.IO) {
+        val key = apiKey.trim()
+        val systemPrompt = """
+            You are a native Burmese movie dialogue translator.
+            Translate movie character dialogue into natural, everyday spoken Myanmar Unicode.
+            Rules:
+            - Preserve exact meaning and character emotion (anger, sadness, fear, humor, affection).
+            - NEVER sound literary/bookish (no stiff formal endings like သည်/၏/၌), and NEVER sound robotic.
+            - Use natural spoken particles (ပါ၊ နော်၊ လေ၊ ပေါ့၊ လား၊ လဲ) ONLY where genuinely natural.
+            - NEVER invent new narration or content not in the original line.
+            - NEVER output speaker names, Speaker A/B labels, headings, markdown, or explanations.
+            - Output valid JSON with pure Myanmar Unicode dialogue strings ONLY.
+        """.trimIndent()
+        val rawContent = executeGeminiWithModelFallback(
+            apiKey = key,
+            systemPrompt = systemPrompt,
+            userPrompt = buildTranslationPrompt(segments, durationMs)
+        )
+        parseTranslatedSegments(rawContent, segments)
+    }
+
+    suspend fun condenseBurmeseSegmentForWindowWithGemini(
+        segment: TranscriptSegment,
+        maxWindowSec: Double,
+        apiKey: String
+    ): String = withContext(Dispatchers.IO) {
+        val prompt = """
+            Original line: "${segment.originalText}"
+            Current Burmese translation: "${segment.burmeseText}"
+            Strict maximum speaking time window: ${String.format(Locale.US, "%.2f", maxWindowSec)} seconds.
+
+            Rewrite this Burmese dialogue line so that:
+            - It is concise enough to be spoken comfortably within ${String.format(Locale.US, "%.2f", maxWindowSec)} seconds.
+            - It keeps the exact original meaning and emotion.
+            - It sounds like natural, everyday spoken Myanmar Unicode (not cut off mid-word, not robotic).
+            - It has NO speaker labels, NO markdown, NO headings, NO explanation.
+            Return strictly JSON: { "burmese": "..." }
+        """.trimIndent()
+
+        val raw = executeGeminiWithModelFallback(
+            apiKey = apiKey.trim(),
+            systemPrompt = "You condense Burmese movie dialogue naturally in everyday spoken Myanmar Unicode without cutting words or adding speaker labels. Return valid JSON only.",
+            userPrompt = prompt
+        )
+        val json = JSONObject(extractJsonObjectText(raw))
+        sanitizeBurmeseOutput(json.optString("burmese", segment.burmeseText))
+            .ifEmpty { segment.burmeseText }
+    }
+
+    private fun executeGeminiWithModelFallback(
+        apiKey: String,
+        systemPrompt: String,
+        userPrompt: String
+    ): String {
+        if (apiKey.isBlank()) {
+            throw IllegalStateException("Gemini ကိုယ်ပိုင် API Key မထည့်ရသေးပါ။ Settings တွင် ထည့်သွင်းပါ။")
+        }
+        val candidateModels = linkedSetOf(
+            "gemini-3.5-flash-lite",
+            "gemini-3.8-flash",
+            "gemini-2.5-flash"
+        )
+        var lastError: Exception? = null
+        var discoveredAccountModels = false
+        val triedModels = mutableSetOf<String>()
+        val queue = ArrayDeque(candidateModels)
+
+        while (queue.isNotEmpty()) {
+            val modelId = queue.removeFirst()
+            if (!triedModels.add(modelId)) continue
+
+            val result = tryGeminiGenerateContent(apiKey, modelId, systemPrompt, userPrompt, useJsonMime = true)
+            if (result.isSuccess) return result.getOrThrow()
+
+            val err = result.exceptionOrNull()!!
+            lastError = err as? Exception ?: IllegalStateException(err.message)
+            val msg = err.message.orEmpty()
+
+            if (msg.contains("(400)") && !msg.contains("model", ignoreCase = true) && !msg.contains("API key", ignoreCase = true)) {
+                val retryPlain = tryGeminiGenerateContent(apiKey, modelId, systemPrompt, userPrompt, useJsonMime = false)
+                if (retryPlain.isSuccess) return retryPlain.getOrThrow()
+            }
+
+            if (msg.contains("(401)") || msg.contains("(403)") || msg.contains("API key not valid", ignoreCase = true)) {
+                throw lastError
+            }
+
+            if (msg.contains("(429)")) {
+                // Free-tier rate limits can apply per-model; try another free Flash model before giving up.
+                if (!discoveredAccountModels) {
+                    discoveredAccountModels = true
+                    fetchAvailableGeminiFlashModels(apiKey).forEach { avail ->
+                        if (!triedModels.contains(avail)) queue.addLast(avail)
+                    }
+                }
+                continue
+            }
+
+            if (!discoveredAccountModels && (msg.contains("(404)") || msg.contains("not found", ignoreCase = true) || msg.contains("not supported", ignoreCase = true))) {
+                discoveredAccountModels = true
+                fetchAvailableGeminiFlashModels(apiKey).forEach { avail ->
+                    if (!triedModels.contains(avail)) queue.addLast(avail)
+                }
+            }
+        }
+        throw lastError ?: IllegalStateException("Gemini ဘာသာပြန်ဆိုမှု မအောင်မြင်ပါ။")
+    }
+
+    private fun tryGeminiGenerateContent(
+        apiKey: String,
+        modelId: String,
+        systemPrompt: String,
+        userPrompt: String,
+        useJsonMime: Boolean
+    ): Result<String> {
+        val cleanModel = modelId.removePrefix("models/").trim()
+        val payload = JSONObject().apply {
+            put("systemInstruction", JSONObject().apply {
+                put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
+            })
+            put("contents", JSONArray().put(JSONObject().apply {
+                put("role", "user")
+                put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))
+            }))
+            put("generationConfig", JSONObject().apply {
+                put("temperature", 0.35)
+                if (useJsonMime) {
+                    put("responseMimeType", "application/json")
+                }
+            })
+        }
+        val url = validateHttpsUrl("https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent")
+        val req = Request.Builder()
+            .url(url)
+            .header("x-goog-api-key", apiKey)
+            .post(payload.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+
+        return runCatching {
+            client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException(formatHttpProviderError("Gemini LLM", resp.code, extractErrorMsg(raw, apiKey), apiKey))
+                }
+                val candidates = JSONObject(raw).optJSONArray("candidates")
+                val firstParts = candidates?.optJSONObject(0)
+                    ?.optJSONObject("content")
+                    ?.optJSONArray("parts")
+                val text = buildString {
+                    if (firstParts != null) {
+                        for (i in 0 until firstParts.length()) {
+                            val partText = firstParts.optJSONObject(i)?.optString("text", "").orEmpty()
+                            if (partText.isNotBlank()) append(partText)
+                        }
+                    }
+                }.trim()
+                if (text.isBlank()) {
+                    throw IllegalStateException("Gemini မှ အဖြေစာသား ပြန်မရရှိပါ။")
+                }
+                text
+            }
+        }
+    }
+
+    private fun fetchAvailableGeminiFlashModels(apiKey: String): List<String> {
+        return runCatching {
+            val req = Request.Builder()
+                .url(validateHttpsUrl("https://generativelanguage.googleapis.com/v1beta/models"))
+                .header("x-goog-api-key", apiKey)
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return emptyList()
+                val arr = JSONObject(resp.body?.string().orEmpty()).optJSONArray("models") ?: return emptyList()
+                val flashModels = mutableListOf<String>()
+                val otherModels = mutableListOf<String>()
+                for (i in 0 until arr.length()) {
+                    val m = arr.optJSONObject(i) ?: continue
+                    val id = m.optString("name", "").removePrefix("models/").trim()
+                    val lower = id.lowercase(Locale.US)
+                    val methods = m.optJSONArray("supportedGenerationMethods") ?: continue
+                    var supportsGen = false
+                    for (j in 0 until methods.length()) {
+                        if (methods.optString(j) == "generateContent") {
+                            supportsGen = true
+                            break
+                        }
+                    }
+                    if (!supportsGen || id.isBlank()) continue
+                    if (lower.contains("embedding") || lower.contains("imagen") || lower.contains("veo") || lower.contains("tts")) continue
+                    if (lower.contains("flash")) flashModels.add(id) else otherModels.add(id)
+                }
+                flashModels + otherModels
+            }
+        }.getOrDefault(emptyList())
     }
 
     private fun executeGroqWithModelFallback(

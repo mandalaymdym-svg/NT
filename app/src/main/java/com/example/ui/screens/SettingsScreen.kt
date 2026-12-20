@@ -77,6 +77,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.ApiKeyField
 import com.example.model.ApiSettings
+import com.example.model.LlmEngine
 import com.example.model.ProviderDiagnosticState
 import com.example.model.SubtitleFontFamily
 import com.example.model.VideoAspectRatioOption
@@ -114,7 +115,7 @@ fun SettingsScreen(
         draft = currentSettings
     }
 
-    val missingProviders = remember(draft.assemblyKey, draft.groqKey1, draft.groqKey2) {
+    val missingProviders = remember(draft.assemblyKey, draft.groqKey1, draft.groqKey2, draft.geminiKey) {
         draft.missingRequiredProviders()
     }
 
@@ -511,7 +512,7 @@ fun SettingsScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = "လိုအပ်သော Provider များ (AssemblyAI နှင့် Groq) ကိုယ်ပိုင် Key ထည့်သွင်းပြီးပါပြီ။",
+                                    text = "လိုအပ်သော Provider များ (AssemblyAI နှင့် Groq သို့မဟုတ် Gemini Free) ကိုယ်ပိုင် Key ထည့်သွင်းပြီးပါပြီ။",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = EmeraldSuccess
                                 )
@@ -538,6 +539,16 @@ fun SettingsScreen(
                         },
                         connected = diagnosticState.groqConnected ?: draft.activeGroqKey().isNotBlank(),
                         tag = "groq_status"
+                    )
+                    ProviderStatusRow(
+                        name = "Gemini (Free Tier ဘာသာပြန်)",
+                        status = when {
+                            diagnosticState.geminiConnected != null -> diagnosticState.geminiStatus
+                            draft.geminiKey.isNotBlank() -> "Configured (သိမ်းဆည်းပြီး)"
+                            else -> "Optional (Billing မလိုပါ)"
+                        },
+                        connected = diagnosticState.geminiConnected ?: if (draft.geminiKey.isNotBlank()) true else null,
+                        tag = "gemini_status"
                     )
                     ProviderStatusRow(
                         name = "Nara Mini v1 (မြန်မာ TTS)",
@@ -593,6 +604,28 @@ fun SettingsScreen(
 
                     AnimatedVisibility(visible = showVaultInputs) {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(
+                                text = "ဦးစားပေး ဘာသာပြန် AI (Preferred Translation Engine)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = SoftBlueText
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                LlmEngine.entries.forEach { engine ->
+                                    FilterChip(
+                                        selected = draft.llmEngine == engine,
+                                        onClick = { draft = draft.copy(llmEngine = engine) },
+                                        label = { Text(engine.label) },
+                                        modifier = Modifier.testTag("llm_engine_${engine.name}"),
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = ElectricBlueContainer,
+                                            selectedLabelColor = NeonCyan
+                                        )
+                                    )
+                                }
+                            }
                             PersonalApiKeyManagerCard(
                                 title = "AssemblyAI API Key (Required)",
                                 helperNote = "အသံမှ စကားပြော စာသားနှင့် Speaker ခွဲခြားရန် လိုအပ်ပါသည်",
@@ -660,6 +693,28 @@ fun SettingsScreen(
                             )
 
                             PersonalApiKeyManagerCard(
+                                title = "Gemini API Key (Free Tier — Billing မလိုပါ)",
+                                helperNote = "Google AI Studio (aistudio.google.com) မှ Billing မချိတ်ဘဲ Free Key ယူပြီး ထည့်သွင်းနိုင်ပါသည်။ Groq အစား (သို့မဟုတ်) Backup အနေဖြင့် အလုပ်လုပ်ပါမည်။",
+                                label = "Gemini Free API Key (Optional)",
+                                value = draft.geminiKey,
+                                isSavedOnDevice = currentSettings.geminiKey.isNotBlank(),
+                                diagnosticConnected = diagnosticState.geminiConnected,
+                                diagnosticMessage = diagnosticState.geminiStatus,
+                                onValueChange = { draft = draft.copy(geminiKey = it) },
+                                onSaveOrUpdate = { onSaveSingleKey(ApiKeyField.GEMINI, draft.geminiKey) },
+                                onDelete = {
+                                    draft = draft.copy(geminiKey = "")
+                                    onDeleteApiKey(ApiKeyField.GEMINI)
+                                },
+                                onTest = { onTestSingleProvider(ApiKeyField.GEMINI, draft.geminiKey) },
+                                inputTag = "gemini_key_input",
+                                visibilityTag = "toggle_visibility_gemini_key",
+                                saveTag = "save_gemini_key_button",
+                                deleteTag = "delete_gemini_key_button",
+                                testTagName = "test_gemini_key_button"
+                            )
+
+                            PersonalApiKeyManagerCard(
                                 title = "Hugging Face Token (Optional — Nara Mini v1)",
                                 helperNote = "Nara Mini v1 (YeeNyunn/nara-mini-v1) သည် Public Space ဖြင့် API Key မလိုဘဲ အလုပ်လုပ်ပါသည်။ Private/Rate-limit ရှောင်လိုမှသာ Optional အနေဖြင့် ထည့်ပါ။",
                                 label = "Hugging Face Token (Optional)",
@@ -715,7 +770,7 @@ fun SettingsScreen(
                         color = SoftBlueText
                     )
                     Text(
-                        text = "• AssemblyAI နှင့် Groq ၏ API Quota နှင့် Billing / ကုန်ကျစရိတ်အားလုံးသည် သက်ဆိုင်ရာ User ၏ ကိုယ်ပိုင် Provider Account နှင့်သာ သက်ဆိုင်ပါသည်။",
+                        text = "• AssemblyAI, Groq နှင့် Gemini (Google AI Studio Free Tier — Billing ချိတ်ရန်မလို) ၏ API Quota အားလုံးသည် သက်ဆိုင်ရာ User ၏ ကိုယ်ပိုင် Provider Account နှင့်သာ သက်ဆိုင်ပါသည်။",
                         style = MaterialTheme.typography.bodySmall,
                         color = SoftBlueText
                     )

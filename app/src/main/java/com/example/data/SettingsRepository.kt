@@ -29,6 +29,7 @@ data class ResolvedBackendCredentials(
     val assemblyAiKey: String,
     val groqPrimaryKey: String,
     val groqBackupKey: String?,
+    val geminiKey: String = "",
     val huggingFaceToken: String,
     val naraBaseUrlOverride: String
 )
@@ -56,8 +57,10 @@ class SettingsRepository(
 
     private val keyGroq1Enc = scopedStringKey("groq_key_1_enc")
     private val keyGroq2Enc = scopedStringKey("groq_key_2_enc")
+    private val keyGeminiEnc = scopedStringKey("gemini_key_enc")
     private val keyAssemblyEnc = scopedStringKey("assembly_key_enc")
     private val keyHfTokenEnc = scopedStringKey("hf_token_enc")
+    private val keyLlmEngine = scopedStringKey("llm_engine")
     private val keyVoiceGender = scopedStringKey("voice_gender")
     private val keySpeakingSpeed = scopedFloatKey("speaking_speed")
     private val keyVoiceVolume = scopedFloatKey("voice_volume")
@@ -83,18 +86,26 @@ class SettingsRepository(
 
         val storedGroq1 = SecureKeyCrypto.decrypt(prefs[keyGroq1Enc], pkg)
         val storedGroq2 = SecureKeyCrypto.decrypt(prefs[keyGroq2Enc], pkg)
+        val storedGemini = SecureKeyCrypto.decrypt(prefs[keyGeminiEnc], pkg)
         val storedAsm = SecureKeyCrypto.decrypt(prefs[keyAssemblyEnc], pkg)
         val storedHf = SecureKeyCrypto.decrypt(prefs[keyHfTokenEnc], pkg)
+        val savedLlm = prefs[keyLlmEngine]?.let { runCatching { LlmEngine.valueOf(it) }.getOrNull() }
+            ?: if (storedGemini.isNotBlank() && storedGroq1.isBlank() && storedGroq2.isBlank()) {
+                LlmEngine.GEMINI_FREE
+            } else {
+                LlmEngine.GROQ_LLAMA
+            }
 
         ApiSettings(
             hasEnvAssemblyKey = false,
             hasEnvGroqKey = false,
             groqKey1 = storedGroq1,
             groqKey2 = storedGroq2,
+            geminiKey = storedGemini,
             assemblyKey = storedAsm,
             huggingFaceToken = storedHf,
             sttEngine = SttEngine.ASSEMBLY_AI,
-            llmEngine = LlmEngine.GROQ_LLAMA,
+            llmEngine = savedLlm,
             voiceEngine = VoiceEngine.NARA_MINI_V1,
             voiceGender = gender,
             speakingSpeed = (prefs[keySpeakingSpeed] ?: 1.0f).coerceIn(0.75f, 1.35f),
@@ -119,12 +130,14 @@ class SettingsRepository(
         val assembly = settings.assemblyKey.trim()
         val groqPrimary = settings.activeGroqKey()
         val groqBackup = settings.backupGroqKey()
+        val gemini = settings.geminiKey.trim()
         val hf = settings.huggingFaceToken.trim()
 
         return ResolvedBackendCredentials(
             assemblyAiKey = assembly,
             groqPrimaryKey = groqPrimary,
             groqBackupKey = groqBackup,
+            geminiKey = gemini,
             huggingFaceToken = hf,
             naraBaseUrlOverride = RecapApiClient.NARA_PRIMARY_SPACE_URL
         )
@@ -134,8 +147,10 @@ class SettingsRepository(
         context.studioDataStore.edit { prefs ->
             writeOrRemoveEncryptedKey(prefs, keyGroq1Enc, settings.groqKey1)
             writeOrRemoveEncryptedKey(prefs, keyGroq2Enc, settings.groqKey2)
+            writeOrRemoveEncryptedKey(prefs, keyGeminiEnc, settings.geminiKey)
             writeOrRemoveEncryptedKey(prefs, keyAssemblyEnc, settings.assemblyKey)
             writeOrRemoveEncryptedKey(prefs, keyHfTokenEnc, settings.huggingFaceToken)
+            prefs[keyLlmEngine] = settings.llmEngine.name
             prefs[keyVoiceGender] = settings.voiceGender.name
             prefs[keySpeakingSpeed] = settings.speakingSpeed.coerceIn(0.75f, 1.35f)
             prefs[keyVoiceVolume] = settings.voiceVolume.coerceIn(0f, 1f)
@@ -193,6 +208,7 @@ class SettingsRepository(
             prefs.remove(keyAssemblyEnc)
             prefs.remove(keyGroq1Enc)
             prefs.remove(keyGroq2Enc)
+            prefs.remove(keyGeminiEnc)
             prefs.remove(keyHfTokenEnc)
         }
     }
@@ -201,6 +217,7 @@ class SettingsRepository(
         ApiKeyField.ASSEMBLY_AI -> keyAssemblyEnc
         ApiKeyField.GROQ_PRIMARY -> keyGroq1Enc
         ApiKeyField.GROQ_BACKUP -> keyGroq2Enc
+        ApiKeyField.GEMINI -> keyGeminiEnc
         ApiKeyField.HUGGING_FACE -> keyHfTokenEnc
     }
 

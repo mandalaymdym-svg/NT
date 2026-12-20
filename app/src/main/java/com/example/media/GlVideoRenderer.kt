@@ -447,10 +447,10 @@ object GlVideoRenderer {
                         }
                     }
                     if (!uploadedFirstFrame || currentMs - lastFallbackSampleMs >= 100L) {
-                        val rawFrame = fallbackRetriever?.getFrameAtTime(
+                        val rawFrame = fallbackRetriever.getFrameAtTime(
                             targetPtsUs,
                             android.media.MediaMetadataRetriever.OPTION_CLOSEST
-                        ) ?: fallbackRetriever?.getFrameAtTime(
+                        ) ?: fallbackRetriever.getFrameAtTime(
                             targetPtsUs,
                             android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC
                         )
