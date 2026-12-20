@@ -991,15 +991,20 @@ class RecapApiClient(
         speakingSpeed: Float,
         huggingFaceToken: String,
         baseUrlOverride: String,
-        outputAudioFile: File
+        outputAudioFile: File,
+        voiceIdOverride: String
     ): String = withContext(Dispatchers.IO) {
         val cleanText = text.trim()
         if (cleanText.isEmpty()) {
             throw InvalidVoiceInputException("Voiceover စာသား ဗလာဖြစ်နေပါသည်။")
         }
 
-        val preset = NaraVoicePreset.forGender(gender)
-        val clampedSpeed = speakingSpeed.coerceIn(0.75f, 1.35f)
+        val preset = if (voiceIdOverride.isNotBlank()) {
+            NaraVoicePreset.fromVoiceId(voiceIdOverride)
+        } else {
+            NaraVoicePreset.forGender(gender)
+        }
+        val clampedSpeed = speakingSpeed.coerceIn(0.80f, 1.25f)
         val primaryBase = validateHttpsUrl(baseUrlOverride.trim().ifBlank { NARA_PRIMARY_SPACE_URL })
         val candidateEndpoints = orderNaraEndpoints(primaryBase)
 

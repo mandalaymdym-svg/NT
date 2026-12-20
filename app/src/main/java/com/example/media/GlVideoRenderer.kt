@@ -30,6 +30,7 @@ import android.view.Surface
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
 import com.example.model.BlurOverlayConfig
+import com.example.model.OverlayGridPosition
 import com.example.model.RenderStage
 import com.example.model.SubtitleConfig
 import com.example.model.SubtitleCue
@@ -118,7 +119,7 @@ object GlVideoRenderer {
         val tempVideoMp4 = File(cacheDir, "tmp_video_${System.currentTimeMillis()}.mp4")
         val (outW, outH) = resolveOutputDimensions(videoMeta, aspectRatioOption, qualityOption)
 
-        val plan = compactedPlan ?: DialogueTimelineCompactor.buildPlan(videoMeta.durationMs, subtitleCues)
+        val plan = compactedPlan ?: DialogueTimelineCompactor.buildSnappyPlan(videoMeta.durationMs, subtitleCues)
         val activeCues = if (plan.isCompacted) plan.remappedCues else subtitleCues
         val compactedPcm = DialogueTimelineCompactor.compactPcm(timelinePcm, AUDIO_SAMPLE_RATE, plan)
 
@@ -136,7 +137,10 @@ object GlVideoRenderer {
         try {
             val startMsg = if (plan.isCompacted) {
                 val skippedSec = String.format(java.util.Locale.US, "%.1f", plan.skippedDurationMs / 1000.0)
-                "အသံမပါသည့် အခန်း ${skippedSec}s ကျော်ချပြီး Render စတင်နေသည် (${outW}×${outH})..."
+                val speedNote = if (plan.playbackSpeedFactor > 1.01f) {
+                    " • ${String.format(java.util.Locale.US, "%.2fx", plan.playbackSpeedFactor)}"
+                } else ""
+                "အသံမပါသည့် ${skippedSec}s ကျော်ချ$speedNote ပြီး Render စတင်နေသည် (${outW}×${outH})..."
             } else {
                 "Render ပြင်ဆင်မှု စတင်နေသည် (${outW}×${outH})..."
             }
@@ -365,6 +369,12 @@ object GlVideoRenderer {
             ResourcesCompat.getFont(context, R.font.noto_sans_myanmar)
         }.getOrNull() ?: Typeface.DEFAULT
 
+        val shortSidePx = min(outWidth, outHeight)
+        val logoDiameterPx = (shortSidePx * watermarkConfig.logoSizeFraction.coerceIn(0.06f, 0.24f)).roundToInt().coerceAtLeast(32)
+        val circularLogoBitmap = if (watermarkConfig.logoEnabled && watermarkConfig.logoImagePath.isNotBlank()) {
+            loadCircularLogoBitmap(watermarkConfig.logoImagePath, logoDiameterPx)
+        } else null
+
         val overlayBitmap = Bitmap.createBitmap(outWidth, outHeight, Bitmap.Config.ARGB_8888)
         val overlayCanvas = Canvas(overlayBitmap)
         var lastRenderedSub: String? = "__INIT__"
@@ -397,7 +407,7 @@ object GlVideoRenderer {
 
                 val jumpedAcrossCut = timelinePlan.isCompacted &&
                     previousSourcePtsUs >= 0L &&
-                    (sourcePtsUs - previousSourcePtsUs) > 2_000_000L
+                    (sourcePtsUs - previousSourcePtsUs) > 800_000L
                 if (jumpedAcrossCut && !useRgbaFallback) {
                     runCatching {
                         extractor.seekTo(sourcePtsUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
@@ -519,6 +529,7 @@ object GlVideoRenderer {
                         outHeight = outHeight,
                         watermarkConfig = watermarkConfig,
                         watermarkTypeface = watermarkTypeface,
+                        circularLogoBitmap = circularLogoBitmap,
                         subtitleText = activeSub,
                         subtitleConfig = subtitleConfig,
                         subtitleTypeface = subtitleTypeface
@@ -589,6 +600,7 @@ object GlVideoRenderer {
             )
         } finally {
             runCatching { fallbackRetriever?.release() }
+            runCatching { circularLogoBitmap?.recycle() }
             runCatching { overlayBitmap.recycle() }
             runCatching { glProgram.release() }
             runCatching { decoder.stop() }
@@ -774,20 +786,78 @@ object GlVideoRenderer {
         }
     }
 
+    private fun loadCircularLogoBitmap(imagePath: String, diameterPx: Int): Bitmap? {
+        return runCatching {
+            val file = File(imagePath)
+            if (!file.exists() || file.length() <= 0L) return null
+            val raw = android.graphics.BitmapFactory.decodeFile(file.absolutePath) ?: return null
+            val size = min(raw.width, raw.height)
+            val left = (raw.width - size) / 2
+            val top = (raw.height - size) / 2
+            val square = Bitmap.createBitmap(raw, left, top, size, size)
+            val scaled = Bitmap.createScaledBitmap(square, diameterPx, diameterPx, true)
+            if (square !== raw && square !== scaled) square.recycle()
+            if (raw !== scaled) raw.recycle()
+
+            val output = Bitmap.createBitmap(diameterPx, diameterPx, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(output)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            val rect = android.graphics.Rect(0, 0, diameterPx, diameterPx)
+            val r = diameterPx / 2f
+            canvas.drawCircle(r, r, r, paint)
+            paint.xfermode = android.graphics.PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+            canvas.drawBitmap(scaled, rect, rect, paint)
+            scaled.recycle()
+
+            // Crisp subtle ring around circular logo
+            val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = (diameterPx * 0.03f).coerceIn(2f, 5f)
+                color = Color.argb(180, 255, 255, 255)
+            }
+            canvas.drawCircle(r, r, r - ringPaint.strokeWidth / 2f, ringPaint)
+            output
+        }.getOrNull()
+    }
+
     private fun drawOverlayBitmap(
         canvas: Canvas,
         outWidth: Int,
         outHeight: Int,
         watermarkConfig: WatermarkConfig,
         watermarkTypeface: Typeface,
+        circularLogoBitmap: Bitmap?,
         subtitleText: String,
         subtitleConfig: SubtitleConfig,
         subtitleTypeface: Typeface
     ) {
         canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
         val shortSide = min(outWidth, outHeight).toFloat()
+        val marginX = (shortSide * 0.045f).coerceAtLeast(24f)
+        val marginY = (shortSide * 0.045f).coerceAtLeast(24f)
 
-        // 1. Text-only Watermark (No Logo Images)
+        // 1a. Circular Logo Watermark (9-grid positioned strictly inside video ratio bounds)
+        if (watermarkConfig.logoEnabled && circularLogoBitmap != null && !circularLogoBitmap.isRecycled) {
+            val lw = circularLogoBitmap.width.toFloat()
+            val lh = circularLogoBitmap.height.toFloat()
+            val lg = watermarkConfig.logoGridPosition
+            val lx = when (lg) {
+                OverlayGridPosition.TOP_LEFT, OverlayGridPosition.MIDDLE_LEFT, OverlayGridPosition.BOTTOM_LEFT -> marginX
+                OverlayGridPosition.TOP_CENTER, OverlayGridPosition.CENTER, OverlayGridPosition.BOTTOM_CENTER -> (outWidth - lw) / 2f
+                OverlayGridPosition.TOP_RIGHT, OverlayGridPosition.MIDDLE_RIGHT, OverlayGridPosition.BOTTOM_RIGHT -> outWidth - marginX - lw
+            }.coerceIn(marginX, max(marginX, outWidth - marginX - lw))
+            val ly = when (lg) {
+                OverlayGridPosition.TOP_LEFT, OverlayGridPosition.TOP_CENTER, OverlayGridPosition.TOP_RIGHT -> marginY
+                OverlayGridPosition.MIDDLE_LEFT, OverlayGridPosition.CENTER, OverlayGridPosition.MIDDLE_RIGHT -> (outHeight - lh) / 2f
+                OverlayGridPosition.BOTTOM_LEFT, OverlayGridPosition.BOTTOM_CENTER, OverlayGridPosition.BOTTOM_RIGHT -> outHeight - marginY - lh
+            }.coerceIn(marginY, max(marginY, outHeight - marginY - lh))
+            val logoPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                alpha = (watermarkConfig.logoOpacity * 255f).roundToInt().coerceIn(30, 255)
+            }
+            canvas.drawBitmap(circularLogoBitmap, lx, ly, logoPaint)
+        }
+
+        // 1b. Text Watermark (9-grid positioned strictly inside video ratio bounds)
         if (watermarkConfig.text.isNotBlank()) {
             val scaleFactor = shortSide / 260f
             val wmAlpha = (watermarkConfig.opacity * 255f).roundToInt().coerceIn(25, 255)
@@ -800,20 +870,36 @@ object GlVideoRenderer {
                 }
                 WatermarkFontWeight.NORMAL -> Typeface.create(watermarkTypeface, Typeface.NORMAL)
             }
+            val tg = watermarkConfig.textGridPosition
+            val paintAlign = when (tg) {
+                OverlayGridPosition.TOP_LEFT, OverlayGridPosition.MIDDLE_LEFT, OverlayGridPosition.BOTTOM_LEFT -> Paint.Align.LEFT
+                OverlayGridPosition.TOP_CENTER, OverlayGridPosition.CENTER, OverlayGridPosition.BOTTOM_CENTER -> Paint.Align.CENTER
+                OverlayGridPosition.TOP_RIGHT, OverlayGridPosition.MIDDLE_RIGHT, OverlayGridPosition.BOTTOM_RIGHT -> Paint.Align.RIGHT
+            }
 
             val wmPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = watermarkConfig.textColorArgb
                 alpha = wmAlpha
                 textSize = watermarkConfig.fontSizeSp * scaleFactor
                 typeface = wmTypeface
-                textAlign = Paint.Align.CENTER
+                textAlign = paintAlign
                 if (watermarkConfig.shadowEnabled) {
                     setShadowLayer(8f, 0f, 3f, Color.argb((wmAlpha * 0.72f).roundToInt(), 0, 0, 0))
                 }
             }
 
-            val wx = (outWidth * watermarkConfig.xFraction).coerceIn(80f, outWidth - 80f)
-            val wy = (outHeight * watermarkConfig.yFraction).coerceIn(45f, outHeight - 36f)
+            val textW = wmPaint.measureText(watermarkConfig.text)
+            val fm = wmPaint.fontMetrics
+            val wx = when (paintAlign) {
+                Paint.Align.LEFT -> marginX.coerceAtMost(max(marginX, outWidth - marginX - textW))
+                Paint.Align.CENTER -> (outWidth / 2f)
+                Paint.Align.RIGHT -> (outWidth - marginX).coerceAtLeast(min(outWidth - marginX, marginX + textW))
+            }
+            val wy = when (tg) {
+                OverlayGridPosition.TOP_LEFT, OverlayGridPosition.TOP_CENTER, OverlayGridPosition.TOP_RIGHT -> marginY - fm.ascent
+                OverlayGridPosition.MIDDLE_LEFT, OverlayGridPosition.CENTER, OverlayGridPosition.MIDDLE_RIGHT -> (outHeight / 2f) - ((fm.ascent + fm.descent) / 2f)
+                OverlayGridPosition.BOTTOM_LEFT, OverlayGridPosition.BOTTOM_CENTER, OverlayGridPosition.BOTTOM_RIGHT -> outHeight - marginY - fm.descent
+            }.coerceIn(marginY - fm.ascent, max(marginY - fm.ascent, outHeight - marginY - fm.descent))
 
             if (watermarkConfig.outlineEnabled) {
                 val wmStroke = Paint(wmPaint).apply {

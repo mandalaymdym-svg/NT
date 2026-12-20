@@ -26,8 +26,8 @@ import com.example.model.StudioToolTab
 import com.example.model.SubtitleConfig
 import com.example.model.SubtitleFontFamily
 import com.example.model.VideoAspectRatioOption
+import com.example.model.NaraVoicePreset
 import com.example.model.VideoQualityOption
-import com.example.model.VoiceGender
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.ProcessExportScreen
 import com.example.ui.screens.ProjectsScreen
@@ -126,6 +126,39 @@ class VoiceoverUiRobolectricTest {
     }
 
     @Test
+    fun `studio watermark panel displays circular logo picker and 9-position grids without X Y sliders`() {
+        var updatedWatermark: com.example.model.WatermarkConfig? = null
+        composeTestRule.setContent {
+            NTRecapTheme {
+                StudioHomeScreen(
+                    uiState = StudioUiState(
+                        activeToolTab = StudioToolTab.WATERMARK,
+                        overlayConfig = StudioOverlayConfig()
+                    ),
+                    apiSettings = ApiSettings(),
+                    onVideoPicked = {},
+                    onSelectTab = {},
+                    onUpdateSubtitle = {},
+                    onUpdateBlur = {},
+                    onUpdateVideoOutput = { _, _ -> },
+                    onUpdateWatermark = { transform -> updatedWatermark = transform(StudioOverlayConfig().watermarkConfig) },
+                    onUpdateOriginalAudioMix = {},
+                    onOpenSettings = {},
+                    onResumeActiveJob = {},
+                    onStartPipeline = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("watermark_name_input").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("pick_logo_button").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("wm_text_grid_TOP_LEFT").performScrollTo().assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithTag("wm_logo_grid_BOTTOM_RIGHT").performScrollTo().assertIsDisplayed()
+        assertEquals(com.example.model.OverlayGridPosition.TOP_LEFT, updatedWatermark?.textGridPosition)
+    }
+
+    @Test
     fun `settings screen shows Nara Mini v1 voice subtitle Zawgyi-One default and excludes forbidden TTS controls`() {
         var savedSettings: ApiSettings? = null
         var tested = false
@@ -146,8 +179,12 @@ class VoiceoverUiRobolectricTest {
         composeTestRule.onNodeWithTag("toggle_secure_vault_button").performScrollTo().performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("hf_token_input").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithTag("voice_gender_${VoiceGender.FEMALE.name}").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithTag("voice_gender_${VoiceGender.MALE.name}").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("nara_voice_${NaraVoicePreset.SHOON.voiceId}").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("nara_voice_${NaraVoicePreset.THAZIN.voiceId}").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("nara_voice_${NaraVoicePreset.KO_BANYAR.voiceId}").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("nara_voice_${NaraVoicePreset.HTET_MYAT.voiceId}").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("voice_gender_FEMALE").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("voice_gender_MALE").assertDoesNotExist()
         composeTestRule.onNodeWithTag("subtitle_font_${SubtitleFontFamily.ZAWGYI_ONE.name}").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("subtitle_font_${SubtitleFontFamily.NOTO_SANS_MYANMAR.name}").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("subtitle_font_${SubtitleFontFamily.PADAUK.name}").performScrollTo().assertIsDisplayed()
@@ -218,8 +255,8 @@ class VoiceoverUiRobolectricTest {
 
         composeTestRule.onNodeWithTag("export_provider_badge").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("timing_conflict_badge").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithTag("prepared_audio_player").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithTag("prepared_audio_play_pause").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("prepared_audio_player").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("prepared_audio_play_pause").assertDoesNotExist()
         composeTestRule.onNodeWithTag("part3_ready_badge").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("download_video_button").assertDoesNotExist()
         composeTestRule.onNodeWithText("Burmese Dialogue Segment").assertDoesNotExist()

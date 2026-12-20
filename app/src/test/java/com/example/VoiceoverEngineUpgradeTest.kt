@@ -175,6 +175,7 @@ class VoiceoverEngineUpgradeTest {
     fun `voiceover router routes exclusively to Nara Mini v1 respects gender speed and fails without fallback`() = runTest {
         var capturedGender: VoiceGender? = null
         var capturedSpeed = 0f
+        var capturedVoiceId = ""
 
         val gateway = object : VoiceSynthesizerGateway {
             override suspend fun synthesizeWithNaraMiniV1(
@@ -183,19 +184,22 @@ class VoiceoverEngineUpgradeTest {
                 speakingSpeed: Float,
                 huggingFaceToken: String,
                 baseUrlOverride: String,
-                outputAudioFile: File
+                outputAudioFile: File,
+                voiceIdOverride: String
             ): String {
                 capturedGender = gender
                 capturedSpeed = speakingSpeed
+                capturedVoiceId = voiceIdOverride
                 val samples = ShortArray(2400) { i -> (12000.0 * sin(2.0 * Math.PI * 300.0 * i / 24000)).roundToInt().toShort() }
                 VideoProcessor.writeMonoPcmToWav(outputAudioFile, samples, sampleRate = 24000)
-                return NaraVoicePreset.forGender(gender).voiceId
+                return NaraVoicePreset.fromVoiceId(voiceIdOverride).voiceId
             }
         }
 
         val router = VoiceoverRouter(gateway)
         val settings = ApiSettings(
             voiceEngine = VoiceEngine.NARA_MINI_V1,
+            naraVoicePreset = NaraVoicePreset.KO_BANYAR,
             voiceGender = VoiceGender.MALE,
             speakingSpeed = 1.20f,
             subtitleFont = SubtitleFontFamily.ZAWGYI_ONE
@@ -210,6 +214,7 @@ class VoiceoverEngineUpgradeTest {
         assertTrue(outcome.providerUsed.contains("Nara Mini v1"))
         assertTrue(outcome.providerUsed.contains(NARA_MINI_MODEL_ID))
         assertEquals("ko-banyar", outcome.voiceIdUsed)
+        assertEquals("ko-banyar", capturedVoiceId)
         assertEquals(VoiceGender.MALE, capturedGender)
         assertEquals(1.20f, capturedSpeed, 0.001f)
         assertEquals(DetectedLanguage.MYANMAR, outcome.detectedLanguage)
@@ -235,7 +240,8 @@ class VoiceoverEngineUpgradeTest {
                 speakingSpeed: Float,
                 huggingFaceToken: String,
                 baseUrlOverride: String,
-                outputAudioFile: File
+                outputAudioFile: File,
+                voiceIdOverride: String
             ): String {
                 throw VoiceProviderUnavailableException("Nara Mini v1 down")
             }
@@ -966,7 +972,8 @@ class VoiceoverEngineUpgradeTest {
                     speakingSpeed: Float,
                     huggingFaceToken: String,
                     baseUrlOverride: String,
-                    outputAudioFile: File
+                    outputAudioFile: File,
+                    voiceIdOverride: String
                 ): String {
                     synthCalls.incrementAndGet()
                     val nowActive = active.incrementAndGet()
@@ -1030,6 +1037,63 @@ class VoiceoverEngineUpgradeTest {
         } finally {
             tempDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun `snappy compaction and smart tempo shorten dense 80s video near 60s while keeping all dialogues`() {
+        val cues = (0 until 10).map { i ->
+            val start = 2_000L + i * 7_500L
+            com.example.model.SubtitleCue(
+                dialogueId = "d_$i",
+                subtitleText = "စကား $i",
+                displaySubtitleText = "စကား $i",
+                startTimeMs = start,
+                endTimeMs = start + 6_800L,
+                voiceAudioPath = "/tmp/d_$i.wav"
+            )
+        }
+        val sourceDurationMs = 80_000L
+        val plan = com.example.media.DialogueTimelineCompactor.buildSnappyPlan(
+            videoDurationMs = sourceDurationMs,
+            cues = cues
+        )
+
+        assertTrue("Expected tempo speedup > 1.0, got ${plan.playbackSpeedFactor}", plan.playbackSpeedFactor > 1.0f)
+        assertTrue("Expected output near 60s, got ${plan.totalOutputDurationMs}ms", plan.totalOutputDurationMs in 50_000L..66_000L)
+        assertEquals(10, plan.remappedCues.size)
+        assertTrue(plan.remappedCues.all { it.startTimeMs >= 0L && it.endTimeMs <= plan.totalOutputDurationMs + 50L })
+    }
+
+    @Test
+    fun `timeScalePcm shortens sine wave audio cleanly while preserving signal energy`() {
+        val sampleRate = 24000
+        val count = sampleRate // 1 second
+        val pcm = ShortArray(count) { i ->
+            (kotlin.math.sin(2.0 * Math.PI * 440.0 * i / sampleRate) * 12000.0).toInt().toShort()
+        }
+        val scaled = com.example.media.DialogueTimelineCompactor.timeScalePcm(
+            input = pcm,
+            sampleRate = sampleRate,
+            speedFactor = 1.25f
+        )
+        val expectedLen = (count / 1.25f).toInt()
+        assertTrue("Scaled length ${scaled.size} should be near $expectedLen", kotlin.math.abs(scaled.size - expectedLen) <= sampleRate / 50)
+        val peak = scaled.maxOfOrNull { kotlin.math.abs(it.toInt()) } ?: 0
+        assertTrue("Scaled PCM should preserve audible energy, peak=$peak", peak > 3000)
+    }
+
+    @Test
+    fun `real Nara voice preset lookup and 9-grid position helpers match live spec`() {
+        assertEquals(com.example.model.NaraVoicePreset.SHOON, com.example.model.NaraVoicePreset.fromVoiceId("shoon"))
+        assertEquals(com.example.model.NaraVoicePreset.THAZIN, com.example.model.NaraVoicePreset.fromVoiceId("THAZIN"))
+        assertEquals(com.example.model.NaraVoicePreset.KO_BANYAR, com.example.model.NaraVoicePreset.fromVoiceId("ko-banyar"))
+        assertEquals(com.example.model.NaraVoicePreset.HTET_MYAT, com.example.model.NaraVoicePreset.fromVoiceId("htet-myat"))
+        assertEquals(com.example.model.NaraVoicePreset.SHOON, com.example.model.NaraVoicePreset.fromVoiceId("unknown"))
+
+        assertEquals(9, com.example.model.OverlayGridPosition.entries.size)
+        assertEquals(com.example.model.OverlayGridPosition.TOP_LEFT, com.example.model.OverlayGridPosition.nearestTo(0.05f, 0.05f))
+        assertEquals(com.example.model.OverlayGridPosition.CENTER, com.example.model.OverlayGridPosition.nearestTo(0.50f, 0.50f))
+        assertEquals(com.example.model.OverlayGridPosition.BOTTOM_RIGHT, com.example.model.OverlayGridPosition.nearestTo(0.95f, 0.95f))
     }
 }
 

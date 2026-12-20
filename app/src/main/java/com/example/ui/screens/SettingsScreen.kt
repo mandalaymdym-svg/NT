@@ -3,7 +3,9 @@ package com.example.ui.screens
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -68,8 +71,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -80,11 +81,11 @@ import androidx.compose.ui.unit.dp
 import com.example.model.ApiKeyField
 import com.example.model.ApiSettings
 import com.example.model.LlmEngine
+import com.example.model.NaraVoicePreset
 import com.example.model.ProviderDiagnosticState
 import com.example.model.SubtitleFontFamily
 import com.example.model.VideoAspectRatioOption
 import com.example.model.VideoQualityOption
-import com.example.model.VoiceGender
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.DarkBlueCard
 import com.example.ui.theme.DarkBlueSurface
@@ -95,6 +96,7 @@ import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.ErrorCrimson
 import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.OutlineCyanGlow
+import com.example.ui.theme.OutlineCyanSubtle
 import com.example.ui.theme.SoftBlueText
 import com.example.ui.theme.TextWhite
 import java.util.Locale
@@ -129,20 +131,22 @@ fun SettingsScreen(
                 color = DarkBlueSurface,
                 border = BorderStroke(0.5.dp, OutlineCyanGlow)
             ) {
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
                         text = "Settings",
-                        style = MaterialTheme.typography.headlineMedium,
+                        style = MaterialTheme.typography.titleLarge,
                         color = NeonCyan,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "မြန်မာ Voiceover, Subtitle, Video Output နှင့် ကိုယ်ပိုင် API Key ပြင်ဆင်ချက်များ",
+                        text = "Nara Mini v1 • ${draft.naraVoicePreset.displayName}",
                         style = MaterialTheme.typography.labelSmall,
                         color = SoftBlueText
                     )
@@ -159,14 +163,14 @@ fun SettingsScreen(
                     onClick = { onSaveSettings(draft) },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
-                        .height(50.dp)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .height(48.dp)
                         .testTag("save_settings_button"),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue)
                 ) {
-                    Icon(Icons.Rounded.Save, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
+                    Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text(
                         text = "ပြင်ဆင်ချက်များ သိမ်းမည်",
                         style = MaterialTheme.typography.titleSmall,
@@ -182,43 +186,47 @@ fun SettingsScreen(
                 .background(Brush.verticalGradient(listOf(DeepNavy, DarkBlueSurface, DeepNavy)))
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // 1. မြန်မာ Voiceover Settings (Voice Gender, Voice Speed, Voice Volume)
+            // 1. Nara Mini v1 Real Voices (No Male/Female picker)
             Card(
                 colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, OutlineCyanGlow)
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, tint = NeonCyan)
+                        Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
                         Text(
-                            text = "မြန်မာ Voiceover Settings",
-                            style = MaterialTheme.typography.titleMedium,
+                            text = "Nara Mini v1 မြန်မာအသံ",
+                            style = MaterialTheme.typography.titleSmall,
                             color = TextWhite,
                             fontWeight = FontWeight.Bold
                         )
                     }
 
-                    Text("မြန်မာ Voice Gender", style = MaterialTheme.typography.labelMedium, color = SoftBlueText)
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        VoiceGender.entries.forEach { gender ->
+                        NaraVoicePreset.entries.forEach { preset ->
                             FilterChip(
-                                selected = draft.voiceGender == gender,
-                                onClick = { draft = draft.copy(voiceGender = gender) },
-                                label = { Text(gender.label) },
-                                modifier = Modifier.testTag("voice_gender_${gender.name}"),
+                                selected = draft.naraVoicePreset == preset,
+                                onClick = {
+                                    draft = draft.copy(
+                                        naraVoicePreset = preset,
+                                        voiceGender = preset.gender
+                                    )
+                                },
+                                label = { Text(preset.displayName, style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.testTag("nara_voice_${preset.voiceId}"),
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = ElectricBlueContainer,
                                     selectedLabelColor = NeonCyan
@@ -227,61 +235,69 @@ fun SettingsScreen(
                         }
                     }
 
-                    Column {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("Voice Speed (အသံမြန်နှုန်း)", style = MaterialTheme.typography.labelMedium, color = SoftBlueText)
-                            Text(
-                                text = String.format(Locale.US, "%.2fx", draft.speakingSpeed),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = NeonCyan
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("အမြန်နှုန်း", style = MaterialTheme.typography.labelSmall, color = SoftBlueText)
+                                Text(
+                                    text = String.format(Locale.US, "%.2fx", draft.speakingSpeed.coerceIn(0.80f, 1.25f)),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = NeonCyan
+                                )
+                            }
+                            Slider(
+                                value = draft.speakingSpeed.coerceIn(0.80f, 1.25f),
+                                onValueChange = { spd -> draft = draft.copy(speakingSpeed = spd) },
+                                valueRange = 0.80f..1.25f,
+                                modifier = Modifier
+                                    .height(26.dp)
+                                    .testTag("speaking_speed_slider"),
+                                colors = SliderDefaults.colors(thumbColor = NeonCyan, activeTrackColor = ElectricBlue)
                             )
                         }
-                        Slider(
-                            value = draft.speakingSpeed.coerceIn(0.75f, 1.35f),
-                            onValueChange = { spd -> draft = draft.copy(speakingSpeed = spd) },
-                            valueRange = 0.75f..1.35f,
-                            modifier = Modifier.testTag("speaking_speed_slider"),
-                            colors = SliderDefaults.colors(thumbColor = NeonCyan, activeTrackColor = ElectricBlue)
-                        )
-                    }
-
-                    Column {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("Voice Volume (အသံအတိုးအကျယ်)", style = MaterialTheme.typography.labelMedium, color = SoftBlueText)
-                            Text(
-                                text = "${(draft.voiceVolume * 100).toInt()}%",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = NeonCyan
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("အသံအကျယ်", style = MaterialTheme.typography.labelSmall, color = SoftBlueText)
+                                Text(
+                                    text = "${(draft.voiceVolume * 100).toInt()}%",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = NeonCyan
+                                )
+                            }
+                            Slider(
+                                value = draft.voiceVolume.coerceIn(0f, 1f),
+                                onValueChange = { vol -> draft = draft.copy(voiceVolume = vol) },
+                                valueRange = 0f..1f,
+                                modifier = Modifier
+                                    .height(26.dp)
+                                    .testTag("voice_volume_slider"),
+                                colors = SliderDefaults.colors(thumbColor = NeonCyan, activeTrackColor = ElectricBlue)
                             )
                         }
-                        Slider(
-                            value = draft.voiceVolume.coerceIn(0f, 1f),
-                            onValueChange = { vol -> draft = draft.copy(voiceVolume = vol) },
-                            valueRange = 0f..1f,
-                            modifier = Modifier.testTag("voice_volume_slider"),
-                            colors = SliderDefaults.colors(thumbColor = NeonCyan, activeTrackColor = ElectricBlue)
-                        )
                     }
                 }
             }
 
-            // 2. Subtitle Settings (Enable/Disable, Font, Size, Vertical Position)
+            // 2. Compact Subtitle Defaults
             Card(
                 colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, OutlineCyanGlow)
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -290,12 +306,12 @@ fun SettingsScreen(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(Icons.Rounded.Subtitles, contentDescription = null, tint = NeonCyan)
+                            Icon(Icons.Rounded.Subtitles, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
                             Text(
-                                text = "Subtitle Settings",
-                                style = MaterialTheme.typography.titleMedium,
+                                text = "Subtitle ပုံသေ",
+                                style = MaterialTheme.typography.titleSmall,
                                 color = TextWhite,
                                 fontWeight = FontWeight.Bold
                             )
@@ -307,16 +323,15 @@ fun SettingsScreen(
                         )
                     }
 
-                    Text("Subtitle Font", style = MaterialTheme.typography.labelMedium, color = SoftBlueText)
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         SubtitleFontFamily.entries.forEach { fontFamily ->
                             FilterChip(
                                 selected = draft.subtitleFont == fontFamily,
                                 onClick = { draft = draft.copy(subtitleFont = fontFamily) },
-                                label = { Text(fontFamily.label) },
+                                label = { Text(fontFamily.label, style = MaterialTheme.typography.labelSmall) },
                                 modifier = Modifier.testTag("subtitle_font_${fontFamily.name}"),
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = ElectricBlueContainer,
@@ -326,85 +341,89 @@ fun SettingsScreen(
                         }
                     }
 
-                    Column {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("Subtitle Size", style = MaterialTheme.typography.labelMedium, color = SoftBlueText)
-                            Text(
-                                text = "${draft.subtitleSizeSp.toInt()} sp",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = NeonCyan
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("အရွယ်", style = MaterialTheme.typography.labelSmall, color = SoftBlueText)
+                                Text(
+                                    text = "${draft.subtitleSizeSp.toInt()}sp",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = NeonCyan
+                                )
+                            }
+                            Slider(
+                                value = draft.subtitleSizeSp.coerceIn(14f, 36f),
+                                onValueChange = { sz -> draft = draft.copy(subtitleSizeSp = sz) },
+                                valueRange = 14f..36f,
+                                modifier = Modifier
+                                    .height(26.dp)
+                                    .testTag("settings_subtitle_size_slider"),
+                                colors = SliderDefaults.colors(thumbColor = NeonCyan, activeTrackColor = ElectricBlue)
                             )
                         }
-                        Slider(
-                            value = draft.subtitleSizeSp.coerceIn(14f, 36f),
-                            onValueChange = { sz -> draft = draft.copy(subtitleSizeSp = sz) },
-                            valueRange = 14f..36f,
-                            modifier = Modifier.testTag("settings_subtitle_size_slider"),
-                            colors = SliderDefaults.colors(thumbColor = NeonCyan, activeTrackColor = ElectricBlue)
-                        )
-                    }
-
-                    Column {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("Subtitle Vertical Position", style = MaterialTheme.typography.labelMedium, color = SoftBlueText)
-                            Text(
-                                text = "${(draft.subtitleVerticalPosition * 100).toInt()}%",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = NeonCyan
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("အမြင့်နေရာ", style = MaterialTheme.typography.labelSmall, color = SoftBlueText)
+                                Text(
+                                    text = "${(draft.subtitleVerticalPosition * 100).toInt()}%",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = NeonCyan
+                                )
+                            }
+                            Slider(
+                                value = draft.subtitleVerticalPosition.coerceIn(0.08f, 0.92f),
+                                onValueChange = { pos -> draft = draft.copy(subtitleVerticalPosition = pos) },
+                                valueRange = 0.08f..0.92f,
+                                modifier = Modifier
+                                    .height(26.dp)
+                                    .testTag("settings_subtitle_vertical_slider"),
+                                colors = SliderDefaults.colors(thumbColor = NeonCyan, activeTrackColor = ElectricBlue)
                             )
                         }
-                        Slider(
-                            value = draft.subtitleVerticalPosition.coerceIn(0.08f, 0.92f),
-                            onValueChange = { pos -> draft = draft.copy(subtitleVerticalPosition = pos) },
-                            valueRange = 0.08f..0.92f,
-                            modifier = Modifier.testTag("settings_subtitle_vertical_slider"),
-                            colors = SliderDefaults.colors(thumbColor = NeonCyan, activeTrackColor = ElectricBlue)
-                        )
                     }
                 }
             }
 
-            // 3. Video Output Settings (Video Aspect Ratio, Video Quality)
+            // 3. Compact Video Output Defaults
             Card(
                 colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, OutlineCyanGlow)
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(Icons.Rounded.AspectRatio, contentDescription = null, tint = NeonCyan)
+                        Icon(Icons.Rounded.AspectRatio, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
                         Text(
-                            text = "Video Output Settings",
-                            style = MaterialTheme.typography.titleMedium,
+                            text = "Video Output ပုံသေ",
+                            style = MaterialTheme.typography.titleSmall,
                             color = TextWhite,
                             fontWeight = FontWeight.Bold
                         )
                     }
 
-                    Text("Video Aspect Ratio", style = MaterialTheme.typography.labelMedium, color = SoftBlueText)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         VideoAspectRatioOption.entries.forEach { ratio ->
                             FilterChip(
                                 selected = draft.videoAspectRatio == ratio,
                                 onClick = { draft = draft.copy(videoAspectRatio = ratio) },
-                                label = { Text(ratio.label) },
+                                label = { Text(ratio.label, style = MaterialTheme.typography.labelSmall) },
                                 modifier = Modifier.testTag("aspect_ratio_${ratio.name}"),
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = ElectricBlueContainer,
@@ -414,16 +433,12 @@ fun SettingsScreen(
                         }
                     }
 
-                    Text("Video Quality", style = MaterialTheme.typography.labelMedium, color = SoftBlueText)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         VideoQualityOption.entries.forEach { q ->
                             FilterChip(
                                 selected = draft.videoQuality == q,
                                 onClick = { draft = draft.copy(videoQuality = q) },
-                                label = { Text(q.label) },
+                                label = { Text(q.label, style = MaterialTheme.typography.labelSmall) },
                                 modifier = Modifier.testTag("video_quality_${q.name}"),
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = ElectricBlueContainer,
@@ -435,59 +450,71 @@ fun SettingsScreen(
                 }
             }
 
-            // 4. Personal API Key Management & Per-Device Encrypted Vault
+            // 4. Simplified API Key Vault (Compact Inline Rows)
             Card(
                 colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, OutlineCyanGlow)
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Icon(Icons.Rounded.Lock, contentDescription = null, tint = NeonCyan)
-                        Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.Lock, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
                             Text(
-                                text = "ကိုယ်ပိုင် API Key များနှင့် Secure Vault",
-                                style = MaterialTheme.typography.titleMedium,
+                                text = "API Key များ (AES-256)",
+                                style = MaterialTheme.typography.titleSmall,
                                 color = TextWhite,
                                 fontWeight = FontWeight.Bold
                             )
-                            Text(
-                                text = "အသုံးပြုသူတစ်ဦးချင်းစီ၏ Key များကို မိမိဖုန်း AndroidKeyStore (AES-256-GCM) ဖြင့်သာ သီးသန့်သိမ်းဆည်းပါသည်",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = SoftBlueText
-                            )
+                        }
+                        OutlinedButton(
+                            onClick = { onTestConnections(draft) },
+                            enabled = !diagnosticState.isTesting,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("test_connections_button")
+                        ) {
+                            if (diagnosticState.isTesting) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), color = NeonCyan, strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Rounded.NetworkCheck, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("စစ်ဆေး", style = MaterialTheme.typography.labelSmall, color = NeonCyan)
+                            }
                         }
                     }
 
-                    // Missing Provider Indicator vs Ready Banner
                     if (missingProviders.isNotEmpty()) {
                         Surface(
                             color = AmberWarning.copy(alpha = 0.14f),
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.65f)),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.6f)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("missing_providers_banner")
                         ) {
                             Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.Top,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.WarningAmber,
-                                    contentDescription = null,
-                                    tint = AmberWarning,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = AmberWarning, modifier = Modifier.size(16.dp))
                                 Text(
-                                    text = "လိုအပ်နေသော Provider များ: ${missingProviders.joinToString(", ")} • အောက်ပါ Secure Vault တွင် မိမိ၏ ကိုယ်ပိုင် API Key ထည့်သွင်းပြီးမှ စတင်နိုင်ပါမည်။",
+                                    text = "လိုအပ်နေသည်: ${missingProviders.joinToString(", ")}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextWhite
                                 )
@@ -496,25 +523,20 @@ fun SettingsScreen(
                     } else {
                         Surface(
                             color = EmeraldSuccess.copy(alpha = 0.12f),
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.55f)),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.5f)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("providers_ready_banner")
                         ) {
                             Row(
-                                modifier = Modifier.padding(10.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.CheckCircle,
-                                    contentDescription = null,
-                                    tint = EmeraldSuccess,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = EmeraldSuccess, modifier = Modifier.size(16.dp))
                                 Text(
-                                    text = "လိုအပ်သော Provider များ (AssemblyAI နှင့် Gemini Free Primary သို့မဟုတ် Groq Backup) ကိုယ်ပိုင် Key ထည့်သွင်းပြီးပါပြီ။",
+                                    text = "လိုအပ်သော Key များ အသင့်ဖြစ်ပါပြီ",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = EmeraldSuccess
                                 )
@@ -522,104 +544,66 @@ fun SettingsScreen(
                         }
                     }
 
-                    ProviderStatusRow(
-                        name = "AssemblyAI (STT)",
-                        status = when {
-                            diagnosticState.assemblyConnected != null -> diagnosticState.assemblyStatus
-                            draft.assemblyKey.isNotBlank() -> "Configured (သိမ်းဆည်းပြီး)"
-                            else -> "Not Configured (Key မထည့်ရသေးပါ)"
-                        },
-                        connected = diagnosticState.assemblyConnected ?: draft.assemblyKey.isNotBlank(),
-                        tag = "assembly_status"
-                    )
-                    ProviderStatusRow(
-                        name = "Gemini (Primary • Free Tier ဘာသာပြန်)",
-                        status = when {
-                            diagnosticState.geminiConnected != null -> diagnosticState.geminiStatus
-                            draft.geminiKey.isNotBlank() -> "Configured (သိမ်းဆည်းပြီး)"
-                            else -> "Primary (Key မထည့်ရသေးပါ • Billing မလို)"
-                        },
-                        connected = diagnosticState.geminiConnected ?: draft.geminiKey.isNotBlank(),
-                        tag = "gemini_status"
-                    )
-                    ProviderStatusRow(
-                        name = "Groq (Backup ဘာသာပြန်)",
-                        status = when {
-                            diagnosticState.groqConnected != null -> diagnosticState.groqStatus
-                            draft.activeGroqKey().isNotBlank() -> "Configured (Backup သိမ်းဆည်းပြီး)"
-                            else -> "Optional (Backup)"
-                        },
-                        connected = diagnosticState.groqConnected ?: if (draft.activeGroqKey().isNotBlank()) true else null,
-                        tag = "groq_status"
-                    )
-                    ProviderStatusRow(
-                        name = "Nara Mini v1 (မြန်မာ TTS)",
-                        status = if (draft.huggingFaceToken.isNotBlank()) {
-                            "Key မလိုပါ (HF Token ထည့်ထားသည်) • ${diagnosticState.naraStatus}"
-                        } else {
-                            diagnosticState.naraStatus
-                        },
-                        connected = diagnosticState.naraConnected ?: true,
-                        tag = "nara_tts_status"
-                    )
-
-                    Button(
-                        onClick = { onTestConnections(draft) },
-                        enabled = !diagnosticState.isTesting,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("test_connections_button"),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = DarkBlueCard)
-                    ) {
-                        if (diagnosticState.isTesting) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), color = NeonCyan, strokeWidth = 2.dp)
-                            Spacer(Modifier.width(8.dp))
-                            Text("စစ်ဆေးနေသည်...", color = TextWhite)
-                        } else {
-                            Icon(Icons.Rounded.NetworkCheck, contentDescription = null, tint = NeonCyan)
-                            Spacer(Modifier.width(8.dp))
-                            Text("ချိတ်ဆက်မှု အားလုံး စစ်ဆေးမည်", color = NeonCyan, fontWeight = FontWeight.Bold)
-                        }
+                    // Compact 4-line status summary
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        ProviderStatusRow(
+                            name = "AssemblyAI (STT)",
+                            status = diagnosticState.assemblyConnected?.let { diagnosticState.assemblyStatus }
+                                ?: if (draft.assemblyKey.isNotBlank()) "Ready" else "Missing",
+                            connected = diagnosticState.assemblyConnected ?: draft.assemblyKey.isNotBlank(),
+                            tag = "assembly_status"
+                        )
+                        ProviderStatusRow(
+                            name = "Gemini Free (Primary)",
+                            status = diagnosticState.geminiConnected?.let { diagnosticState.geminiStatus }
+                                ?: if (draft.geminiKey.isNotBlank()) "Ready" else "Missing",
+                            connected = diagnosticState.geminiConnected ?: draft.geminiKey.isNotBlank(),
+                            tag = "gemini_status"
+                        )
+                        ProviderStatusRow(
+                            name = "Groq (Backup)",
+                            status = diagnosticState.groqConnected?.let { diagnosticState.groqStatus }
+                                ?: if (draft.activeGroqKey().isNotBlank()) "Ready" else "Optional",
+                            connected = diagnosticState.groqConnected ?: if (draft.activeGroqKey().isNotBlank()) true else null,
+                            tag = "groq_status"
+                        )
+                        ProviderStatusRow(
+                            name = "Nara Mini v1 (TTS)",
+                            status = diagnosticState.naraStatus.ifBlank { "Key မလို" },
+                            connected = diagnosticState.naraConnected ?: true,
+                            tag = "nara_tts_status"
+                        )
                     }
 
-                    HorizontalDivider(color = OutlineCyanGlow.copy(alpha = 0.6f))
+                    HorizontalDivider(color = OutlineCyanSubtle)
 
                     OutlinedButton(
                         onClick = { showVaultInputs = !showVaultInputs },
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.dp, OutlineCyanGlow),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
                             .testTag("toggle_secure_vault_button")
                     ) {
-                        Icon(Icons.Rounded.Key, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
+                        Icon(Icons.Rounded.Key, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
                         Text(
-                            text = if (showVaultInputs) "API Key စီမံခန့်ခွဲမှု ပိတ်မည်" else "ကိုယ်ပိုင် API Key များ ထည့်သွင်း / ပြင်ဆင်မည်",
-                            color = SoftBlueText,
+                            text = if (showVaultInputs) "Key ထည့်ရန် ပိတ်မည်" else "API Key များ ထည့် / ပြင်မည်",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = NeonCyan,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
 
                     AnimatedVisibility(visible = showVaultInputs) {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text(
-                                text = "ဦးစားပေး ဘာသာပြန် AI (Preferred Translation Engine)",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = SoftBlueText
-                            )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 LlmEngine.entries.forEach { engine ->
                                     FilterChip(
                                         selected = draft.llmEngine == engine,
                                         onClick = { draft = draft.copy(llmEngine = engine) },
-                                        label = { Text(engine.label) },
+                                        label = { Text(engine.label, style = MaterialTheme.typography.labelSmall) },
                                         modifier = Modifier.testTag("llm_engine_${engine.name}"),
                                         colors = FilterChipDefaults.filterChipColors(
                                             selectedContainerColor = ElectricBlueContainer,
@@ -628,287 +612,238 @@ fun SettingsScreen(
                                     )
                                 }
                             }
-                            PersonalApiKeyManagerCard(
-                                title = "AssemblyAI API Key (Required)",
-                                helperNote = "အသံမှ စကားပြော စာသားနှင့် Speaker ခွဲခြားရန် လိုအပ်ပါသည်",
-                                label = "AssemblyAI Personal Key",
-                                value = draft.assemblyKey,
-                                isSavedOnDevice = currentSettings.assemblyKey.isNotBlank(),
-                                diagnosticConnected = diagnosticState.assemblyConnected,
-                                diagnosticMessage = diagnosticState.assemblyStatus,
-                                onValueChange = { draft = draft.copy(assemblyKey = it) },
-                                onSaveOrUpdate = { onSaveSingleKey(ApiKeyField.ASSEMBLY_AI, draft.assemblyKey) },
-                                onDelete = {
-                                    draft = draft.copy(assemblyKey = "")
-                                    onDeleteApiKey(ApiKeyField.ASSEMBLY_AI)
-                                },
-                                onTest = { onTestSingleProvider(ApiKeyField.ASSEMBLY_AI, draft.assemblyKey) },
-                                inputTag = "assembly_key_input",
-                                visibilityTag = "toggle_visibility_assembly_key",
-                                saveTag = "save_assembly_key_button",
-                                deleteTag = "delete_assembly_key_button",
-                                testTagName = "test_assembly_key_button",
-                                getKeyUrl = "https://www.assemblyai.com/app/account",
-                                getKeyLabel = "Get AssemblyAI Key",
-                                getKeyTag = "get_assembly_key_link"
-                            )
 
-                            PersonalApiKeyManagerCard(
-                                title = "Gemini API Key (Primary • Free Tier — Billing မလိုပါ)",
-                                helperNote = "ဦးစားပေး Primary ဘာသာပြန် AI • Google AI Studio မှ Billing မချိတ်ဘဲ Free Key ယူပြီး ထည့်သွင်းနိုင်ပါသည်။",
-                                label = "Gemini Free API Key (Primary)",
+                            CompactApiKeyRow(
+                                title = "Gemini Free (Primary)",
                                 value = draft.geminiKey,
-                                isSavedOnDevice = currentSettings.geminiKey.isNotBlank(),
+                                isSaved = currentSettings.geminiKey.isNotBlank(),
                                 diagnosticConnected = diagnosticState.geminiConnected,
-                                diagnosticMessage = diagnosticState.geminiStatus,
-                                onValueChange = { draft = draft.copy(geminiKey = it) },
-                                onSaveOrUpdate = { onSaveSingleKey(ApiKeyField.GEMINI, draft.geminiKey) },
-                                onDelete = {
-                                    draft = draft.copy(geminiKey = "")
-                                    onDeleteApiKey(ApiKeyField.GEMINI)
-                                },
-                                onTest = { onTestSingleProvider(ApiKeyField.GEMINI, draft.geminiKey) },
+                                getKeyUrl = "https://aistudio.google.com/apikey",
+                                getKeyTag = "get_gemini_key_link",
                                 inputTag = "gemini_key_input",
                                 visibilityTag = "toggle_visibility_gemini_key",
                                 saveTag = "save_gemini_key_button",
-                                deleteTag = "delete_gemini_key_button",
                                 testTagName = "test_gemini_key_button",
-                                getKeyUrl = "https://aistudio.google.com/apikey",
-                                getKeyLabel = "Get Free Gemini Key",
-                                getKeyTag = "get_gemini_key_link"
+                                deleteTag = "delete_gemini_key_button",
+                                onValueChange = { draft = draft.copy(geminiKey = it) },
+                                onSave = { onSaveSingleKey(ApiKeyField.GEMINI, draft.geminiKey) },
+                                onTest = { onTestSingleProvider(ApiKeyField.GEMINI, draft.geminiKey) },
+                                onDelete = {
+                                    draft = draft.copy(geminiKey = "")
+                                    onDeleteApiKey(ApiKeyField.GEMINI)
+                                }
                             )
 
-                            PersonalApiKeyManagerCard(
-                                title = "Groq Primary API Key (Backup)",
-                                helperNote = "Gemini Key မရှိပါက သို့မဟုတ် Rate Limit ပြည့်ပါက Backup အဖြစ် အလိုအလျောက် ပြောင်းသုံးပေးပါမည်။",
-                                label = "Groq Primary Key (Backup)",
-                                value = draft.groqKey1,
-                                isSavedOnDevice = currentSettings.groqKey1.isNotBlank(),
-                                diagnosticConnected = diagnosticState.groqConnected,
-                                diagnosticMessage = diagnosticState.groqStatus,
-                                onValueChange = { draft = draft.copy(groqKey1 = it) },
-                                onSaveOrUpdate = { onSaveSingleKey(ApiKeyField.GROQ_PRIMARY, draft.groqKey1) },
+                            CompactApiKeyRow(
+                                title = "AssemblyAI (STT)",
+                                value = draft.assemblyKey,
+                                isSaved = currentSettings.assemblyKey.isNotBlank(),
+                                diagnosticConnected = diagnosticState.assemblyConnected,
+                                getKeyUrl = "https://www.assemblyai.com/app/account",
+                                getKeyTag = "get_assembly_key_link",
+                                inputTag = "assembly_key_input",
+                                visibilityTag = "toggle_visibility_assembly_key",
+                                saveTag = "save_assembly_key_button",
+                                testTagName = "test_assembly_key_button",
+                                deleteTag = "delete_assembly_key_button",
+                                onValueChange = { draft = draft.copy(assemblyKey = it) },
+                                onSave = { onSaveSingleKey(ApiKeyField.ASSEMBLY_AI, draft.assemblyKey) },
+                                onTest = { onTestSingleProvider(ApiKeyField.ASSEMBLY_AI, draft.assemblyKey) },
                                 onDelete = {
-                                    draft = draft.copy(groqKey1 = "")
-                                    onDeleteApiKey(ApiKeyField.GROQ_PRIMARY)
-                                },
-                                onTest = { onTestSingleProvider(ApiKeyField.GROQ_PRIMARY, draft.groqKey1) },
+                                    draft = draft.copy(assemblyKey = "")
+                                    onDeleteApiKey(ApiKeyField.ASSEMBLY_AI)
+                                }
+                            )
+
+                            CompactApiKeyRow(
+                                title = "Groq (Backup)",
+                                value = draft.groqKey1,
+                                isSaved = currentSettings.groqKey1.isNotBlank(),
+                                diagnosticConnected = diagnosticState.groqConnected,
+                                getKeyUrl = "https://console.groq.com/keys",
+                                getKeyTag = "get_groq_key_1_link",
                                 inputTag = "groq_key_1_input",
                                 visibilityTag = "toggle_visibility_groq_key_1",
                                 saveTag = "save_groq_key_1_button",
-                                deleteTag = "delete_groq_key_1_button",
                                 testTagName = "test_groq_key_1_button",
-                                getKeyUrl = "https://console.groq.com/keys",
-                                getKeyLabel = "Get Groq Key",
-                                getKeyTag = "get_groq_key_1_link"
+                                deleteTag = "delete_groq_key_1_button",
+                                onValueChange = { draft = draft.copy(groqKey1 = it) },
+                                onSave = { onSaveSingleKey(ApiKeyField.GROQ_PRIMARY, draft.groqKey1) },
+                                onTest = { onTestSingleProvider(ApiKeyField.GROQ_PRIMARY, draft.groqKey1) },
+                                onDelete = {
+                                    draft = draft.copy(groqKey1 = "")
+                                    onDeleteApiKey(ApiKeyField.GROQ_PRIMARY)
+                                }
                             )
 
-                            PersonalApiKeyManagerCard(
-                                title = "Groq Backup API Key (Optional)",
-                                helperNote = "Groq ပထမ Key Rate Limit ပြည့်ပါက ထပ်မံပြောင်းသုံးနိုင်ရန်",
-                                label = "Groq Backup Key (Optional)",
+                            CompactApiKeyRow(
+                                title = "Groq #2 (Optional)",
                                 value = draft.groqKey2,
-                                isSavedOnDevice = currentSettings.groqKey2.isNotBlank(),
+                                isSaved = currentSettings.groqKey2.isNotBlank(),
                                 diagnosticConnected = null,
-                                diagnosticMessage = if (currentSettings.groqKey2.isNotBlank()) "Backup Key သိမ်းဆည်းပြီး" else "Optional",
-                                onValueChange = { draft = draft.copy(groqKey2 = it) },
-                                onSaveOrUpdate = { onSaveSingleKey(ApiKeyField.GROQ_BACKUP, draft.groqKey2) },
-                                onDelete = {
-                                    draft = draft.copy(groqKey2 = "")
-                                    onDeleteApiKey(ApiKeyField.GROQ_BACKUP)
-                                },
-                                onTest = { onTestSingleProvider(ApiKeyField.GROQ_BACKUP, draft.groqKey2) },
+                                getKeyUrl = "https://console.groq.com/keys",
+                                getKeyTag = "get_groq_key_2_link",
                                 inputTag = "groq_key_2_input",
                                 visibilityTag = "toggle_visibility_groq_key_2",
                                 saveTag = "save_groq_key_2_button",
-                                deleteTag = "delete_groq_key_2_button",
                                 testTagName = "test_groq_key_2_button",
-                                getKeyUrl = "https://console.groq.com/keys",
-                                getKeyLabel = "Get Groq Key",
-                                getKeyTag = "get_groq_key_2_link"
+                                deleteTag = "delete_groq_key_2_button",
+                                onValueChange = { draft = draft.copy(groqKey2 = it) },
+                                onSave = { onSaveSingleKey(ApiKeyField.GROQ_BACKUP, draft.groqKey2) },
+                                onTest = { onTestSingleProvider(ApiKeyField.GROQ_BACKUP, draft.groqKey2) },
+                                onDelete = {
+                                    draft = draft.copy(groqKey2 = "")
+                                    onDeleteApiKey(ApiKeyField.GROQ_BACKUP)
+                                }
                             )
 
-                            PersonalApiKeyManagerCard(
-                                title = "Hugging Face Token (Optional — Nara Mini v1)",
-                                helperNote = "Nara Mini v1 (YeeNyunn/nara-mini-v1) သည် Public Space ဖြင့် API Key မလိုဘဲ အလုပ်လုပ်ပါသည်။ Private/Rate-limit ရှောင်လိုမှသာ Optional အနေဖြင့် ထည့်ပါ။",
-                                label = "Hugging Face Token (Optional)",
+                            CompactApiKeyRow(
+                                title = "HF Token (Optional)",
                                 value = draft.huggingFaceToken,
-                                isSavedOnDevice = currentSettings.huggingFaceToken.isNotBlank(),
+                                isSaved = currentSettings.huggingFaceToken.isNotBlank(),
                                 diagnosticConnected = diagnosticState.naraConnected,
-                                diagnosticMessage = diagnosticState.naraStatus,
-                                onValueChange = { draft = draft.copy(huggingFaceToken = it) },
-                                onSaveOrUpdate = { onSaveSingleKey(ApiKeyField.HUGGING_FACE, draft.huggingFaceToken) },
-                                onDelete = {
-                                    draft = draft.copy(huggingFaceToken = "")
-                                    onDeleteApiKey(ApiKeyField.HUGGING_FACE)
-                                },
-                                onTest = { onTestSingleProvider(ApiKeyField.HUGGING_FACE, draft.huggingFaceToken) },
+                                getKeyUrl = "https://huggingface.co/settings/tokens",
+                                getKeyTag = "get_hf_token_link",
                                 inputTag = "hf_token_input",
                                 visibilityTag = "toggle_visibility_hf_token",
                                 saveTag = "save_hf_token_button",
-                                deleteTag = "delete_hf_token_button",
                                 testTagName = "test_hf_token_button",
+                                deleteTag = "delete_hf_token_button",
                                 allowTestWhenEmpty = true,
-                                getKeyUrl = "https://huggingface.co/settings/tokens",
-                                getKeyLabel = "Get HF Token",
-                                getKeyTag = "get_hf_token_link"
+                                onValueChange = { draft = draft.copy(huggingFaceToken = it) },
+                                onSave = { onSaveSingleKey(ApiKeyField.HUGGING_FACE, draft.huggingFaceToken) },
+                                onTest = { onTestSingleProvider(ApiKeyField.HUGGING_FACE, draft.huggingFaceToken) },
+                                onDelete = {
+                                    draft = draft.copy(huggingFaceToken = "")
+                                    onDeleteApiKey(ApiKeyField.HUGGING_FACE)
+                                }
                             )
                         }
                     }
                 }
             }
 
-            // 5. API Usage & Billing Transparency Card
+            // 5. Compact Transparency Note
             Card(
                 colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
-                shape = RoundedCornerShape(18.dp),
-                border = BorderStroke(1.dp, OutlineCyanGlow),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, OutlineCyanSubtle),
                 modifier = Modifier.testTag("api_usage_transparency_card")
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                Row(
+                    modifier = Modifier.padding(10.dp),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(Icons.Rounded.Info, contentDescription = null, tint = NeonCyan)
-                        Text(
-                            text = "API အသုံးပြုမှုနှင့် ကုန်ကျစရိတ် ပွင့်လင်းမြင်သာမှု",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = TextWhite,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                    Icon(Icons.Rounded.Info, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(16.dp))
                     Text(
-                        text = "• အသုံးပြုသူတစ်ဦးချင်းစီ၏ API Key များကို မိမိဖုန်းထဲတွင်သာ AndroidKeyStore AES-256-GCM ဖြင့် သိမ်းဆည်းပြီး AI Request တစ်ခုချင်းစီအတွက်သာ တိုက်ရိုက်ပေးပို့ပါသည်။ (Developer Key သို့မဟုတ် Shared Key လုံးဝမပါဝင်ပါ)",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SoftBlueText
-                    )
-                    Text(
-                        text = "• AssemblyAI, Groq နှင့် Gemini (Google AI Studio Free Tier — Billing ချိတ်ရန်မလို) ၏ API Quota အားလုံးသည် သက်ဆိုင်ရာ User ၏ ကိုယ်ပိုင် Provider Account နှင့်သာ သက်ဆိုင်ပါသည်။",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SoftBlueText
-                    )
-                    Text(
-                        text = "• Free Tier ရရှိမှုသည် Provider တစ်ခုချင်းစီ၏ မူဝါဒအပေါ် မူတည်၍ အမြဲတမ်း အခမဲ့ဖြစ်မည်ဟု အာမမခံပါ — Quota ပြည့်ပါက Paid Upgrade သို့ အလိုအလျောက် ပြောင်းလဲခြင်း လုံးဝမရှိဘဲ လုပ်ငန်းစဉ်ကို ရပ်တန့်ဖော်ပြပေးပါမည်။",
-                        style = MaterialTheme.typography.bodySmall,
+                        text = "API Key များကို မိမိဖုန်းထဲတွင်သာ AES-256 ဖြင့် သိမ်းဆည်းပါသည်။ Gemini Free Tier (Billing မလို) Quota ပြည့်ပါက အလိုအလျောက် Paid မပြောင်းဘဲ ရပ်တန့်ပြသပေးပါမည်။",
+                        style = MaterialTheme.typography.labelSmall,
                         color = SoftBlueText
                     )
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(6.dp))
         }
     }
 }
 
 @Composable
-private fun PersonalApiKeyManagerCard(
+private fun CompactApiKeyRow(
     title: String,
-    helperNote: String,
-    label: String,
     value: String,
-    isSavedOnDevice: Boolean,
+    isSaved: Boolean,
     diagnosticConnected: Boolean?,
-    diagnosticMessage: String,
-    onValueChange: (String) -> Unit,
-    onSaveOrUpdate: () -> Unit,
-    onDelete: () -> Unit,
-    onTest: () -> Unit,
+    getKeyUrl: String,
+    getKeyTag: String,
     inputTag: String,
     visibilityTag: String,
     saveTag: String,
-    deleteTag: String,
     testTagName: String,
-    allowTestWhenEmpty: Boolean = false,
-    getKeyUrl: String = "",
-    getKeyLabel: String = "Get Key",
-    getKeyTag: String = ""
+    deleteTag: String,
+    onValueChange: (String) -> Unit,
+    onSave: () -> Unit,
+    onTest: () -> Unit,
+    onDelete: () -> Unit,
+    allowTestWhenEmpty: Boolean = false
 ) {
     var keyVisible by remember { mutableStateOf(false) }
     val uriHandler = LocalUriHandler.current
+    val statusColor = when {
+        diagnosticConnected == false -> ErrorCrimson
+        diagnosticConnected == true || isSaved -> EmeraldSuccess
+        else -> AmberWarning
+    }
 
     Surface(
         color = DarkBlueCard,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, OutlineCyanGlow.copy(alpha = 0.65f))
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, OutlineCyanSubtle)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = TextWhite,
-                    fontWeight = FontWeight.Bold,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.weight(1f)
-                )
-                val badgeColor = when {
-                    diagnosticConnected == false -> ErrorCrimson
-                    isSavedOnDevice -> EmeraldSuccess
-                    else -> AmberWarning
-                }
-                Text(
-                    text = when {
-                        diagnosticConnected == true -> "Valid"
-                        diagnosticConnected == false -> "Invalid"
-                        isSavedOnDevice -> "Configured"
-                        else -> "Not Configured"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = badgeColor
-                )
-            }
-
-            Text(
-                text = helperNote,
-                style = MaterialTheme.typography.labelSmall,
-                color = SoftBlueText
-            )
-
-            if (getKeyUrl.isNotBlank()) {
-                OutlinedButton(
-                    onClick = { runCatching { uriHandler.openUri(getKeyUrl) } },
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.5f)),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag(getKeyTag.ifBlank { "${inputTag}_get_key_link" })
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                        contentDescription = null,
-                        tint = ElectricBlue,
-                        modifier = Modifier.size(16.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(statusColor)
                     )
-                    Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "$getKeyLabel (Key ရယူရန်)",
+                        text = title,
                         style = MaterialTheme.typography.labelMedium,
-                        color = ElectricBlue,
-                        fontWeight = FontWeight.SemiBold,
+                        color = TextWhite,
+                        fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+
+                if (getKeyUrl.isNotBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { runCatching { uriHandler.openUri(getKeyUrl) } }
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                            .testTag(getKeyTag),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = null,
+                            tint = NeonCyan,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "Get Key",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = NeonCyan,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
 
             OutlinedTextField(
                 value = value,
                 onValueChange = onValueChange,
-                label = { Text(label) },
+                placeholder = { Text("API Key ထည့်ပါ", style = MaterialTheme.typography.labelSmall, color = SoftBlueText) },
                 singleLine = true,
                 visualTransformation = if (keyVisible) VisualTransformation.None else PasswordVisualTransformation(),
                 trailingIcon = {
@@ -920,8 +855,9 @@ private fun PersonalApiKeyManagerCard(
                     ) {
                         Icon(
                             imageVector = if (keyVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                            contentDescription = if (keyVisible) "API Key ဖုံးကွယ်ရန်" else "API Key ကြည့်ရန်",
-                            tint = NeonCyan
+                            contentDescription = if (keyVisible) "ဖုံးကွယ်ရန်" else "ကြည့်ရန်",
+                            tint = NeonCyan,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 },
@@ -929,46 +865,33 @@ private fun PersonalApiKeyManagerCard(
                     focusedBorderColor = NeonCyan,
                     unfocusedBorderColor = OutlineCyanGlow,
                     focusedTextColor = TextWhite,
-                    unfocusedTextColor = TextWhite,
-                    focusedLabelColor = NeonCyan,
-                    unfocusedLabelColor = SoftBlueText
+                    unfocusedTextColor = TextWhite
                 ),
+                shape = RoundedCornerShape(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag(inputTag),
-                shape = RoundedCornerShape(12.dp)
+                    .testTag(inputTag)
             )
-
-            if (diagnosticMessage.isNotBlank()) {
-                Text(
-                    text = diagnosticMessage,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = when (diagnosticConnected) {
-                        true -> EmeraldSuccess
-                        false -> ErrorCrimson
-                        null -> SoftBlueText
-                    }
-                )
-            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Button(
-                    onClick = onSaveOrUpdate,
+                    onClick = onSave,
                     enabled = value.isNotBlank(),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    shape = RoundedCornerShape(8.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
                     modifier = Modifier
-                        .weight(1.2f)
+                        .weight(1f)
                         .height(48.dp)
                         .testTag(saveTag)
                 ) {
                     Text(
-                        text = if (isSavedOnDevice) "Update Key" else "Save Key",
-                        style = MaterialTheme.typography.labelMedium,
+                        text = if (isSaved) "Update" else "Save",
+                        style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -976,43 +899,29 @@ private fun PersonalApiKeyManagerCard(
                 OutlinedButton(
                     onClick = onTest,
                     enabled = allowTestWhenEmpty || value.isNotBlank(),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.7f)),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.65f)),
                     modifier = Modifier
-                        .weight(0.9f)
+                        .weight(0.8f)
                         .height(48.dp)
                         .testTag(testTagName)
                 ) {
-                    Text(
-                        text = "Test",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = NeonCyan
-                    )
+                    Text("Test", style = MaterialTheme.typography.labelSmall, color = NeonCyan)
                 }
 
-                OutlinedButton(
+                IconButton(
                     onClick = onDelete,
-                    enabled = isSavedOnDevice || value.isNotBlank(),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, ErrorCrimson.copy(alpha = 0.7f)),
+                    enabled = isSaved || value.isNotBlank(),
                     modifier = Modifier
-                        .weight(0.9f)
-                        .height(48.dp)
+                        .minimumInteractiveComponentSize()
                         .testTag(deleteTag)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = "API Key ဖျက်ရန်",
-                        tint = ErrorCrimson,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = "ဖျက်မည်",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = ErrorCrimson
+                        contentDescription = "ဖျက်မည်",
+                        tint = if (isSaved || value.isNotBlank()) ErrorCrimson else SoftBlueText.copy(alpha = 0.4f),
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
@@ -1041,20 +950,29 @@ private fun ProviderStatusRow(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier.weight(1f)
         ) {
             Icon(
                 imageVector = if (connected == false) Icons.Rounded.ErrorOutline else Icons.Rounded.CheckCircle,
                 contentDescription = null,
                 tint = iconColor,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(14.dp)
             )
-            Text(name, style = MaterialTheme.typography.labelMedium, color = TextWhite)
+            Text(
+                text = name,
+                style = MaterialTheme.typography.labelSmall,
+                color = TextWhite,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
         Text(
             text = status,
             style = MaterialTheme.typography.labelSmall,
-            color = iconColor
+            color = iconColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

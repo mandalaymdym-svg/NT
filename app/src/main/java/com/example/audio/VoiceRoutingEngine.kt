@@ -26,7 +26,8 @@ interface VoiceSynthesizerGateway {
         speakingSpeed: Float,
         huggingFaceToken: String,
         baseUrlOverride: String,
-        outputAudioFile: File
+        outputAudioFile: File,
+        voiceIdOverride: String = ""
     ): String
 }
 
@@ -164,16 +165,17 @@ class VoiceoverRouter(
             throw InvalidVoiceInputException("စာတန်းစာသား ဗလာဖြစ်နေသောကြောင့် အသံဖန်တီး၍မရပါ။")
         }
 
-        val speed = settings.speakingSpeed.coerceIn(0.75f, 1.35f)
+        val speed = settings.speakingSpeed.coerceIn(0.80f, 1.25f)
         val lang = LanguageAndVoiceRouter.detectLanguage(cleanText)
-        val preset = NaraVoicePreset.forGender(settings.voiceGender)
+        val preset = settings.naraVoicePreset
         val voiceId = gateway.synthesizeWithNaraMiniV1(
             text = cleanText,
-            gender = settings.voiceGender,
+            gender = preset.gender,
             speakingSpeed = speed,
             huggingFaceToken = huggingFaceToken,
             baseUrlOverride = baseUrlOverride,
-            outputAudioFile = outputAudioFile
+            outputAudioFile = outputAudioFile,
+            voiceIdOverride = preset.voiceId
         )
 
         return SynthesizedSegmentOutcome(

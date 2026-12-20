@@ -73,6 +73,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
@@ -133,7 +134,7 @@ fun LivePreviewStage(
     onUploadClick: () -> Unit,
     onBlurDragged: (Float, Float) -> Unit,
     onBlurResized: (Float, Float) -> Unit,
-    onWatermarkDragged: (Float, Float) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onWatermarkDragged: (Float, Float) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -202,8 +203,8 @@ fun LivePreviewStage(
                 // Sticky Video Viewport preserving Original Aspect Ratio (never stretched/cropped)
                 BoxWithConstraints(
                     modifier = Modifier
-                        .heightIn(min = 128.dp, max = 210.dp)
-                        .widthIn(min = 104.dp, max = 200.dp)
+                        .heightIn(min = 112.dp, max = 168.dp)
+                        .widthIn(min = 96.dp, max = 176.dp)
                         .aspectRatio(previewAspectRatio, matchHeightConstraintsFirst = previewAspectRatio < 1f)
                         .clip(RoundedCornerShape(14.dp))
                         .background(DeepNavy)
@@ -418,9 +419,51 @@ fun LivePreviewStage(
                             }
                         }
 
-                        // Text-only Watermark Preview (No Logo Image)
-                        val latestWmX by rememberUpdatedState(watermarkConfig.xFraction)
-                        val latestWmY by rememberUpdatedState(watermarkConfig.yFraction)
+                        // Helper mapping 9-grid enum to Compose Alignment inside the active video ratio container
+                        fun toBoxAlignment(pos: com.example.model.OverlayGridPosition): Alignment = when (pos) {
+                            com.example.model.OverlayGridPosition.TOP_LEFT -> Alignment.TopStart
+                            com.example.model.OverlayGridPosition.TOP_CENTER -> Alignment.TopCenter
+                            com.example.model.OverlayGridPosition.TOP_RIGHT -> Alignment.TopEnd
+                            com.example.model.OverlayGridPosition.MIDDLE_LEFT -> Alignment.CenterStart
+                            com.example.model.OverlayGridPosition.CENTER -> Alignment.Center
+                            com.example.model.OverlayGridPosition.MIDDLE_RIGHT -> Alignment.CenterEnd
+                            com.example.model.OverlayGridPosition.BOTTOM_LEFT -> Alignment.BottomStart
+                            com.example.model.OverlayGridPosition.BOTTOM_CENTER -> Alignment.BottomCenter
+                            com.example.model.OverlayGridPosition.BOTTOM_RIGHT -> Alignment.BottomEnd
+                        }
+
+                        val stageShortSideDp = minOf(maxWidth, maxHeight)
+
+                        // Circular Logo Watermark Preview (strictly fitted inside active Video Ratio)
+                        if (watermarkConfig.logoEnabled && watermarkConfig.logoImagePath.isNotBlank()) {
+                            val logoFile = remember(watermarkConfig.logoImagePath) { java.io.File(watermarkConfig.logoImagePath) }
+                            val logoDp = (stageShortSideDp * watermarkConfig.logoSizeFraction.coerceIn(0.06f, 0.24f)).coerceIn(18.dp, 64.dp)
+                            if (logoFile.exists()) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(toBoxAlignment(watermarkConfig.logoGridPosition))
+                                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                                        .size(logoDp)
+                                        .clip(CircleShape)
+                                        .border(
+                                            width = if (activeToolTab == StudioToolTab.WATERMARK) 1.5.dp else 0.8.dp,
+                                            color = if (activeToolTab == StudioToolTab.WATERMARK) NeonCyan else Color.White.copy(alpha = 0.72f),
+                                            shape = CircleShape
+                                        )
+                                        .testTag("preview_watermark_logo")
+                                ) {
+                                    coil.compose.AsyncImage(
+                                        model = logoFile,
+                                        contentDescription = "Watermark Logo",
+                                        contentScale = ContentScale.Crop,
+                                        alpha = watermarkConfig.logoOpacity.coerceIn(0.20f, 1.0f),
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
+                        }
+
+                        // Text Watermark Preview (9-grid positioned strictly inside active Video Ratio)
                         val wmWeight = when (watermarkConfig.fontWeight) {
                             WatermarkFontWeight.NORMAL -> FontWeight.Normal
                             WatermarkFontWeight.MEDIUM -> FontWeight.Medium
@@ -431,14 +474,8 @@ fun LivePreviewStage(
 
                         Box(
                             modifier = Modifier
-                                .offset {
-                                    IntOffset(
-                                        ((stageW * watermarkConfig.xFraction) - 36f).roundToInt()
-                                            .coerceIn(4, (stageW - 72f).roundToInt().coerceAtLeast(6)),
-                                        ((stageH * watermarkConfig.yFraction) - 10f).roundToInt()
-                                            .coerceIn(4, (stageH - 22f).roundToInt().coerceAtLeast(6))
-                                    )
-                                }
+                                .align(toBoxAlignment(watermarkConfig.textGridPosition))
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
                                 .then(
                                     if (activeToolTab == StudioToolTab.WATERMARK) {
                                         Modifier
@@ -446,20 +483,15 @@ fun LivePreviewStage(
                                             .padding(horizontal = 3.dp, vertical = 1.dp)
                                     } else Modifier
                                 )
-                                .pointerInput(stageW, stageH) {
-                                    detectDragGestures { change, dragAmount ->
-                                        change.consume()
-                                        val nextX = (latestWmX + dragAmount.x / stageW).coerceIn(0.08f, 0.92f)
-                                        val nextY = (latestWmY + dragAmount.y / stageH).coerceIn(0.05f, 0.95f)
-                                        onWatermarkDragged(nextX, nextY)
-                                    }
-                                }
+                                .testTag("preview_watermark_text")
                         ) {
                             if (watermarkConfig.outlineEnabled) {
                                 Text(
                                     text = wmDisplayText,
                                     fontSize = wmFontSp,
                                     fontWeight = wmWeight,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     style = TextStyle(
                                         fontFamily = MyanmarFont,
                                         color = Color.Black.copy(alpha = watermarkConfig.opacity * 0.8f),
@@ -471,6 +503,8 @@ fun LivePreviewStage(
                                 text = wmDisplayText,
                                 fontSize = wmFontSp,
                                 fontWeight = wmWeight,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 style = TextStyle(
                                     fontFamily = MyanmarFont,
                                     color = Color(watermarkConfig.textColorArgb).copy(alpha = watermarkConfig.opacity),
@@ -499,8 +533,10 @@ fun LivePreviewStage(
                                 )
                             }
                             val stageShortDp = minOf(maxWidth.value, maxHeight.value).coerceAtLeast(90f)
-                            val subScale = if (previewAspectRatio < 0.8f) stageShortDp / 360f else stageShortDp / 340f
-                            val subFontSize = (subtitleConfig.fontSizeSp * subScale * 1.15f).coerceIn(8.5f, 18f).sp
+                            val normalizedSize = ((subtitleConfig.fontSizeSp - 14f) / 22f).coerceIn(0f, 1f)
+                            val minPreviewSp = (stageShortDp * 0.055f).coerceIn(6.5f, 10f)
+                            val maxPreviewSp = (stageShortDp * 0.145f).coerceIn(15f, 24f)
+                            val subFontSize = (minPreviewSp + normalizedSize * (maxPreviewSp - minPreviewSp)).sp
                             val subFontFamily = resolveComposeSubtitleFont(subtitleConfig.fontFamily)
                             val subWeight = if (subtitleConfig.isBold) FontWeight.Bold else FontWeight.Normal
                             val subOutlineColor = Color(subtitleConfig.outlineColorArgb)
@@ -523,8 +559,8 @@ fun LivePreviewStage(
                             val subBoxW = maxWidth * adaptiveWidthFrac
                             val subOffsetX = ((maxWidth * subtitleConfig.horizontalPosition) - (subBoxW / 2f))
                                 .coerceIn(4.dp, (maxWidth - subBoxW - 4.dp).coerceAtLeast(4.dp))
-                            val subOffsetY = ((maxHeight * subtitleConfig.verticalPosition) - 18.dp)
-                                .coerceIn(8.dp, (maxHeight - 40.dp).coerceAtLeast(8.dp))
+                            val subOffsetY = ((maxHeight * subtitleConfig.verticalPosition) - (subFontSize.value * 1.4f).dp)
+                                .coerceIn(4.dp, (maxHeight - 24.dp).coerceAtLeast(4.dp))
 
                             Box(
                                 modifier = Modifier
@@ -537,7 +573,8 @@ fun LivePreviewStage(
                                                 .background(Color.Black.copy(alpha = subtitleConfig.backgroundOpacity.coerceIn(0f, 0.85f)))
                                                 .padding(horizontal = 6.dp, vertical = 3.dp)
                                         } else Modifier.padding(horizontal = 2.dp)
-                                    ),
+                                    )
+                                    .testTag("preview_subtitle_text"),
                                 contentAlignment = subBoxAlignment
                             ) {
                                 if (subOutlineColor.alpha > 0f) {
@@ -551,7 +588,7 @@ fun LivePreviewStage(
                                             lineHeight = (subFontSize.value * subtitleConfig.lineSpacingMultiplier).sp,
                                             color = subOutlineColor,
                                             drawStyle = Stroke(
-                                                width = (subtitleConfig.outlineThickness * 1.15f).coerceAtLeast(2.5f),
+                                                width = (subtitleConfig.outlineThickness * 0.45f).coerceIn(1.2f, 5.5f),
                                                 join = StrokeJoin.Round
                                             )
                                         )

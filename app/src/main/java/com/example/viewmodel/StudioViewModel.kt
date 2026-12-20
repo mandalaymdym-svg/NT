@@ -124,7 +124,7 @@ class StudioViewModel(
             }
         }
         viewModelScope.launch {
-            val savedName = settingsRepo.savedWatermarkFlow.first()
+            val savedWatermark = settingsRepo.savedWatermarkConfigFlow.first()
             val currentCfg = settingsRepo.apiSettingsFlow.first()
 
             _uiState.update { state ->
@@ -136,11 +136,7 @@ class StudioViewModel(
                             fontSizeSp = currentCfg.subtitleSizeSp,
                             verticalPosition = currentCfg.subtitleVerticalPosition
                         ),
-                        watermarkConfig = if (!savedName.isNullOrBlank()) {
-                            state.overlayConfig.watermarkConfig.copy(text = savedName)
-                        } else {
-                            state.overlayConfig.watermarkConfig.copy(text = APP_BRAND_NAME)
-                        },
+                        watermarkConfig = savedWatermark,
                         originalAudioMixLevel = 0.0f,
                         voiceVolumeLevel = currentCfg.voiceVolume,
                         aspectRatioOption = currentCfg.videoAspectRatio,
@@ -360,21 +356,29 @@ class StudioViewModel(
         }
     }
 
+    private var subtitlePersistJob: kotlinx.coroutines.Job? = null
+    private var watermarkPersistJob: kotlinx.coroutines.Job? = null
+
     fun updateSubtitleConfig(transform: (SubtitleConfig) -> SubtitleConfig) {
+        var latestSub: SubtitleConfig? = null
         _uiState.update { state ->
             val updated = transform(state.overlayConfig.subtitleConfig)
-            viewModelScope.launch {
-                val updatedSettings = apiSettings.value.copy(
-                    subtitleEnabled = updated.enabled,
-                    subtitleFont = updated.fontFamily,
-                    subtitleSizeSp = updated.fontSizeSp,
-                    subtitleVerticalPosition = updated.verticalPosition
-                )
-                settingsRepo.saveApiSettings(updatedSettings)
-            }
+            latestSub = updated
             state.copy(
                 overlayConfig = state.overlayConfig.copy(subtitleConfig = updated)
             )
+        }
+        val toPersist = latestSub ?: return
+        subtitlePersistJob?.cancel()
+        subtitlePersistJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            kotlinx.coroutines.delay(350L)
+            val updatedSettings = _apiSettings.value.copy(
+                subtitleEnabled = toPersist.enabled,
+                subtitleFont = toPersist.fontFamily,
+                subtitleSizeSp = toPersist.fontSizeSp,
+                subtitleVerticalPosition = toPersist.verticalPosition
+            )
+            settingsRepo.saveApiSettings(updatedSettings)
         }
     }
 
@@ -389,12 +393,55 @@ class StudioViewModel(
     }
 
     fun updateWatermarkConfig(transform: (WatermarkConfig) -> WatermarkConfig) {
+        var latestWm: WatermarkConfig? = null
         _uiState.update { state ->
             val updatedWm = transform(state.overlayConfig.watermarkConfig)
-            viewModelScope.launch {
-                settingsRepo.saveBrandingDefaults(updatedWm.text, 0.0f)
-            }
+            latestWm = updatedWm
             state.copy(overlayConfig = state.overlayConfig.copy(watermarkConfig = updatedWm))
+        }
+        val toPersist = latestWm ?: return
+        watermarkPersistJob?.cancel()
+        watermarkPersistJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            kotlinx.coroutines.delay(350L)
+            settingsRepo.saveWatermarkConfig(toPersist)
+        }
+    }
+
+    fun setWatermarkLogo(uri: Uri) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val dest = File(context.filesDir, "watermark_logo.png")
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    val decoded = android.graphics.BitmapFactory.decodeStream(input)
+                        ?: throw IllegalStateException("ပုံဖိုင် ဖတ်ရှု၍ မရပါ။")
+                    val size = minOf(decoded.width, decoded.height)
+                    val left = (decoded.width - size) / 2
+                    val top = (decoded.height - size) / 2
+                    val square = android.graphics.Bitmap.createBitmap(decoded, left, top, size, size)
+                    val target = minOf(size, 512)
+                    val scaled = if (size > target) {
+                        android.graphics.Bitmap.createScaledBitmap(square, target, target, true)
+                    } else square
+                    dest.outputStream().use { out ->
+                        scaled.compress(android.graphics.Bitmap.CompressFormat.PNG, 95, out)
+                    }
+                    if (scaled !== square && scaled !== decoded) scaled.recycle()
+                    if (square !== decoded) square.recycle()
+                    decoded.recycle()
+                } ?: throw IllegalStateException("ပုံဖိုင် ဖွင့်၍ မရပါ။")
+                dest.absolutePath
+            }.onSuccess { path ->
+                updateWatermarkConfig { it.copy(logoImagePath = path, logoEnabled = true) }
+            }.onFailure { err ->
+                _uiState.update { it.copy(userNotice = "Logo ထည့်သွင်း၍ မရပါ - ${err.message}") }
+            }
+        }
+    }
+
+    fun clearWatermarkLogo() {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { File(context.filesDir, "watermark_logo.png").delete() }
+            updateWatermarkConfig { it.copy(logoImagePath = "", logoEnabled = false) }
         }
     }
 
@@ -880,7 +927,7 @@ class StudioViewModel(
                 ) {
                     voicedSegments.addAll(translatedSegments)
                 } else {
-                    val voicePreset = NaraVoicePreset.forGender(settings.voiceGender)
+                    val voicePreset = settings.naraVoicePreset
                     markStep(
                         currentStep,
                         PipelineStepStatus.IN_PROGRESS,
@@ -1003,7 +1050,7 @@ class StudioViewModel(
                     outputDurationMs = measuredMasterMs.coerceAtLeast(meta.durationMs),
                     isValidated = false,
                     validationSummary = "",
-                    voiceoverSummary = "Nara Mini v1 (${NaraVoicePreset.forGender(settings.voiceGender).displayName})"
+                    voiceoverSummary = "Nara Mini v1 (${settings.naraVoicePreset.displayName})"
                 )
                 lastPersistedJob = jobEntity
                 jobRepo.saveJob(jobEntity)
@@ -1201,7 +1248,7 @@ class StudioViewModel(
                     overlaySnap.qualityOption
                 )
 
-                val timelinePlan = DialogueTimelineCompactor.buildPlan(meta.durationMs, subtitleCues)
+                val timelinePlan = DialogueTimelineCompactor.buildSnappyPlan(meta.durationMs, subtitleCues)
                 val renderCues = if (timelinePlan.isCompacted) timelinePlan.remappedCues else subtitleCues
 
                 withTimeout(15 * 60 * 1000L) {
@@ -1251,7 +1298,14 @@ class StudioViewModel(
                 )
 
                 val skipNote = if (timelinePlan.isCompacted) {
-                    " • အသံမပါသည့် ${String.format(Locale.US, "%.1f", timelinePlan.skippedDurationMs / 1000.0)}s ကျော်ချပြီး"
+                    val skippedPart = if (timelinePlan.skippedDurationMs > 0L) {
+                        "အသံမပါသည့် ${String.format(Locale.US, "%.1f", timelinePlan.skippedDurationMs / 1000.0)}s ကျော်ချ"
+                    } else ""
+                    val speedPart = if (timelinePlan.playbackSpeedFactor > 1.01f) {
+                        "${String.format(Locale.US, "%.2fx", timelinePlan.playbackSpeedFactor)} အမြန်"
+                    } else ""
+                    val joined = listOf(skippedPart, speedPart).filter { it.isNotBlank() }.joinToString(" • ")
+                    if (joined.isNotBlank()) " • $joined" else ""
                 } else ""
                 val validationMsg = "Validation Passed • ${verified.width}×${verified.height} ${verified.codecSummary} • ${overlaySnap.subtitleConfig.fontFamily.label} Subtitle • မူရင်းအသံ 0%$skipNote"
                 val conflictCount = segments.count { it.hasTimingConflict }
@@ -1485,7 +1539,7 @@ internal suspend fun synthesizeSegmentsConcurrently(
                 }
 
                 var providerUsed = seg.providerUsed.ifBlank { "Nara Mini v1 ($NARA_MINI_MODEL_ID)" }
-                var voiceIdUsed = seg.voiceIdUsed.ifBlank { NaraVoicePreset.forGender(settings.voiceGender).voiceId }
+                var voiceIdUsed = seg.voiceIdUsed.ifBlank { settings.naraVoicePreset.voiceId }
                 var detectedLanguage = seg.detectedLanguage
                 var measuredMs = existingMs
 

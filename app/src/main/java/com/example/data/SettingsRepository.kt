@@ -13,12 +13,15 @@ import com.example.model.APP_BRAND_NAME
 import com.example.model.ApiKeyField
 import com.example.model.ApiSettings
 import com.example.model.LlmEngine
+import com.example.model.NaraVoicePreset
+import com.example.model.OverlayGridPosition
 import com.example.model.SttEngine
 import com.example.model.SubtitleFontFamily
 import com.example.model.VideoAspectRatioOption
 import com.example.model.VideoQualityOption
 import com.example.model.VoiceEngine
 import com.example.model.VoiceGender
+import com.example.model.WatermarkConfig
 import com.example.network.RecapApiClient
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -61,6 +64,7 @@ class SettingsRepository(
     private val keyAssemblyEnc = scopedStringKey("assembly_key_enc")
     private val keyHfTokenEnc = scopedStringKey("hf_token_enc")
     private val keyLlmEngine = scopedStringKey("llm_engine")
+    private val keyNaraVoicePreset = scopedStringKey("nara_voice_preset")
     private val keyVoiceGender = scopedStringKey("voice_gender")
     private val keySpeakingSpeed = scopedFloatKey("speaking_speed")
     private val keyVoiceVolume = scopedFloatKey("voice_volume")
@@ -71,12 +75,20 @@ class SettingsRepository(
     private val keyVideoAspectRatio = scopedStringKey("video_aspect_ratio")
     private val keyVideoQuality = scopedStringKey("video_quality")
     private val keyWatermarkName = scopedStringKey("watermark_name")
+    private val keyWatermarkTextGrid = scopedStringKey("watermark_text_grid")
+    private val keyWatermarkLogoPath = scopedStringKey("watermark_logo_path")
+    private val keyWatermarkLogoEnabled = scopedBoolKey("watermark_logo_enabled")
+    private val keyWatermarkLogoSize = scopedFloatKey("watermark_logo_size")
+    private val keyWatermarkLogoOpacity = scopedFloatKey("watermark_logo_opacity")
+    private val keyWatermarkLogoGrid = scopedStringKey("watermark_logo_grid")
     private val keyOriginalAudioMix = scopedFloatKey("original_audio_mix")
 
     // Per-device + per-UID user credentials ONLY — zero developer or shared API keys are ever read or embedded.
     val apiSettingsFlow: Flow<ApiSettings> = context.studioDataStore.data.map { prefs ->
         val gender = prefs[keyVoiceGender]?.let { runCatching { VoiceGender.valueOf(it) }.getOrNull() }
             ?: VoiceGender.FEMALE
+        val naraVoice = prefs[keyNaraVoicePreset]?.let { NaraVoicePreset.fromVoiceId(it) }
+            ?: NaraVoicePreset.forGender(gender)
         val subFont = prefs[keySubtitleFont]?.let { runCatching { SubtitleFontFamily.valueOf(it) }.getOrNull() }
             ?: SubtitleFontFamily.ZAWGYI_ONE
         val aspect = prefs[keyVideoAspectRatio]?.let { runCatching { VideoAspectRatioOption.valueOf(it) }.getOrNull() }
@@ -107,8 +119,9 @@ class SettingsRepository(
             sttEngine = SttEngine.ASSEMBLY_AI,
             llmEngine = savedLlm,
             voiceEngine = VoiceEngine.NARA_MINI_V1,
-            voiceGender = gender,
-            speakingSpeed = (prefs[keySpeakingSpeed] ?: 1.0f).coerceIn(0.75f, 1.35f),
+            naraVoicePreset = naraVoice,
+            voiceGender = naraVoice.gender,
+            speakingSpeed = (prefs[keySpeakingSpeed] ?: 1.15f).coerceIn(0.80f, 1.25f),
             voiceVolume = (prefs[keyVoiceVolume] ?: 1.0f).coerceIn(0f, 1f),
             subtitleEnabled = prefs[keySubtitleEnabled] ?: true,
             subtitleFont = subFont,
@@ -120,6 +133,22 @@ class SettingsRepository(
     }
 
     val savedWatermarkFlow: Flow<String?> = context.studioDataStore.data.map { it[keyWatermarkName] }
+    val savedWatermarkConfigFlow: Flow<WatermarkConfig> = context.studioDataStore.data.map { prefs ->
+        val textGrid = OverlayGridPosition.fromName(prefs[keyWatermarkTextGrid], OverlayGridPosition.TOP_RIGHT)
+        val logoGrid = OverlayGridPosition.fromName(prefs[keyWatermarkLogoGrid], OverlayGridPosition.TOP_LEFT)
+        val logoPath = prefs[keyWatermarkLogoPath].orEmpty()
+        WatermarkConfig(
+            text = prefs[keyWatermarkName]?.takeIf { it.isNotBlank() } ?: APP_BRAND_NAME,
+            textGridPosition = textGrid,
+            xFraction = textGrid.xFraction,
+            yFraction = textGrid.yFraction,
+            logoImagePath = logoPath,
+            logoEnabled = (prefs[keyWatermarkLogoEnabled] ?: false) && logoPath.isNotBlank(),
+            logoSizeFraction = (prefs[keyWatermarkLogoSize] ?: 0.12f).coerceIn(0.06f, 0.24f),
+            logoOpacity = (prefs[keyWatermarkLogoOpacity] ?: 0.92f).coerceIn(0.20f, 1.0f),
+            logoGridPosition = logoGrid
+        )
+    }
     val savedAudioMixFlow: Flow<Float?> = context.studioDataStore.data.map { it[keyOriginalAudioMix] }
 
     /**
@@ -151,8 +180,9 @@ class SettingsRepository(
             writeOrRemoveEncryptedKey(prefs, keyAssemblyEnc, settings.assemblyKey)
             writeOrRemoveEncryptedKey(prefs, keyHfTokenEnc, settings.huggingFaceToken)
             prefs[keyLlmEngine] = settings.llmEngine.name
-            prefs[keyVoiceGender] = settings.voiceGender.name
-            prefs[keySpeakingSpeed] = settings.speakingSpeed.coerceIn(0.75f, 1.35f)
+            prefs[keyNaraVoicePreset] = settings.naraVoicePreset.voiceId
+            prefs[keyVoiceGender] = settings.naraVoicePreset.gender.name
+            prefs[keySpeakingSpeed] = settings.speakingSpeed.coerceIn(0.80f, 1.25f)
             prefs[keyVoiceVolume] = settings.voiceVolume.coerceIn(0f, 1f)
             prefs[keySubtitleEnabled] = settings.subtitleEnabled
             prefs[keySubtitleFont] = settings.subtitleFont.name
@@ -244,6 +274,23 @@ class SettingsRepository(
             if (audioMix != null) {
                 prefs[keyOriginalAudioMix] = audioMix.coerceIn(0f, 0.5f)
             }
+        }
+    }
+
+    suspend fun saveWatermarkConfig(config: WatermarkConfig) {
+        context.studioDataStore.edit { prefs ->
+            prefs[keyWatermarkName] = config.text.ifBlank { APP_BRAND_NAME }
+            prefs[keyWatermarkTextGrid] = config.textGridPosition.name
+            if (config.logoImagePath.isBlank()) {
+                prefs.remove(keyWatermarkLogoPath)
+                prefs[keyWatermarkLogoEnabled] = false
+            } else {
+                prefs[keyWatermarkLogoPath] = config.logoImagePath
+                prefs[keyWatermarkLogoEnabled] = config.logoEnabled
+            }
+            prefs[keyWatermarkLogoSize] = config.logoSizeFraction.coerceIn(0.06f, 0.24f)
+            prefs[keyWatermarkLogoOpacity] = config.logoOpacity.coerceIn(0.20f, 1.0f)
+            prefs[keyWatermarkLogoGrid] = config.logoGridPosition.name
         }
     }
 }

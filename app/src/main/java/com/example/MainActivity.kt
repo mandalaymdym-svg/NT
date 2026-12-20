@@ -196,6 +196,8 @@ private fun StudioShell() {
                     onUpdateBlur = studioViewModel::updateBlurConfig,
                     onUpdateVideoOutput = studioViewModel::updateVideoOutputOptions,
                     onUpdateWatermark = studioViewModel::updateWatermarkConfig,
+                    onLogoPicked = studioViewModel::setWatermarkLogo,
+                    onClearLogo = studioViewModel::clearWatermarkLogo,
                     onUpdateOriginalAudioMix = studioViewModel::updateOriginalAudioMix,
                     onOpenSettings = { navigateToTab(AppTab.SETTINGS) },
                     onResumeActiveJob = { navigateToTab(AppTab.PROCESSING) },

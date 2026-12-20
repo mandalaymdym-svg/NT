@@ -33,15 +33,52 @@ enum class NaraVoicePreset(
     val displayName: String,
     val gender: VoiceGender
 ) {
-    SHOON("shoon", "Shoon (အမျိုးသမီး)", VoiceGender.FEMALE),
-    THAZIN("thazin", "Thazin (အမျိုးသမီး)", VoiceGender.FEMALE),
-    KO_BANYAR("ko-banyar", "Ko Banyar (အမျိုးသား)", VoiceGender.MALE),
-    HTET_MYAT("htet-myat", "Htet Myat (အမျိုးသား)", VoiceGender.MALE);
+    SHOON("shoon", "Shoon", VoiceGender.FEMALE),
+    THAZIN("thazin", "Thazin", VoiceGender.FEMALE),
+    KO_BANYAR("ko-banyar", "Ko Banyar", VoiceGender.MALE),
+    HTET_MYAT("htet-myat", "Htet Myat", VoiceGender.MALE);
 
     companion object {
         fun forGender(gender: VoiceGender): NaraVoicePreset = when (gender) {
             VoiceGender.FEMALE -> SHOON
             VoiceGender.MALE -> KO_BANYAR
+        }
+
+        fun fromVoiceId(voiceId: String?): NaraVoicePreset {
+            val trimmed = voiceId?.trim().orEmpty()
+            return entries.firstOrNull { it.voiceId.equals(trimmed, ignoreCase = true) || it.name.equals(trimmed, ignoreCase = true) }
+                ?: SHOON
+        }
+    }
+}
+
+enum class OverlayGridPosition(
+    val xFraction: Float,
+    val yFraction: Float,
+    val arrowLabel: String,
+    val label: String
+) {
+    TOP_LEFT(0.14f, 0.09f, "↖", "ဘယ်အပေါ်"),
+    TOP_CENTER(0.50f, 0.09f, "↑", "အလယ်အပေါ်"),
+    TOP_RIGHT(0.86f, 0.09f, "↗", "ညာအပေါ်"),
+    MIDDLE_LEFT(0.14f, 0.50f, "←", "ဘယ်အလယ်"),
+    CENTER(0.50f, 0.50f, "●", "ဗဟို"),
+    MIDDLE_RIGHT(0.86f, 0.50f, "→", "ညာအလယ်"),
+    BOTTOM_LEFT(0.14f, 0.89f, "↙", "ဘယ်အောက်"),
+    BOTTOM_CENTER(0.50f, 0.89f, "↓", "အလယ်အောက်"),
+    BOTTOM_RIGHT(0.86f, 0.89f, "↘", "ညာအောက်");
+
+    companion object {
+        fun fromName(name: String?, default: OverlayGridPosition): OverlayGridPosition {
+            return entries.firstOrNull { it.name == name } ?: default
+        }
+
+        fun nearestTo(x: Float, y: Float): OverlayGridPosition {
+            return entries.minByOrNull { pos ->
+                val dx = pos.xFraction - x
+                val dy = pos.yFraction - y
+                dx * dx + dy * dy
+            } ?: TOP_RIGHT
         }
     }
 }
@@ -117,8 +154,9 @@ data class ApiSettings(
     val sttEngine: SttEngine = SttEngine.ASSEMBLY_AI,
     val llmEngine: LlmEngine = LlmEngine.GEMINI_FREE,
     val voiceEngine: VoiceEngine = VoiceEngine.NARA_MINI_V1,
+    val naraVoicePreset: NaraVoicePreset = NaraVoicePreset.SHOON,
     val voiceGender: VoiceGender = VoiceGender.FEMALE,
-    val speakingSpeed: Float = 1.0f,
+    val speakingSpeed: Float = 1.15f,
     val voiceVolume: Float = 1.0f,
     val subtitleEnabled: Boolean = true,
     val subtitleFont: SubtitleFontFamily = SubtitleFontFamily.ZAWGYI_ONE,
@@ -177,13 +215,19 @@ data class BlurOverlayConfig(
 data class WatermarkConfig(
     val text: String = APP_BRAND_NAME,
     val textColorArgb: Int = 0xFFFFFFFF.toInt(),
-    val xFraction: Float = 0.76f,
-    val yFraction: Float = 0.10f,
+    val xFraction: Float = OverlayGridPosition.TOP_RIGHT.xFraction,
+    val yFraction: Float = OverlayGridPosition.TOP_RIGHT.yFraction,
+    val textGridPosition: OverlayGridPosition = OverlayGridPosition.TOP_RIGHT,
     val fontSizeSp: Float = 15f,
     val opacity: Float = 0.85f,
     val fontWeight: WatermarkFontWeight = WatermarkFontWeight.BOLD,
     val outlineEnabled: Boolean = true,
-    val shadowEnabled: Boolean = true
+    val shadowEnabled: Boolean = true,
+    val logoImagePath: String = "",
+    val logoEnabled: Boolean = false,
+    val logoSizeFraction: Float = 0.12f,
+    val logoOpacity: Float = 0.92f,
+    val logoGridPosition: OverlayGridPosition = OverlayGridPosition.TOP_LEFT
 )
 
 data class StudioOverlayConfig(
