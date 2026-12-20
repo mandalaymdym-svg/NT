@@ -29,11 +29,11 @@ jobs:
             exit 1
           fi
 
-      - name: Setup JDK 17
+      - name: Setup JDK 21
         uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
@@ -41,7 +41,13 @@ jobs:
       - name: Install Android SDK Packages
         run: |
           yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platforms;android-36" "platforms;android-36.1" "build-tools;36.0.0"
+          sdkmanager --install "platform-tools" "platforms;android-36" "platforms;android-36.1" "build-tools;36.0.0"
+          echo "Installed platforms:"
+          ls -1 "${ANDROID_HOME}/platforms"
+          if [ ! -d "${ANDROID_HOME}/platforms/android-36.1" ]; then
+            echo "::error::Android SDK Platform 36.1 (platforms;android-36.1) failed to install."
+            exit 1
+          fi
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -63,7 +69,40 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           VERSION_CODE: ${{ github.run_number }}
           VERSION_NAME: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('1.0.{0}', github.run_number) }}
-        run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
+        run: |
+          set -o pipefail
+          if [ ! -f .env.example ]; then
+            touch .env.example
+            echo "::warning::Created empty .env.example because it was missing from the repository."
+          fi
+          rm -f gradle-build.log
+          if ./gradlew :app:assembleRelease \
+              --no-daemon \
+              --no-configuration-cache \
+              --console=plain \
+              -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" \
+              2>&1 | tee gradle-build.log; then
+            echo "Release APK build succeeded."
+          else
+            EXIT_CODE=$?
+            ERROR_SUMMARY=$(awk '
+              /^FAILURE:/ || /^\* What went wrong:/ || /^e: / || /^> / || /^Caused by:/ { show=1 }
+              /^\* Try:/ { show=0 }
+              show { print }
+            ' gradle-build.log | head -n 40)
+            if [ -z "$ERROR_SUMMARY" ]; then
+              ERROR_SUMMARY=$(tail -n 30 gradle-build.log)
+            fi
+            {
+              echo "### Build Signed Release APK Failed"
+              echo '```text'
+              echo "$ERROR_SUMMARY"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            SINGLE_LINE=$(echo "$ERROR_SUMMARY" | head -n 12 | tr '\n' ' ' | sed 's/  */ /g')
+            echo "::error title=Gradle Release Build Error::${SINGLE_LINE}"
+            exit "$EXIT_CODE"
+          fi
 
       - name: Verify Release APK Signature
         run: |
