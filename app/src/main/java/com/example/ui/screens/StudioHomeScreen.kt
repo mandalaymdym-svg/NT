@@ -33,12 +33,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.BrandingWatermark
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.Button
@@ -55,8 +57,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -71,6 +71,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -104,6 +105,7 @@ import com.example.viewmodel.StudioUiState
 import com.example.viewmodel.formatMs
 import java.io.File
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun StudioHomeScreen(
@@ -287,10 +289,10 @@ fun StudioHomeScreen(
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                // Ultra-compact 4-across single row (or 2x2 tight) tool selector
+                // Comfortable 4-across tool tabs
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     StudioToolTabPill(
                         title = "စာတန်း",
@@ -363,7 +365,9 @@ fun StudioHomeScreen(
                     }
                 }
 
-                // Slim original audio indicator
+                // Slim Original Audio Status indicator
+                @Suppress("UNUSED_EXPRESSION")
+                onUpdateOriginalAudioMix
                 Surface(
                     color = DarkBlueSurface,
                     shape = RoundedCornerShape(10.dp),
@@ -373,37 +377,15 @@ fun StudioHomeScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.AutoMirrored.Rounded.VolumeDown, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(15.dp))
-                            Text(
-                                text = "မူရင်းအသံ ဖယ်ရှား (0%)",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextWhite,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Slider(
-                            value = 0f,
-                            onValueChange = onUpdateOriginalAudioMix,
-                            valueRange = 0f..0.5f,
-                            enabled = false,
-                            modifier = Modifier
-                                .width(100.dp)
-                                .height(20.dp)
-                                .testTag("original_audio_mix_slider"),
-                            colors = SliderDefaults.colors(
-                                thumbColor = NeonCyan,
-                                activeTrackColor = ElectricBlue
-                            )
+                        Icon(Icons.AutoMirrored.Rounded.VolumeDown, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(16.dp))
+                        Text(
+                            text = "မူရင်းအသံ ဖယ်ရှားထားသည် (0% • မြန်မာအသံ သီးသန့်)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SoftBlueText
                         )
                     }
                 }
@@ -422,8 +404,8 @@ private fun StudioToolTabPill(
 ) {
     Surface(
         onClick = onClick,
-        modifier = modifier.height(48.dp),
-        shape = RoundedCornerShape(10.dp),
+        modifier = modifier.height(50.dp),
+        shape = RoundedCornerShape(11.dp),
         color = if (selected) ElectricBlueContainer else DarkBlueCard,
         border = BorderStroke(
             width = if (selected) 1.5.dp else 1.dp,
@@ -433,7 +415,7 @@ private fun StudioToolTabPill(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 4.dp, vertical = 3.dp),
+                .padding(horizontal = 4.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -441,11 +423,11 @@ private fun StudioToolTabPill(
                 imageVector = icon,
                 contentDescription = title,
                 tint = if (selected) NeonCyan else SoftBlueText,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(17.dp)
             )
             Text(
                 text = title,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 color = if (selected) NeonCyan else TextWhite,
                 maxLines = 1,
@@ -477,20 +459,19 @@ private fun SubtitleControlsPanel(
         0x00000000
     )
 
-    // ALL Subtitle controls visible immediately — ZERO hidden/collapsible toggles
     Column(
-        modifier = Modifier.padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+        modifier = Modifier.padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Row 1: Title + Enable + Bold + Shadow pills all on one tight line
+        // Row 1: Title + Enable / Bold / Shadow pills
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "စာတန်း",
-                style = MaterialTheme.typography.labelMedium,
+                text = "စာတန်းပုံစံ",
+                style = MaterialTheme.typography.labelLarge,
                 color = NeonCyan,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f)
@@ -500,11 +481,8 @@ private fun SubtitleControlsPanel(
             MiniToggleChip("Shadow", config.shadowEnabled) { s -> onUpdate { it.copy(shadowEnabled = s) } }
         }
 
-        // Row 2: All Fonts + Alignment chips packed tightly
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalArrangement = Arrangement.spacedBy(0.dp)
-        ) {
+        // Row 2: Fonts + Alignments
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             SubtitleFontFamily.entries.forEach { ff ->
                 val shortLabel = when (ff) {
                     SubtitleFontFamily.ZAWGYI_ONE -> "Zawgyi"
@@ -522,13 +500,13 @@ private fun SubtitleControlsPanel(
             }
         }
 
-        // Row 3: Text & Outline color swatches visible together
+        // Row 3: Text & Outline colors
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Text("စာ", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = SoftBlueText)
+            Text("စာ", style = MaterialTheme.typography.labelSmall, color = SoftBlueText)
             FlowRow(modifier = Modifier.weight(1f)) {
                 textColors.forEach { argb ->
                     ColorSwatchCircle(
@@ -544,7 +522,7 @@ private fun SubtitleControlsPanel(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Text("ဘောင်", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = SoftBlueText)
+            Text("ဘောင်", style = MaterialTheme.typography.labelSmall, color = SoftBlueText)
             FlowRow(modifier = Modifier.weight(1f)) {
                 outlineColors.forEach { argb ->
                     ColorSwatchCircle(
@@ -556,70 +534,62 @@ private fun SubtitleControlsPanel(
             }
         }
 
-        // Row 4: 3-column compact sliders (Position Y, Size, Position X)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            CompactSlider(
-                label = "Y ${(config.verticalPosition * 100).toInt()}%",
-                value = config.verticalPosition,
-                range = 0.08f..0.92f,
-                onValueChange = { pos -> onUpdate { it.copy(verticalPosition = pos) } },
-                tag = "subtitle_vertical_slider",
-                modifier = Modifier.weight(1f)
-            )
-            CompactSlider(
-                label = "အရွယ် ${config.fontSizeSp.toInt()}",
-                value = config.fontSizeSp,
-                range = 14f..36f,
-                onValueChange = { sz -> onUpdate { it.copy(fontSizeSp = sz) } },
+        // Rows 4-7: Clean Easy-Tap Steppers (Replacing tiny sliders!)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            CompactStepper(
+                label = "အရွယ်",
+                valueText = "${config.fontSizeSp.roundToInt()}sp",
+                onMinus = { onUpdate { it.copy(fontSizeSp = (it.fontSizeSp - 2f).coerceIn(14f, 36f)) } },
+                onPlus = { onUpdate { it.copy(fontSizeSp = (it.fontSizeSp + 2f).coerceIn(14f, 36f)) } },
                 tag = "subtitle_size_slider",
                 modifier = Modifier.weight(1f)
             )
-            CompactSlider(
-                label = "X ${(config.horizontalPosition * 100).toInt()}%",
-                value = config.horizontalPosition,
-                range = 0.20f..0.80f,
-                onValueChange = { pos -> onUpdate { it.copy(horizontalPosition = pos) } },
+            CompactStepper(
+                label = "အပေါ်/အောက်",
+                valueText = "${(config.verticalPosition * 100).roundToInt()}%",
+                onMinus = { onUpdate { it.copy(verticalPosition = (it.verticalPosition - 0.04f).coerceIn(0.08f, 0.92f)) } },
+                onPlus = { onUpdate { it.copy(verticalPosition = (it.verticalPosition + 0.04f).coerceIn(0.08f, 0.92f)) } },
+                tag = "subtitle_vertical_slider",
                 modifier = Modifier.weight(1f)
             )
         }
-
-        // Row 5: 3-column compact sliders (Outline, BG opacity, Line spacing)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            CompactSlider(
-                label = "ဘောင် ${config.outlineThickness.toInt()}px",
-                value = config.outlineThickness,
-                range = 1f..12f,
-                onValueChange = { th -> onUpdate { it.copy(outlineThickness = th) } },
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            CompactStepper(
+                label = "ဘယ်/ညာ",
+                valueText = "${(config.horizontalPosition * 100).roundToInt()}%",
+                onMinus = { onUpdate { it.copy(horizontalPosition = (it.horizontalPosition - 0.05f).coerceIn(0.20f, 0.80f)) } },
+                onPlus = { onUpdate { it.copy(horizontalPosition = (it.horizontalPosition + 0.05f).coerceIn(0.20f, 0.80f)) } },
                 modifier = Modifier.weight(1f)
             )
-            CompactSlider(
-                label = "နောက်ခံ ${(config.backgroundOpacity * 100).toInt()}%",
-                value = config.backgroundOpacity,
-                range = 0f..0.85f,
-                onValueChange = { op -> onUpdate { it.copy(backgroundOpacity = op) } },
-                modifier = Modifier.weight(1f)
-            )
-            CompactSlider(
-                label = "ကြား ${String.format(Locale.US, "%.1fx", config.lineSpacingMultiplier)}",
-                value = config.lineSpacingMultiplier,
-                range = 1.0f..1.6f,
-                onValueChange = { ls -> onUpdate { it.copy(lineSpacingMultiplier = ls) } },
+            CompactStepper(
+                label = "ဘောင်အထူ",
+                valueText = "${config.outlineThickness.roundToInt()}px",
+                onMinus = { onUpdate { it.copy(outlineThickness = (it.outlineThickness - 1f).coerceIn(1f, 12f)) } },
+                onPlus = { onUpdate { it.copy(outlineThickness = (it.outlineThickness + 1f).coerceIn(1f, 12f)) } },
                 modifier = Modifier.weight(1f)
             )
         }
-
-        // Row 6: Max width inline
-        CompactSlider(
-            label = "စာကြောင်းအကျယ်ဆုံး ${(config.maxWidthFraction * 100).toInt()}%",
-            value = config.maxWidthFraction,
-            range = 0.50f..0.94f,
-            onValueChange = { mw -> onUpdate { it.copy(maxWidthFraction = mw) } }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            CompactStepper(
+                label = "နောက်ခံ",
+                valueText = "${(config.backgroundOpacity * 100).roundToInt()}%",
+                onMinus = { onUpdate { it.copy(backgroundOpacity = (it.backgroundOpacity - 0.10f).coerceIn(0f, 0.85f)) } },
+                onPlus = { onUpdate { it.copy(backgroundOpacity = (it.backgroundOpacity + 0.10f).coerceIn(0f, 0.85f)) } },
+                modifier = Modifier.weight(1f)
+            )
+            CompactStepper(
+                label = "အကွာအဝေး",
+                valueText = String.format(Locale.US, "%.1fx", config.lineSpacingMultiplier),
+                onMinus = { onUpdate { it.copy(lineSpacingMultiplier = (it.lineSpacingMultiplier - 0.1f).coerceIn(1.0f, 1.6f)) } },
+                onPlus = { onUpdate { it.copy(lineSpacingMultiplier = (it.lineSpacingMultiplier + 0.1f).coerceIn(1.0f, 1.6f)) } },
+                modifier = Modifier.weight(1f)
+            )
+        }
+        CompactStepper(
+            label = "စာကြောင်းအကျယ်ဆုံး",
+            valueText = "${(config.maxWidthFraction * 100).roundToInt()}%",
+            onMinus = { onUpdate { it.copy(maxWidthFraction = (it.maxWidthFraction - 0.05f).coerceIn(0.50f, 0.94f)) } },
+            onPlus = { onUpdate { it.copy(maxWidthFraction = (it.maxWidthFraction + 0.05f).coerceIn(0.50f, 0.94f)) } }
         )
     }
 }
@@ -629,10 +599,9 @@ private fun BlurControlsPanel(
     config: BlurOverlayConfig,
     onUpdate: ((BlurOverlayConfig) -> BlurOverlayConfig) -> Unit
 ) {
-    // ALL Blur controls visible immediately — ZERO hidden/collapsible toggles
     Column(
-        modifier = Modifier.padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        modifier = Modifier.padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -640,13 +609,10 @@ private fun BlurControlsPanel(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "မူရင်းစာတန်း Blur (Preview ပေါ်ဆွဲရွှေ့နိုင်)",
-                style = MaterialTheme.typography.labelMedium,
+                text = "မူရင်းစာတန်း Blur",
+                style = MaterialTheme.typography.labelLarge,
                 color = NeonCyan,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
+                fontWeight = FontWeight.Bold
             )
             MiniToggleChip(
                 label = if (config.enabled) "ဖွင့်ထား" else "ပိတ်ထား",
@@ -655,84 +621,96 @@ private fun BlurControlsPanel(
             )
         }
 
-        // Row 1: 3 columns (Y, X, Opacity)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            CompactSlider(
-                label = "Y ${(config.centerY * 100).toInt()}%",
-                value = config.centerY,
-                range = 0.08f..0.94f,
-                onValueChange = { y ->
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            CompactStepper(
+                label = "အပေါ်/အောက်",
+                valueText = "${(config.centerY * 100).roundToInt()}%",
+                onMinus = {
                     val halfH = config.heightFraction / 2f
-                    onUpdate { it.copy(centerY = y.coerceIn(halfH, 1f - halfH)) }
+                    onUpdate { it.copy(centerY = (it.centerY - 0.04f).coerceIn(halfH, 1f - halfH)) }
+                },
+                onPlus = {
+                    val halfH = config.heightFraction / 2f
+                    onUpdate { it.copy(centerY = (it.centerY + 0.04f).coerceIn(halfH, 1f - halfH)) }
                 },
                 tag = "blur_vertical_slider",
                 modifier = Modifier.weight(1f)
             )
-            CompactSlider(
-                label = "X ${(config.centerX * 100).toInt()}%",
-                value = config.centerX,
-                range = 0.12f..0.88f,
-                onValueChange = { x ->
+            CompactStepper(
+                label = "ဘယ်/ညာ",
+                valueText = "${(config.centerX * 100).roundToInt()}%",
+                onMinus = {
                     val halfW = config.widthFraction / 2f
-                    onUpdate { it.copy(centerX = x.coerceIn(halfW, 1f - halfW)) }
+                    onUpdate { it.copy(centerX = (it.centerX - 0.05f).coerceIn(halfW, 1f - halfW)) }
+                },
+                onPlus = {
+                    val halfW = config.widthFraction / 2f
+                    onUpdate { it.copy(centerX = (it.centerX + 0.05f).coerceIn(halfW, 1f - halfW)) }
                 },
                 modifier = Modifier.weight(1f)
             )
-            CompactSlider(
-                label = "အမှောင် ${(config.opacity * 100).toInt()}%",
-                value = config.opacity,
-                range = 0.10f..0.95f,
-                onValueChange = { op -> onUpdate { it.copy(opacity = op) } },
-                tag = "blur_opacity_slider",
-                modifier = Modifier.weight(1f)
-            )
         }
-
-        // Row 2: 4 columns (Width, Height, Frost, Corner)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            CompactSlider(
-                label = "ကျယ် ${(config.widthFraction * 100).toInt()}%",
-                value = config.widthFraction,
-                range = 0.20f..1.0f,
-                onValueChange = { w ->
-                    val halfW = w / 2f
-                    onUpdate { it.copy(widthFraction = w, centerX = it.centerX.coerceIn(halfW, 1f - halfW)) }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            CompactStepper(
+                label = "အကျယ်",
+                valueText = "${(config.widthFraction * 100).roundToInt()}%",
+                onMinus = {
+                    onUpdate {
+                        val w = (it.widthFraction - 0.05f).coerceIn(0.20f, 1.0f)
+                        it.copy(widthFraction = w, centerX = it.centerX.coerceIn(w / 2f, 1f - w / 2f))
+                    }
+                },
+                onPlus = {
+                    onUpdate {
+                        val w = (it.widthFraction + 0.05f).coerceIn(0.20f, 1.0f)
+                        it.copy(widthFraction = w, centerX = it.centerX.coerceIn(w / 2f, 1f - w / 2f))
+                    }
                 },
                 tag = "blur_width_slider",
                 modifier = Modifier.weight(1f)
             )
-            CompactSlider(
-                label = "မြင့် ${(config.heightFraction * 100).toInt()}%",
-                value = config.heightFraction,
-                range = 0.04f..0.38f,
-                onValueChange = { h ->
-                    val halfH = h / 2f
-                    onUpdate { it.copy(heightFraction = h, centerY = it.centerY.coerceIn(halfH, 1f - halfH)) }
+            CompactStepper(
+                label = "အမြင့်",
+                valueText = "${(config.heightFraction * 100).roundToInt()}%",
+                onMinus = {
+                    onUpdate {
+                        val h = (it.heightFraction - 0.02f).coerceIn(0.04f, 0.38f)
+                        it.copy(heightFraction = h, centerY = it.centerY.coerceIn(h / 2f, 1f - h / 2f))
+                    }
+                },
+                onPlus = {
+                    onUpdate {
+                        val h = (it.heightFraction + 0.02f).coerceIn(0.04f, 0.38f)
+                        it.copy(heightFraction = h, centerY = it.centerY.coerceIn(h / 2f, 1f - h / 2f))
+                    }
                 },
                 tag = "blur_height_slider",
                 modifier = Modifier.weight(1f)
             )
-            CompactSlider(
-                label = "Blur ${(config.frostIntensity * 100).toInt()}%",
-                value = config.frostIntensity,
-                range = 0.20f..1.0f,
-                onValueChange = { f -> onUpdate { it.copy(frostIntensity = f) } },
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            CompactStepper(
+                label = "အမှောင်",
+                valueText = "${(config.opacity * 100).roundToInt()}%",
+                onMinus = { onUpdate { it.copy(opacity = (it.opacity - 0.08f).coerceIn(0.10f, 0.95f)) } },
+                onPlus = { onUpdate { it.copy(opacity = (it.opacity + 0.08f).coerceIn(0.10f, 0.95f)) } },
+                tag = "blur_opacity_slider",
                 modifier = Modifier.weight(1f)
             )
-            CompactSlider(
-                label = "ကွေး ${(config.cornerRadiusFraction * 100).toInt()}%",
-                value = config.cornerRadiusFraction,
-                range = 0f..0.50f,
-                onValueChange = { r -> onUpdate { it.copy(cornerRadiusFraction = r) } },
+            CompactStepper(
+                label = "Blur ပြင်းအား",
+                valueText = "${(config.frostIntensity * 100).roundToInt()}%",
+                onMinus = { onUpdate { it.copy(frostIntensity = (it.frostIntensity - 0.10f).coerceIn(0.20f, 1.0f)) } },
+                onPlus = { onUpdate { it.copy(frostIntensity = (it.frostIntensity + 0.10f).coerceIn(0.20f, 1.0f)) } },
                 modifier = Modifier.weight(1f)
             )
         }
+        CompactStepper(
+            label = "ထောင့်ကွေး",
+            valueText = "${(config.cornerRadiusFraction * 100).roundToInt()}%",
+            onMinus = { onUpdate { it.copy(cornerRadiusFraction = (it.cornerRadiusFraction - 0.05f).coerceIn(0f, 0.50f)) } },
+            onPlus = { onUpdate { it.copy(cornerRadiusFraction = (it.cornerRadiusFraction + 0.05f).coerceIn(0f, 0.50f)) } }
+        )
     }
 }
 
@@ -744,16 +722,16 @@ private fun VideoOutputControlsPanel(
     onUpdate: (VideoAspectRatioOption, VideoQualityOption) -> Unit
 ) {
     Column(
-        modifier = Modifier.padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        modifier = Modifier.padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Text("Ratio & Quality", style = MaterialTheme.typography.labelMedium, color = NeonCyan, fontWeight = FontWeight.Bold)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+        Text("Video Ratio & Quality", style = MaterialTheme.typography.labelLarge, color = NeonCyan, fontWeight = FontWeight.Bold)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             VideoAspectRatioOption.entries.forEach { option ->
                 FilterChip(
                     selected = aspectRatioOption == option,
                     onClick = { onUpdate(option, qualityOption) },
-                    label = { Text(option.label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp)) },
+                    label = { Text(option.label, style = MaterialTheme.typography.labelSmall) },
                     modifier = Modifier.testTag("studio_aspect_${option.name}"),
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = ElectricBlueContainer,
@@ -765,7 +743,7 @@ private fun VideoOutputControlsPanel(
                 FilterChip(
                     selected = qualityOption == q,
                     onClick = { onUpdate(aspectRatioOption, q) },
-                    label = { Text(q.label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp)) },
+                    label = { Text(q.label, style = MaterialTheme.typography.labelSmall) },
                     modifier = Modifier.testTag("studio_quality_${q.name}"),
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = ElectricBlueContainer,
@@ -796,12 +774,11 @@ private fun WatermarkControlsPanel(
         if (config.logoImagePath.isNotBlank()) File(config.logoImagePath).takeIf { it.exists() } else null
     }
 
-    // ALL Watermark controls visible immediately — ZERO hidden/collapsible toggles
     Column(
-        modifier = Modifier.padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp)
+        modifier = Modifier.padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Row 1: Compact Text Watermark input + Circular Logo picker side-by-side
+        // Row 1: Text Watermark input + Circular Logo picker
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -810,10 +787,10 @@ private fun WatermarkControlsPanel(
             OutlinedTextField(
                 value = config.text,
                 onValueChange = { txt -> onUpdate { it.copy(text = txt) } },
-                label = { Text("Watermark စာ", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp)) },
+                label = { Text("Watermark စာသား", style = MaterialTheme.typography.labelSmall) },
                 singleLine = true,
                 textStyle = MaterialTheme.typography.labelMedium.copy(color = TextWhite),
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(10.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = NeonCyan,
                     unfocusedBorderColor = OutlineCyanGlow,
@@ -829,7 +806,7 @@ private fun WatermarkControlsPanel(
 
             Box(
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(40.dp)
                     .clip(CircleShape)
                     .background(DeepNavy)
                     .border(1.5.dp, if (logoFile != null) NeonCyan else OutlineCyanGlow, CircleShape)
@@ -848,15 +825,15 @@ private fun WatermarkControlsPanel(
                         imageVector = Icons.Rounded.AddPhotoAlternate,
                         contentDescription = "Logo ရွေးရန်",
                         tint = NeonCyan,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
 
             Button(
                 onClick = onPickLogo,
-                shape = RoundedCornerShape(8.dp),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                shape = RoundedCornerShape(9.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
                 modifier = Modifier
                     .height(48.dp)
@@ -886,7 +863,7 @@ private fun WatermarkControlsPanel(
             }
         }
 
-        // Row 2: All Colors, Weights, Outline, Shadow & Logo On/Off visible together
+        // Row 2: Colors, Weights, Outline, Shadow & Logo toggle
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(3.dp),
             verticalArrangement = Arrangement.spacedBy(0.dp)
@@ -910,42 +887,41 @@ private fun WatermarkControlsPanel(
             }
         }
 
-        // Row 3: All Sliders compactly in one tight row (2 or 4 columns)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            CompactSlider(
-                label = "စာ ${config.fontSizeSp.toInt()}sp",
-                value = config.fontSizeSp,
-                range = 10f..28f,
-                onValueChange = { sz -> onUpdate { it.copy(fontSizeSp = sz) } },
+        // Rows 3-4: Easy-tap Steppers (NO cramped sliders!)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            CompactStepper(
+                label = "စာအရွယ်",
+                valueText = "${config.fontSizeSp.roundToInt()}sp",
+                onMinus = { onUpdate { it.copy(fontSizeSp = (it.fontSizeSp - 2f).coerceIn(10f, 28f)) } },
+                onPlus = { onUpdate { it.copy(fontSizeSp = (it.fontSizeSp + 2f).coerceIn(10f, 28f)) } },
                 modifier = Modifier.weight(1f)
             )
-            CompactSlider(
-                label = "အလင်း ${(config.opacity * 100).toInt()}%",
-                value = config.opacity,
-                range = 0.20f..1.0f,
-                onValueChange = { op -> onUpdate { it.copy(opacity = op) } },
+            CompactStepper(
+                label = "စာအလင်း",
+                valueText = "${(config.opacity * 100).roundToInt()}%",
+                onMinus = { onUpdate { it.copy(opacity = (it.opacity - 0.10f).coerceIn(0.20f, 1.0f)) } },
+                onPlus = { onUpdate { it.copy(opacity = (it.opacity + 0.10f).coerceIn(0.20f, 1.0f)) } },
                 modifier = Modifier.weight(1f)
             )
-            CompactSlider(
-                label = "Logo ${(config.logoSizeFraction * 100).toInt()}%",
-                value = config.logoSizeFraction,
-                range = 0.06f..0.24f,
-                onValueChange = { sz -> onUpdate { it.copy(logoSizeFraction = sz) } },
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            CompactStepper(
+                label = "Logo အရွယ်",
+                valueText = "${(config.logoSizeFraction * 100).roundToInt()}%",
+                onMinus = { onUpdate { it.copy(logoSizeFraction = (it.logoSizeFraction - 0.02f).coerceIn(0.06f, 0.24f)) } },
+                onPlus = { onUpdate { it.copy(logoSizeFraction = (it.logoSizeFraction + 0.02f).coerceIn(0.06f, 0.24f)) } },
                 modifier = Modifier.weight(1f)
             )
-            CompactSlider(
-                label = "L.အလင်း ${(config.logoOpacity * 100).toInt()}%",
-                value = config.logoOpacity,
-                range = 0.20f..1.0f,
-                onValueChange = { op -> onUpdate { it.copy(logoOpacity = op) } },
+            CompactStepper(
+                label = "Logo အလင်း",
+                valueText = "${(config.logoOpacity * 100).roundToInt()}%",
+                onMinus = { onUpdate { it.copy(logoOpacity = (it.logoOpacity - 0.10f).coerceIn(0.20f, 1.0f)) } },
+                onPlus = { onUpdate { it.copy(logoOpacity = (it.logoOpacity + 0.10f).coerceIn(0.20f, 1.0f)) } },
                 modifier = Modifier.weight(1f)
             )
         }
 
-        // Row 4: Both 9-Position Grids side-by-side (inside active Video Ratio bounds)
+        // Row 5: Both 9-Position Grids side-by-side
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             val sideBySide = maxWidth >= 300.dp
             if (sideBySide) {
@@ -1006,6 +982,91 @@ private fun WatermarkControlsPanel(
 }
 
 @Composable
+private fun CompactStepper(
+    label: String,
+    valueText: String,
+    onMinus: () -> Unit,
+    onPlus: () -> Unit,
+    modifier: Modifier = Modifier,
+    tag: String? = null
+) {
+    Surface(
+        color = DarkBlueCard,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, OutlineCyanSubtle),
+        modifier = modifier.then(if (tag != null) Modifier.testTag(tag) else Modifier)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                color = SoftBlueText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                IconButton(
+                    onClick = onMinus,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(DeepNavy)
+                            .border(1.dp, OutlineCyanGlow, RoundedCornerShape(7.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Remove,
+                            contentDescription = "$label လျှော့မည်",
+                            tint = NeonCyan,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = valueText,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = TextWhite,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1
+                )
+                IconButton(
+                    onClick = onPlus,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(ElectricBlue),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "$label တိုးမည်",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun Grid9PositionPicker(
     title: String,
     selected: OverlayGridPosition,
@@ -1023,16 +1084,15 @@ private fun Grid9PositionPicker(
 
     Surface(
         color = DarkBlueCard,
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(10.dp),
         border = BorderStroke(1.dp, OutlineCyanSubtle),
         modifier = modifier
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 3.dp, horizontal = 2.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(0.dp)
+                .padding(vertical = 4.dp, horizontal = 2.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
                 text = "$title • ${selected.label}",
@@ -1054,13 +1114,13 @@ private fun Grid9PositionPicker(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .size(32.dp)
+                                    .clip(RoundedCornerShape(7.dp))
                                     .background(if (isSelected) ElectricBlue else DeepNavy)
                                     .border(
                                         width = if (isSelected) 1.5.dp else 0.8.dp,
                                         color = if (isSelected) NeonCyan else OutlineCyanGlow.copy(alpha = 0.6f),
-                                        shape = RoundedCornerShape(6.dp)
+                                        shape = RoundedCornerShape(7.dp)
                                     ),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -1100,7 +1160,7 @@ private fun MiniToggleChip(
                     color = if (checked) NeonCyan else OutlineCyanSubtle,
                     shape = RoundedCornerShape(7.dp)
                 )
-                .padding(horizontal = 7.dp, vertical = 3.dp),
+                .padding(horizontal = 8.dp, vertical = 4.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -1138,7 +1198,7 @@ private fun ColorSwatchCircle(
     ) {
         Box(
             modifier = Modifier
-                .size(22.dp)
+                .size(24.dp)
                 .clip(CircleShape)
                 .background(if (isTransparent) NeonCyanContainer else Color(colorArgb))
                 .border(
@@ -1152,37 +1212,5 @@ private fun ColorSwatchCircle(
                 Text("Ø", style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp), color = NeonCyan)
             }
         }
-    }
-}
-
-@Composable
-private fun CompactSlider(
-    label: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    onValueChange: (Float) -> Unit,
-    modifier: Modifier = Modifier,
-    tag: String? = null
-) {
-    Column(modifier = modifier) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-            color = SoftBlueText,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Slider(
-            value = value.coerceIn(range.start, range.endInclusive),
-            onValueChange = onValueChange,
-            valueRange = range,
-            modifier = Modifier
-                .height(22.dp)
-                .then(if (tag != null) Modifier.testTag(tag) else Modifier),
-            colors = SliderDefaults.colors(
-                thumbColor = NeonCyan,
-                activeTrackColor = ElectricBlue
-            )
-        )
     }
 }

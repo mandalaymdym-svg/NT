@@ -248,16 +248,17 @@ class VoiceoverUiRobolectricTest {
         }
         composeTestRule.waitForIdle()
 
+        composeTestRule.onNodeWithTag("toggle_steps_overview_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("render_video_button").performScrollTo().assertIsDisplayed().assertIsEnabled()
         composeTestRule.onNodeWithText("ဗီဒီယို ထုတ်လုပ်မည်").assertIsDisplayed()
         composeTestRule.onNodeWithTag("render_video_button").performClick()
         assertTrue(renderClicked)
 
-        composeTestRule.onNodeWithTag("export_provider_badge").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithTag("timing_conflict_badge").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("export_provider_badge").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("timing_conflict_badge").assertDoesNotExist()
         composeTestRule.onNodeWithTag("prepared_audio_player").assertDoesNotExist()
         composeTestRule.onNodeWithTag("prepared_audio_play_pause").assertDoesNotExist()
-        composeTestRule.onNodeWithTag("part3_ready_badge").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("part3_ready_badge").assertDoesNotExist()
         composeTestRule.onNodeWithTag("download_video_button").assertDoesNotExist()
         composeTestRule.onNodeWithText("Burmese Dialogue Segment").assertDoesNotExist()
         composeTestRule.onNodeWithTag("thumbnail_headline_input").assertDoesNotExist()

@@ -98,15 +98,22 @@ fun ProcessExportScreen(
     onDownloadVideo: () -> Unit,
     onGoToStudio: () -> Unit
 ) {
+    val result = uiState.exportResult
+    val isFinalMp4Ready = result != null && result.outputVideoPath.isNotBlank() && result.isValidated
+    val allStepsDone = uiState.canRenderFinalMp4 || uiState.isRenderingVideo || isFinalMp4Ready
+    var showStepsOverview by remember(allStepsDone) { mutableStateOf(false) }
+    val showExportPage = allStepsDone && !showStepsOverview
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(Brush.verticalGradient(listOf(DeepNavy, DarkBlueSurface, DeepNavy)))
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        // Compact Top Header
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -114,15 +121,17 @@ fun ProcessExportScreen(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "လုပ်ဆောင်မှု အခြေအနေ",
-                    style = MaterialTheme.typography.headlineMedium,
+                    text = if (showExportPage) "ဗီဒီယို ထုတ်လုပ်ရန် & Download" else "လုပ်ဆောင်မှု အခြေအနေ",
+                    style = MaterialTheme.typography.titleLarge,
                     color = NeonCyan,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
                     text = uiState.statusHeadline,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (uiState.pipelineError != null) ErrorCrimson else SoftBlueText
+                    color = if (uiState.pipelineError != null) ErrorCrimson else SoftBlueText,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                 )
             }
             if (uiState.isProcessing) {
@@ -136,42 +145,51 @@ fun ProcessExportScreen(
                 ) {
                     Icon(Icons.Rounded.Close, contentDescription = null, tint = ErrorCrimson, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("ရပ်တန့်မည်", color = ErrorCrimson)
+                    Text("ရပ်တန့်မည်", style = MaterialTheme.typography.labelMedium, color = ErrorCrimson)
+                }
+            } else if (allStepsDone) {
+                OutlinedButton(
+                    onClick = { showStepsOverview = !showStepsOverview },
+                    border = BorderStroke(1.dp, OutlineCyanGlow),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("toggle_steps_overview_button")
+                ) {
+                    Text(
+                        text = if (showExportPage) "7 Steps" else "Render / Save",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NeonCyan
+                    )
                 }
             }
         }
 
-        if (uiState.videoMeta == null && uiState.exportResult == null && !uiState.hasRecoverableJob) {
+        if (uiState.videoMeta == null && result == null && !uiState.hasRecoverableJob) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, OutlineCyanGlow),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(20.dp),
+                        .padding(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Rounded.VideoFile, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(36.dp))
+                    Icon(Icons.Rounded.VideoFile, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(32.dp))
                     Text(
                         text = "လက်ရှိ လုပ်ဆောင်နေသော ဗီဒီယို မရှိသေးပါ",
                         style = MaterialTheme.typography.titleSmall,
                         color = TextWhite,
                         fontWeight = FontWeight.Bold
                     )
-                    Text(
-                        text = "Studio မှ ဗီဒီယိုဖိုင်တစ်ခု ရွေးချယ်ပြီး လုပ်ငန်းစဉ် စတင်နိုင်ပါသည်။",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = SoftBlueText,
-                        textAlign = TextAlign.Center
-                    )
                     Button(
                         onClick = onGoToStudio,
                         colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.height(48.dp)
                     ) {
                         Text("Studio သို့ သွားမည်", fontWeight = FontWeight.Bold)
@@ -180,62 +198,103 @@ fun ProcessExportScreen(
             }
         }
 
-        // Overall Progress Card
-        Card(
-            colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
-            shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.dp, OutlineCyanGlow)
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+        if (!showExportPage) {
+            // Compact Overall Progress Bar
+            Surface(
+                color = DarkBlueSurface,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, OutlineCyanGlow),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = if (uiState.exportResult != null) "MP4 ဖိုင် ထုတ်လုပ်ပြီးပါပြီ" else "စုစုပေါင်း တိုးတက်မှု",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = TextWhite,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "${(uiState.overallProgress * 100).toInt()}%",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = if (uiState.exportResult != null) EmeraldSuccess else NeonCyan,
-                        fontWeight = FontWeight.Bold
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isFinalMp4Ready) "MP4 ဖိုင် ထုတ်လုပ်ပြီးပါပြီ" else "စုစုပေါင်း တိုးတက်မှု",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = TextWhite,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "${(uiState.overallProgress * 100).toInt()}%",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (isFinalMp4Ready) EmeraldSuccess else NeonCyan,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { uiState.overallProgress.coerceIn(0f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(7.dp)
+                            .clip(RoundedCornerShape(6.dp)),
+                        color = if (isFinalMp4Ready) EmeraldSuccess else NeonCyan,
+                        trackColor = DeepNavy
                     )
                 }
-                LinearProgressIndicator(
-                    progress = { uiState.overallProgress.coerceIn(0f, 1f) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(10.dp)
-                        .clip(RoundedCornerShape(8.dp)),
-                    color = if (uiState.exportResult != null) EmeraldSuccess else NeonCyan,
-                    trackColor = DeepNavy
-                )
+            }
+
+            // Ultra-compact 7 Pipeline Stages (fit cleanly on a single screen!)
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                uiState.pipelineSteps.forEach { step ->
+                    PipelineStepCard(step)
+                }
+            }
+
+            // Error Banner + Retry (Steps 1..7)
+            if (uiState.pipelineError != null) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = ErrorCrimson.copy(alpha = 0.14f)),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, ErrorCrimson)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = ErrorCrimson)
+                            Text(
+                                text = uiState.pipelineError,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextWhite
+                            )
+                        }
+                        Button(
+                            onClick = onRetry,
+                            colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("retry_pipeline_button")
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("ရပ်သွားသည့်အဆင့်မှ ပြန်စမည်", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
             }
         }
 
-        // Pipeline Stages (Steps 1..7)
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            uiState.pipelineSteps.forEach { step ->
-                PipelineStepCard(step)
-            }
-        }
-
-        // Section 7: Single Render Video Button placed directly BELOW Step 7 (never above steps, no duplicate)
+        // Render Video button (always shown on Export page, and disabled below steps when still running)
         Button(
             onClick = onRenderFinalVideo,
             enabled = uiState.canRenderFinalMp4 && !uiState.isProcessing && !uiState.isRenderingVideo,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp)
+                .height(50.dp)
                 .testTag("render_video_button"),
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(12.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = ElectricBlue,
                 contentColor = Color.White,
@@ -245,19 +304,19 @@ fun ProcessExportScreen(
         ) {
             if (uiState.isRenderingVideo) {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(18.dp),
                     color = NeonCyan,
                     strokeWidth = 2.5.dp
                 )
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(8.dp))
                 Text(
                     text = "${uiState.renderStage.label} (${(uiState.renderProgress * 100).toInt()}%)",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
             } else {
-                Icon(Icons.Rounded.VideoFile, contentDescription = null, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(8.dp))
+                Icon(Icons.Rounded.VideoFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
                 Text(
                     text = "ဗီဒီယို ထုတ်လုပ်မည်",
                     style = MaterialTheme.typography.titleSmall,
@@ -266,19 +325,19 @@ fun ProcessExportScreen(
             }
         }
 
-        // Real Render Progress Card (Section 8)
+        // Real Render Progress Card
         if (uiState.isRenderingVideo) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.7f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("render_progress_card")
             ) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -302,14 +361,14 @@ fun ProcessExportScreen(
                         progress = { uiState.renderProgress.coerceIn(0f, 1f) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(8.dp)
+                            .height(7.dp)
                             .clip(RoundedCornerShape(6.dp)),
                         color = NeonCyan,
                         trackColor = DeepNavy
                     )
                     Text(
                         text = uiState.renderHeadline,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.labelMedium,
                         color = SoftBlueText
                     )
                 }
@@ -320,77 +379,37 @@ fun ProcessExportScreen(
         if (uiState.renderError != null) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = ErrorCrimson.copy(alpha = 0.14f)),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(12.dp),
                 border = BorderStroke(1.dp, ErrorCrimson),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("render_error_banner")
             ) {
                 Row(
-                    modifier = Modifier.padding(14.dp),
+                    modifier = Modifier.padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = ErrorCrimson)
                     Text(
                         text = uiState.renderError,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.labelMedium,
                         color = TextWhite
                     )
                 }
             }
         }
 
-        // Error Banner + Retry (Steps 1..7)
-        if (uiState.pipelineError != null) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = ErrorCrimson.copy(alpha = 0.14f)),
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, ErrorCrimson)
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = ErrorCrimson)
-                        Text(
-                            text = uiState.pipelineError,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextWhite
-                        )
-                    }
-                    Button(
-                        onClick = onRetry,
-                        colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("retry_pipeline_button")
-                    ) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text("ရပ်သွားသည့်အဆင့်မှ ပြန်စမည်", fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        }
-
-        // Prepared Voiceover / Validated Final MP4 Preview & Download (No Burmese Dialogue Segment UI)
-        val result = uiState.exportResult
-        if (result != null) {
-            val isFinalMp4Ready = result.outputVideoPath.isNotBlank() && result.isValidated
+        // Clean Final MP4 Preview & Download Card (shown ONLY when MP4 is validated; NO "AI Voiceover Audio Pipeline အသင့်ဖြစ်ပါပြီ" card!)
+        if (isFinalMp4Ready && result != null) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(16.dp),
                 border = BorderStroke(1.5.dp, EmeraldSuccess.copy(alpha = 0.65f))
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Row(
@@ -400,27 +419,23 @@ fun ProcessExportScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (isFinalMp4Ready) {
-                                    "ထုတ်လုပ်ပြီး MP4 ဗီဒီယို (Preview & Download)"
-                                } else {
-                                    "AI Voiceover Audio Pipeline အသင့်ဖြစ်ပါပြီ"
-                                },
-                                style = MaterialTheme.typography.titleMedium,
+                                text = "ထုတ်လုပ်ပြီး MP4 ဗီဒီယို",
+                                style = MaterialTheme.typography.titleSmall,
                                 color = TextWhite,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "${result.videoWidth}×${result.videoHeight} • ${formatMs(result.durationMs)} • ${formatFileSize(result.fileSizeBytes)} • ${result.codecSummary}",
-                                style = MaterialTheme.typography.labelMedium,
+                                text = "${result.videoWidth}×${result.videoHeight} • ${formatMs(result.durationMs)} • ${formatFileSize(result.fileSizeBytes)}",
+                                style = MaterialTheme.typography.labelSmall,
                                 color = EmeraldSuccess
                             )
                             Text(
-                                text = "Voice Engine: ${result.voiceoverProviderSummary} • Subtitle: ${result.subtitleFontUsed}",
+                                text = "${result.voiceoverProviderSummary} • ${result.subtitleFontUsed}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = NeonCyan,
                                 modifier = Modifier.testTag("export_provider_badge")
                             )
-                            if (isFinalMp4Ready && result.validationSummary.isNotBlank()) {
+                            if (result.validationSummary.isNotBlank()) {
                                 Text(
                                     text = result.validationSummary,
                                     style = MaterialTheme.typography.labelSmall,
@@ -430,7 +445,7 @@ fun ProcessExportScreen(
                             }
                             if (result.timingConflictCount > 0) {
                                 Text(
-                                    text = "Timing Conflict: ${result.timingConflictCount} ခု (မူရင်းအချိန်ထက် ပိုရှည်နေသည်)",
+                                    text = "Timing Conflict: ${result.timingConflictCount} ခု",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = ErrorCrimson,
                                     modifier = Modifier.testTag("timing_conflict_badge")
@@ -440,58 +455,39 @@ fun ProcessExportScreen(
                         Icon(Icons.Rounded.CheckCircle, contentDescription = "အသင့်ဖြစ်သည်", tint = EmeraldSuccess)
                     }
 
-                    if (isFinalMp4Ready) {
-                        ExportedVideoPreviewPlayer(
-                            videoPath = result.outputVideoPath,
-                            durationMs = result.durationMs,
-                            videoAspect = (result.videoWidth.toFloat() / result.videoHeight.coerceAtLeast(1).toFloat())
-                                .coerceIn(0.45f, 2.0f)
-                        )
+                    ExportedVideoPreviewPlayer(
+                        videoPath = result.outputVideoPath,
+                        durationMs = result.durationMs,
+                        videoAspect = (result.videoWidth.toFloat() / result.videoHeight.coerceAtLeast(1).toFloat())
+                            .coerceIn(0.45f, 2.0f)
+                    )
 
-                        Button(
-                            onClick = onDownloadVideo,
-                            enabled = !uiState.isSavingVideo,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp)
-                                .testTag("download_video_button"),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue)
-                        ) {
-                            if (uiState.isSavingVideo) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    color = Color.White,
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Icon(Icons.Rounded.Download, contentDescription = null)
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = if (result.savedVideoUri != null) {
-                                        "Gallery ထဲသို့ သိမ်းပြီးပါပြီ (${result.videoWidth}×${result.videoHeight})"
-                                    } else {
-                                        "MP4 သိမ်းမည် (${formatMs(result.durationMs)})"
-                                    },
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    } else if (result.preparedAudioPath.isNotBlank()) {
-                        Surface(
-                            color = DeepNavy,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, OutlineCyanGlow),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("part3_ready_badge")
-                        ) {
+                    Button(
+                        onClick = onDownloadVideo,
+                        enabled = !uiState.isSavingVideo,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("download_video_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue)
+                    ) {
+                        if (uiState.isSavingVideo) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                color = Color.White,
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
                             Text(
-                                text = "မြန်မာအသံနှင့် ${result.subtitleFontUsed} Subtitle (${result.subtitleCues.size} ခု) အသင့်ဖြစ်ပါပြီ။ အထက်ပါ “ဗီဒီယို ထုတ်လုပ်မည်” ကို နှိပ်ပါ။",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = SoftBlueText,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(12.dp)
+                                text = if (result.savedVideoUri != null) {
+                                    "Gallery ထဲ သိမ်းပြီးပါပြီ (${result.videoWidth}×${result.videoHeight})"
+                                } else {
+                                    "Download MP4 (${formatMs(result.durationMs)})"
+                                },
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
@@ -499,7 +495,7 @@ fun ProcessExportScreen(
             }
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(10.dp))
     }
 }
 
@@ -514,62 +510,58 @@ private fun PipelineStepCard(step: PipelineStepUi) {
 
     Surface(
         color = DarkBlueCard,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(10.dp),
         border = BorderStroke(1.dp, borderColor),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 10.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             when (step.status) {
-                PipelineStepStatus.COMPLETED -> {
-                    Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = "ပြီးစီးပြီး",
-                        tint = EmeraldSuccess,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-                PipelineStepStatus.IN_PROGRESS -> {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(22.dp),
-                        color = NeonCyan,
-                        strokeWidth = 2.5.dp
-                    )
-                }
-                PipelineStepStatus.FAILED -> {
-                    Icon(
-                        imageVector = Icons.Rounded.ErrorOutline,
-                        contentDescription = "မအောင်မြင်ပါ",
-                        tint = ErrorCrimson,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-                PipelineStepStatus.PENDING -> {
-                    Box(
-                        modifier = Modifier
-                            .size(20.dp)
-                            .clip(CircleShape)
-                            .border(1.5.dp, OutlineCyanGlow, CircleShape)
-                    )
-                }
+                PipelineStepStatus.COMPLETED -> Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = "ပြီးစီးပြီး",
+                    tint = EmeraldSuccess,
+                    modifier = Modifier.size(17.dp)
+                )
+                PipelineStepStatus.IN_PROGRESS -> CircularProgressIndicator(
+                    modifier = Modifier.size(17.dp),
+                    color = NeonCyan,
+                    strokeWidth = 2.dp
+                )
+                PipelineStepStatus.FAILED -> Icon(
+                    imageVector = Icons.Rounded.ErrorOutline,
+                    contentDescription = "မအောင်မြင်ပါ",
+                    tint = ErrorCrimson,
+                    modifier = Modifier.size(17.dp)
+                )
+                PipelineStepStatus.PENDING -> Box(
+                    modifier = Modifier
+                        .size(15.dp)
+                        .clip(CircleShape)
+                        .border(1.5.dp, OutlineCyanGlow, CircleShape)
+                )
             }
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = step.type.label,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (step.status == PipelineStepStatus.PENDING) SoftBlueText else TextWhite
+                    color = if (step.status == PipelineStepStatus.PENDING) SoftBlueText else TextWhite,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                 )
                 Text(
                     text = step.detail,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (step.status == PipelineStepStatus.FAILED) ErrorCrimson else SoftBlueText
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (step.status == PipelineStepStatus.FAILED) ErrorCrimson else SoftBlueText,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                 )
             }
         }

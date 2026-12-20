@@ -282,48 +282,103 @@ object DialogueTimelineCompactor {
     }
 
     /**
-     * Pure-Kotlin pitch-preserving Hann-windowed overlap-add (OLA) time scaling.
-     * Speeds up voiceover smoothly in 1.01x..1.35x without raising vocal pitch.
+     * Clean pitch-preserving WSOLA (Waveform Similarity Overlap-Add) time scaling.
+     * Aligns each grain by normalized cross-correlation against the tail of the output
+     * before applying a smooth raised-cosine cross-fade, preventing robotic/buzzy artifacts
+     * ("ဂျစ်ဂျစ်ဂျစ်") on tonal human speech such as Burmese.
      */
     fun timeScalePcm(input: ShortArray, sampleRate: Int, speedFactor: Float): ShortArray {
         val factor = speedFactor.coerceIn(0.75f, 1.50f)
         if (input.isEmpty() || sampleRate <= 0 || kotlin.math.abs(factor - 1.0f) <= 0.01f) {
             return input
         }
-        val windowSize = ((sampleRate * 0.028).toInt()).coerceIn(64, 2048) and 0xFFFFFFFE.toInt()
-        val synHop = (windowSize / 2).coerceAtLeast(32)
-        val anaHop = (synHop * factor).toInt().coerceAtLeast(1)
-        if (input.size < windowSize * 2) {
-            val outLen = (input.size / factor).toInt().coerceAtLeast(1)
-            return ShortArray(outLen) { i ->
-                val src = (i * factor).toInt().coerceIn(0, input.lastIndex)
-                input[src]
-            }
+        val winSize = ((sampleRate * 0.040).toInt()).coerceIn(256, 2048) and 0xFFFFFFFE.toInt()
+        val overlap = (winSize / 3).coerceAtLeast(64)
+        val synHop = winSize - overlap
+        val searchRadius = ((sampleRate * 0.012).toInt()).coerceIn(64, overlap)
+
+        if (input.size < winSize * 2) {
+            return input
         }
 
-        val outLen = (input.size / factor).toInt().coerceAtLeast(windowSize)
-        val accum = FloatArray(outLen + windowSize)
-        val weight = FloatArray(outLen + windowSize)
-        val window = FloatArray(windowSize) { i ->
-            (0.5 * (1.0 - kotlin.math.cos(2.0 * Math.PI * i / windowSize))).toFloat()
+        val outLen = (input.size / factor).toInt().coerceAtLeast(winSize)
+        val out = ShortArray(outLen)
+        val firstCopy = min(winSize, min(input.size, outLen))
+        System.arraycopy(input, 0, out, 0, firstCopy)
+
+        var outPos = synHop
+        var idealInPos = (synHop * factor).toInt()
+        val fadeIn = FloatArray(overlap) { k ->
+            (0.5 * (1.0 - kotlin.math.cos(Math.PI * k / overlap))).toFloat()
         }
 
-        var inPos = 0
-        var outPos = 0
-        while (inPos + windowSize <= input.size && outPos < outLen) {
-            for (i in 0 until windowSize) {
-                val w = window[i]
-                accum[outPos + i] += input[inPos + i] * w
-                weight[outPos + i] += w
+        while (outPos + winSize <= outLen && idealInPos + overlap <= input.size) {
+            val lo = max(0, idealInPos - searchRadius)
+            val hi = min(input.size - winSize, idealInPos + searchRadius)
+            var bestPos = idealInPos.coerceIn(0, max(0, input.size - winSize))
+            if (hi > lo) {
+                var bestScore = Double.NEGATIVE_INFINITY
+                val step = if (sampleRate >= 32000) 2 else 1
+                var cand = lo
+                while (cand <= hi) {
+                    var dot = 0.0
+                    var normA = 0.0
+                    var normB = 0.0
+                    var k = 0
+                    while (k < overlap) {
+                        val a = out[outPos + k].toDouble()
+                        val b = input[cand + k].toDouble()
+                        dot += a * b
+                        normA += a * a
+                        normB += b * b
+                        k += step
+                    }
+                    val denom = kotlin.math.sqrt(normA * normB) + 1e-6
+                    val score = dot / denom
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestPos = cand
+                    }
+                    cand += step
+                }
             }
-            inPos += anaHop
+
+            if (bestPos + winSize > input.size) break
+
+            // Smooth raised-cosine cross-fade across overlap zone
+            for (k in 0 until overlap) {
+                val wIn = fadeIn[k]
+                val blended = out[outPos + k] * (1f - wIn) + input[bestPos + k] * wIn
+                out[outPos + k] = blended.toInt()
+                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                    .toShort()
+            }
+            // Copy clean unblended grain body directly (zero comb-filtering)
+            val bodyLen = winSize - overlap
+            System.arraycopy(input, bestPos + overlap, out, outPos + overlap, bodyLen)
+
             outPos += synHop
+            idealInPos = (outPos * factor).toInt()
         }
 
-        return ShortArray(outLen) { i ->
-            val w = weight[i]
-            val sample = if (w > 0.0001f) accum[i] / w else 0f
-            sample.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        // Fill any short remaining tail smoothly without clicks
+        val tailStart = min(outPos + overlap, outLen)
+        if (tailStart < outLen) {
+            val remaining = outLen - tailStart
+            val srcTail = (input.size - remaining).coerceAtLeast(0)
+            val copyLen = min(remaining, input.size - srcTail)
+            if (copyLen > 0) {
+                val ramp = min(copyLen, overlap / 2)
+                for (k in 0 until copyLen) {
+                    val g = if (k < ramp) k.toFloat() / ramp.toFloat() else 1f
+                    val dst = tailStart + k
+                    val blended = out[dst] * (1f - g) + input[srcTail + k] * g
+                    out[dst] = blended.toInt()
+                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                        .toShort()
+                }
+            }
         }
+        return out
     }
 }

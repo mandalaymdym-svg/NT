@@ -34,8 +34,6 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.OpenWith
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Button
@@ -46,8 +44,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -139,13 +135,12 @@ fun LivePreviewStage(
 ) {
     val context = LocalContext.current
     val uriKey = videoMeta?.uri?.toString().orEmpty()
-    var isPlaying by rememberSaveable(uriKey) { mutableStateOf(true) }
     var volumeLevel by rememberSaveable { mutableFloatStateOf(1f) }
     var currentPosMs by rememberSaveable(uriKey) { mutableLongStateOf(0L) }
     val mediaPlayerRef = remember { mutableStateOf<MediaPlayer?>(null) }
 
-    LaunchedEffect(isPlaying, uriKey) {
-        while (isPlaying && videoMeta != null) {
+    LaunchedEffect(uriKey, videoMeta != null) {
+        while (videoMeta != null) {
             val mp = mediaPlayerRef.value
             if (mp != null) {
                 runCatching {
@@ -192,19 +187,19 @@ fun LivePreviewStage(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Sticky Video Viewport preserving Original Aspect Ratio (never stretched/cropped)
+                // Larger Sticky Video Viewport preserving Original Aspect Ratio (never stretched/cropped)
                 BoxWithConstraints(
                     modifier = Modifier
-                        .heightIn(min = 112.dp, max = 168.dp)
-                        .widthIn(min = 96.dp, max = 176.dp)
+                        .heightIn(min = 160.dp, max = 236.dp)
+                        .widthIn(min = 112.dp, max = 224.dp)
                         .aspectRatio(previewAspectRatio, matchHeightConstraintsFirst = previewAspectRatio < 1f)
                         .clip(RoundedCornerShape(14.dp))
                         .background(DeepNavy)
@@ -310,7 +305,7 @@ fun LivePreviewStage(
                                                             if (currentPosMs > 0L) {
                                                                 runCatching { mp.seekTo(currentPosMs.toInt()) }
                                                             }
-                                                            if (isPlaying) mp.start()
+                                                            mp.start()
                                                         }
                                                         prepareAsync()
                                                     }
@@ -617,14 +612,17 @@ fun LivePreviewStage(
                     }
                 }
 
-                // Right Column: File Name, Size, Duration, Aspect Ratio, Playback Controls
+                // Compact narrow Right Column: Filename, small ratio pill, Change Video button, Mute toggle (No Play/Pause or Seek)
                 Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                    modifier = Modifier
+                        .weight(1f)
+                        .widthIn(max = 152.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                    horizontalAlignment = Alignment.Start
                 ) {
                     Text(
-                        text = videoMeta?.displayName ?: "ဗီဒီယို မရွေးချယ်ရသေးပါ",
-                        style = MaterialTheme.typography.titleSmall,
+                        text = videoMeta?.displayName ?: "ဗီဒီယို မရွေးရသေး",
+                        style = MaterialTheme.typography.labelLarge,
                         color = TextWhite,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -634,32 +632,68 @@ fun LivePreviewStage(
                     if (videoMeta != null) {
                         Surface(
                             color = DeepNavy,
-                            shape = RoundedCornerShape(8.dp),
+                            shape = RoundedCornerShape(7.dp),
                             border = BorderStroke(1.dp, OutlineCyanGlow)
                         ) {
                             Text(
-                                text = "${videoMeta.aspectRatioLabel} • ${formatMs(videoMeta.durationMs)} • ${formatFileSize(videoMeta.fileSizeBytes)}",
-                                style = MaterialTheme.typography.labelSmall,
+                                text = "${videoMeta.aspectRatioLabel} • ${formatMs(videoMeta.durationMs)}\n${formatFileSize(videoMeta.fileSizeBytes)}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                                 color = NeonCyan,
+                                maxLines = 2,
                                 modifier = Modifier
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    .padding(horizontal = 7.dp, vertical = 3.dp)
                                     .testTag("preview_video_metadata")
                             )
                         }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onUploadClick,
+                                shape = RoundedCornerShape(9.dp),
+                                border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.7f)),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("change_video_button")
+                            ) {
+                                Text(
+                                    text = "ပြောင်းမည်",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = NeonCyan,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+
+                            IconButton(
+                                onClick = { volumeLevel = if (volumeLevel > 0f) 0f else 1f },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("preview_mute_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = if (volumeLevel == 0f) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                                    contentDescription = if (volumeLevel == 0f) "အသံဖွင့်မည်" else "အသံပိတ်မည်",
+                                    tint = NeonCyan,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
                     } else {
                         Text(
-                            text = "MP4, MOV, MKV ဗီဒီယိုဖိုင်ကို ရွေးချယ်ပြီး တိုက်ရိုက်ကြည့်ရှုပါ",
-                            style = MaterialTheme.typography.labelSmall,
+                            text = "MP4, MOV, MKV ဖိုင်ရွေးပါ",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                             color = SoftBlueText
                         )
-                    }
-
-                    if (videoMeta == null) {
                         Button(
                             onClick = onUploadClick,
                             enabled = !isUploadingVideo,
                             shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = ElectricBlue,
                                 contentColor = Color.White
@@ -669,106 +703,13 @@ fun LivePreviewStage(
                                 .height(48.dp)
                                 .testTag("upload_video_button")
                         ) {
-                            Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
+                            Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
                             Text(
-                                if (isUploadingVideo) "ဖတ်နေသည်..." else "ဗီဒီယို ရွေးချယ်မည်",
-                                style = MaterialTheme.typography.labelLarge
+                                if (isUploadingVideo) "ဖတ်နေ..." else "ရွေးချယ်မည်",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1
                             )
-                        }
-                    } else {
-                        OutlinedButton(
-                            onClick = onUploadClick,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.7f)),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("change_video_button")
-                        ) {
-                            Icon(Icons.Rounded.UploadFile, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("ဗီဒီယို ပြောင်းမည်", style = MaterialTheme.typography.labelMedium, color = NeonCyan)
-                        }
-
-                        Surface(
-                            color = DeepNavy,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, OutlineCyanGlow)
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 6.dp, vertical = 4.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    IconButton(
-                                        onClick = {
-                                            val mp = mediaPlayerRef.value
-                                            if (mp != null) {
-                                                runCatching {
-                                                    if (isPlaying) mp.pause() else mp.start()
-                                                    isPlaying = !isPlaying
-                                                }
-                                            }
-                                        },
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .testTag("preview_play_pause")
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                            contentDescription = if (isPlaying) "ခေတ္တရပ်မည်" else "ဖွင့်မည်",
-                                            tint = NeonCyan,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-
-                                    Text(
-                                        text = "${formatMs(currentPosMs)} / ${formatMs(videoMeta.durationMs)}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = TextWhite
-                                    )
-
-                                    IconButton(
-                                        onClick = { volumeLevel = if (volumeLevel > 0f) 0f else 1f },
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .testTag("preview_mute_toggle")
-                                    ) {
-                                        Icon(
-                                            imageVector = if (volumeLevel == 0f) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                                            contentDescription = if (volumeLevel == 0f) "အသံဖွင့်မည်" else "အသံပိတ်မည်",
-                                            tint = NeonCyan,
-                                            modifier = Modifier.size(19.dp)
-                                        )
-                                    }
-                                }
-
-                                Slider(
-                                    value = if (videoMeta.durationMs > 0L) {
-                                        (currentPosMs.toFloat() / videoMeta.durationMs.toFloat()).coerceIn(0f, 1f)
-                                    } else 0f,
-                                    onValueChange = { frac ->
-                                        val target = (frac * videoMeta.durationMs).toInt()
-                                        currentPosMs = target.toLong()
-                                        runCatching { mediaPlayerRef.value?.seekTo(target) }
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(26.dp)
-                                        .testTag("preview_seek_slider"),
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = NeonCyan,
-                                        activeTrackColor = ElectricBlue
-                                    )
-                                )
-                            }
                         }
                     }
                 }

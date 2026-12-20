@@ -99,7 +99,12 @@ class RecapApiClient(
               * သင့်အား ချစ်ပါသည် → မင်းကို ချစ်တယ် / မဟုတ်ပါလား → မဟုတ်ဘူးလား
               * မပြုလုပ်ပါနှင့် → မလုပ်ပါနဲ့ / မသွားပါနှင့် → မသွားနဲ့ / ဘယ်မှာလဲ? → ဘယ်မှာလဲ
             - Avoid stiff word-for-word English translationese; rewrite naturally the way Burmese people actually react and talk in real life.
-            - Preserve exact meaning and character emotion (anger, sadness, fear, humor, affection).
+            - TRANSLATION ACCURACY RULES (CRITICAL):
+              * Read the full sentence and surrounding dialogue context before translating so subjects, pronouns (he/she/they/we/you/I), and meanings are 100% accurate.
+              * NEVER flip or drop negations (not, don't, never, can't, won't, no) — double-check every negative sentence.
+              * Preserve numbers, names, relationships, questions vs statements, and key actions exactly without guessing or inventing words.
+              * For idioms, slang, or sarcasm, translate the TRUE intended meaning into natural everyday Burmese (never literal gibberish).
+              * Keep character emotion (anger, sadness, fear, humor, affection) faithful to the original line.
             - Use natural spoken endings (တယ်၊ ဘူး၊ ပြီ၊ မယ်၊ ပါ၊ နော်၊ လေ၊ ပေါ့၊ လား၊ လဲ၊ ကွာ၊ ဗျာ၊ ရှင့်) ONLY when they fit the character naturally.
             - NEVER invent narration, speaker names, Speaker A/B labels, headings, markdown, or explanations.
             - Output valid JSON with pure Myanmar Unicode spoken dialogue ONLY.
@@ -571,9 +576,9 @@ class RecapApiClient(
             throw IllegalStateException("Gemini ကိုယ်ပိုင် API Key မထည့်ရသေးပါ။ Settings တွင် ထည့်သွင်းပါ။")
         }
         val candidateModels = linkedSetOf(
-            "gemini-3.5-flash-lite",
-            "gemini-3.8-flash",
-            "gemini-2.5-flash"
+            "gemini-2.5-flash",
+            "gemini-2.0-flash",
+            "gemini-2.5-flash-lite"
         )
         var lastError: Exception? = null
         var discoveredAccountModels = false
@@ -638,7 +643,7 @@ class RecapApiClient(
                 put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))
             }))
             put("generationConfig", JSONObject().apply {
-                put("temperature", 0.35)
+                put("temperature", 0.15)
                 if (useJsonMime) {
                     put("responseMimeType", "application/json")
                 }

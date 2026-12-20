@@ -526,8 +526,12 @@ object VideoProcessor {
         }
 
         // Pure AI Voiceover only — ZERO original movie audio / BGM / environmental sound
+        // Apply smooth soft-knee limiting so Burmese narration stays loud & punchy without clipping
         for (i in 0 until totalSamples) {
-            timeline[i] = voiceTimeline[i]
+            val rawNorm = voiceTimeline[i] / 32767.0
+            val limited = softLimit(rawNorm)
+            timeline[i] = (limited * 32767.0)
+                .roundToInt()
                 .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
                 .toShort()
         }
@@ -538,7 +542,18 @@ object VideoProcessor {
         )
     }
 
-    internal fun normalizeLoudness(samples: ShortArray, targetRmsRatio: Double = 0.16): ShortArray {
+    private fun softLimit(x: Double): Double {
+        val threshold = 0.78
+        val absX = abs(x)
+        if (absX <= threshold) return x
+        val sign = if (x >= 0.0) 1.0 else -1.0
+        val excess = (absX - threshold) / (1.0 - threshold)
+        // Smooth asymptotic curve approaching 0.985 ceiling (zero harsh clipping)
+        val compressed = threshold + (0.985 - threshold) * kotlin.math.tanh(excess * 1.15)
+        return sign * compressed
+    }
+
+    internal fun normalizeLoudness(samples: ShortArray, targetRmsRatio: Double = 0.25): ShortArray {
         if (samples.isEmpty()) return samples
         var sumSq = 0.0
         var activeCount = 0
@@ -555,13 +570,13 @@ object VideoProcessor {
         val currentRms = kotlin.math.sqrt(sumSq / activeCount) / 32767.0
         if (currentRms < 1e-4) return samples
 
-        val desiredGain = (targetRmsRatio / currentRms).coerceIn(0.25, 4.5)
-        val maxSafeGain = (32767.0 * 0.90) / peak.toDouble()
-        val gain = min(desiredGain, maxSafeGain)
-        if (abs(gain - 1.0) < 0.04) return samples
+        // Push Burmese voiceover loud and clear while soft-limiting peaks smoothly
+        val gain = (targetRmsRatio / currentRms).coerceIn(0.4, 6.0)
+        if (abs(gain - 1.0) < 0.04 && peak < 31800) return samples
 
         return ShortArray(samples.size) { idx ->
-            (samples[idx] * gain)
+            val boosted = (samples[idx] / 32767.0) * gain
+            (softLimit(boosted) * 32767.0)
                 .roundToInt()
                 .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
                 .toShort()
@@ -587,16 +602,23 @@ object VideoProcessor {
         if (input.isEmpty() || srcRate <= 0 || srcRate == dstRate) return input
         val ratio = srcRate.toDouble() / dstRate.toDouble()
         val outLen = max(1, (input.size / ratio).roundToInt())
-        val out = ShortArray(outLen)
-        for (i in 0 until outLen) {
+        val lastIdx = input.size - 1
+        return ShortArray(outLen) { i ->
             val srcPos = i * ratio
-            val idx0 = srcPos.toInt().coerceIn(0, input.size - 1)
-            val idx1 = (idx0 + 1).coerceIn(0, input.size - 1)
-            val frac = srcPos - idx0
-            val v = input[idx0] * (1.0 - frac) + input[idx1] * frac
-            out[i] = v.roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+            val idx1 = srcPos.toInt().coerceIn(0, lastIdx)
+            val t = srcPos - idx1
+            val p0 = input[(idx1 - 1).coerceIn(0, lastIdx)].toDouble()
+            val p1 = input[idx1].toDouble()
+            val p2 = input[(idx1 + 1).coerceIn(0, lastIdx)].toDouble()
+            val p3 = input[(idx1 + 2).coerceIn(0, lastIdx)].toDouble()
+            // Catmull-Rom cubic interpolation for clean artifact-free upsampling
+            val a0 = -0.5 * p0 + 1.5 * p1 - 1.5 * p2 + 0.5 * p3
+            val a1 = p0 - 2.5 * p1 + 2.0 * p2 - 0.5 * p3
+            val a2 = -0.5 * p0 + 0.5 * p2
+            val a3 = p1
+            val sample = ((a0 * t + a1) * t + a2) * t + a3
+            sample.roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
         }
-        return out
     }
 
     private fun timeStretchToLength(input: ShortArray, targetLen: Int, sampleRate: Int): ShortArray {
