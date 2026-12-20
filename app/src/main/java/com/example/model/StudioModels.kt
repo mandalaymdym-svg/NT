@@ -19,8 +19,8 @@ enum class SttEngine(val label: String) {
 }
 
 enum class LlmEngine(val label: String) {
-    GROQ_LLAMA("Groq Llama"),
-    GEMINI_FREE("Gemini (Free Tier)")
+    GEMINI_FREE("Gemini (Primary • Free Tier)"),
+    GROQ_LLAMA("Groq Llama (Backup)")
 }
 
 // Nara Mini v1 (YeeNyunn/nara-mini-v1) is the ONLY TTS engine for NT Recap.
@@ -115,7 +115,7 @@ data class ApiSettings(
     val assemblyKey: String = "",
     val huggingFaceToken: String = "",
     val sttEngine: SttEngine = SttEngine.ASSEMBLY_AI,
-    val llmEngine: LlmEngine = LlmEngine.GROQ_LLAMA,
+    val llmEngine: LlmEngine = LlmEngine.GEMINI_FREE,
     val voiceEngine: VoiceEngine = VoiceEngine.NARA_MINI_V1,
     val voiceGender: VoiceGender = VoiceGender.FEMALE,
     val speakingSpeed: Float = 1.0f,
@@ -240,7 +240,7 @@ enum class PipelineStepType(val label: String, val subtitle: String) {
     UPLOAD("ဗီဒီယို Upload", "ရွေးချယ်ထားသော ဗီဒီယိုဖိုင်နှင့် Metadata စစ်ဆေးနေသည်"),
     TRANSCRIBE("အသံမှ စာသားပြောင်းခြင်း", "အသံထုတ်ယူပြီး AssemblyAI ဖြင့် Speaker နှင့် Timestamp ဖမ်းယူနေသည်"),
     SELECT_DIALOGUE("Dialogue ရွေးချယ်ခြင်း", "ဇာတ်ကောင်စကားပြောများကိုသာ စစ်ထုတ်ရွေးချယ်နေသည်"),
-    TRANSLATE("မြန်မာဘာသာ ပြောင်းလဲခြင်း", "Groq ဖြင့် သဘာဝကျသော မြန်မာ Unicode စကားပြော ပြောင်းနေသည်"),
+    TRANSLATE("မြန်မာဘာသာ ပြောင်းလဲခြင်း", "Gemini Free (Primary) / Groq ဖြင့် နေ့စဉ်သုံး မြန်မာ Unicode စကားပြော ပြောင်းနေသည်"),
     VOICEOVER("မြန်မာအသံ ထုတ်လုပ်ခြင်း", "Nara Mini v1 ($NARA_MINI_MODEL_ID) ဖြင့် မြန်မာအသံ ဖန်တီးနေသည်"),
     SYNC_TIMELINE("စာတန်းထိုး ပြင်ဆင်ခြင်း", "တကယ့် Audio Duration ဖြင့် Timeline နှင့် Timing တိုက်စစ်နေသည်"),
     PREPARE_RENDER("ဗီဒီယို Render အတွက် ပြင်ဆင်ခြင်း", "မူရင်းအသံဖယ်ရှားပြီး AI Voiceover Audio Pipeline အဆင်သင့်ပြင်နေသည်")

@@ -11,6 +11,8 @@ import com.example.model.WordTimestamp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -23,21 +25,32 @@ import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 
 class RecapApiClient(
     private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(60, TimeUnit.SECONDS)
-        .callTimeout(90, TimeUnit.SECONDS)
+        .dispatcher(Dispatcher().apply {
+            maxRequests = 16
+            maxRequestsPerHost = 6
+        })
+        .connectionPool(ConnectionPool(8, 2, TimeUnit.MINUTES))
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .callTimeout(60, TimeUnit.SECONDS)
         .build()
 ) : VoiceSynthesizerGateway {
+
+    private val lastHealthyNaraSpace = AtomicReference<String?>(null)
+    private val naraSpaceCooldownUntilMs = ConcurrentHashMap<String, Long>()
 
     companion object {
         const val NARA_PRIMARY_SPACE_URL = "https://ethanaung1-nara-tts.hf.space"
         const val NARA_MIRROR_SPACE_URL = "https://hugging-apps-nara-mini-v1-tts.hf.space"
+        private const val NARA_SPACE_COOLDOWN_MS = 60_000L
 
         private val BLOCKED_LOCAL_HOSTS = setOf("localhost", "127.0.0.1", "0.0.0.0", "::1", "10.0.2.2")
 
@@ -904,6 +917,74 @@ class RecapApiClient(
     // 4. Nara Mini v1 Myanmar TTS (YeeNyunn/nara-mini-v1 ONLY)
     //    No Gemini TTS, Edge TTS, StableTTS, or any other TTS fallback.
     // -------------------------------------------------------------------------
+    /**
+     * Best-effort lightweight ping to wake a sleeping Hugging Face Space before TTS begins.
+     * Never throws; silently records the first healthy Space so Step 5 hits it immediately.
+     */
+    suspend fun warmUpNaraSpace(
+        huggingFaceToken: String = "",
+        baseUrlOverride: String = ""
+    ) = withContext(Dispatchers.IO) {
+        val primaryBase = runCatching {
+            validateHttpsUrl(baseUrlOverride.trim().ifBlank { NARA_PRIMARY_SPACE_URL })
+        }.getOrDefault(NARA_PRIMARY_SPACE_URL)
+        val candidates = orderNaraEndpoints(primaryBase)
+        for ((baseUrl, _, _) in candidates) {
+            val ok = runCatching {
+                val reqBuilder = Request.Builder()
+                    .url("$baseUrl/gradio_api/info")
+                    .get()
+                if (huggingFaceToken.isNotBlank()) {
+                    reqBuilder.header("Authorization", "Bearer ${huggingFaceToken.trim()}")
+                }
+                client.newCall(reqBuilder.build()).execute().use { resp ->
+                    resp.isSuccessful && resp.body?.string().orEmpty().contains("generate")
+                }
+            }.getOrDefault(false)
+            if (ok) {
+                markNaraSpaceHealthy(baseUrl)
+                return@withContext
+            } else {
+                markNaraSpaceFailed(baseUrl)
+            }
+        }
+    }
+
+    internal fun orderNaraEndpoints(
+        primaryBase: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<Triple<String, String, Boolean>> {
+        val raw = buildList {
+            // Primary: YeeNyunn/nara-mini-v1 Gradio /generate_full (supports voice, normalize_numbers, and speed)
+            add(Triple(primaryBase, "/generate_full", true))
+            if (primaryBase != NARA_MIRROR_SPACE_URL) {
+                // Mirror running the EXACT same YeeNyunn/nara-mini-v1 model (/generate)
+                add(Triple(NARA_MIRROR_SPACE_URL, "/generate", false))
+            }
+        }
+        val preferred = lastHealthyNaraSpace.get()
+        return raw.sortedWith(
+            compareBy<Triple<String, String, Boolean>> { (baseUrl, _, _) ->
+                val cooldownUntil = naraSpaceCooldownUntilMs[baseUrl] ?: 0L
+                if (cooldownUntil > nowMs) 1 else 0
+            }.thenBy { (baseUrl, _, _) ->
+                if (preferred != null && baseUrl == preferred) 0 else 1
+            }
+        )
+    }
+
+    internal fun markNaraSpaceHealthy(baseUrl: String) {
+        lastHealthyNaraSpace.set(baseUrl)
+        naraSpaceCooldownUntilMs.remove(baseUrl)
+    }
+
+    internal fun markNaraSpaceFailed(baseUrl: String, nowMs: Long = System.currentTimeMillis()) {
+        naraSpaceCooldownUntilMs[baseUrl] = nowMs + NARA_SPACE_COOLDOWN_MS
+        if (lastHealthyNaraSpace.get() == baseUrl) {
+            lastHealthyNaraSpace.compareAndSet(baseUrl, null)
+        }
+    }
+
     override suspend fun synthesizeWithNaraMiniV1(
         text: String,
         gender: VoiceGender,
@@ -920,15 +1001,7 @@ class RecapApiClient(
         val preset = NaraVoicePreset.forGender(gender)
         val clampedSpeed = speakingSpeed.coerceIn(0.75f, 1.35f)
         val primaryBase = validateHttpsUrl(baseUrlOverride.trim().ifBlank { NARA_PRIMARY_SPACE_URL })
-
-        val candidateEndpoints = buildList {
-            // Primary: YeeNyunn/nara-mini-v1 Gradio /generate_full (supports voice, normalize_numbers, and speed)
-            add(Triple(primaryBase, "/generate_full", true))
-            if (primaryBase != NARA_MIRROR_SPACE_URL) {
-                // Mirror running the EXACT same YeeNyunn/nara-mini-v1 model (/generate)
-                add(Triple(NARA_MIRROR_SPACE_URL, "/generate", false))
-            }
-        }
+        val candidateEndpoints = orderNaraEndpoints(primaryBase)
 
         var lastError: Exception? = null
         for ((baseUrl, endpointPath, supportsSpeed) in candidateEndpoints) {
@@ -945,8 +1018,12 @@ class RecapApiClient(
                 validateNonSilentAudioBytes(wavBytes)
                 outputAudioFile.parentFile?.mkdirs()
                 FileOutputStream(outputAudioFile).use { it.write(wavBytes) }
+                markNaraSpaceHealthy(baseUrl)
                 return@withContext preset.voiceId
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
             } catch (e: Exception) {
+                markNaraSpaceFailed(baseUrl)
                 lastError = e
             }
         }

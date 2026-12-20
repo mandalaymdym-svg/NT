@@ -43,16 +43,22 @@ import com.example.subtitle.SubtitleCueGenerator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 
 data class StudioUiState(
     val videoMeta: VideoMeta? = null,
@@ -768,7 +774,16 @@ class StudioViewModel(
                 jobRepo.saveJob(jobEntity)
             }
 
+            var warmUpJob: Job? = null
             try {
+                // Pre-warm Nara Mini v1 Space in background while STT/Translation runs so Step 5 starts immediately.
+                warmUpJob = launch {
+                    apiClient.warmUpNaraSpace(
+                        huggingFaceToken = creds.huggingFaceToken,
+                        baseUrlOverride = creds.naraBaseUrlOverride
+                    )
+                }
+
                 // 1. ဗီဒီယို Upload (Source video verification)
                 currentStep = PipelineStepType.UPLOAD
                 if (!RecapJobRepository.isStageCompleted(jobEntity.completedStagesMask, currentStep)) {
@@ -856,7 +871,7 @@ class StudioViewModel(
                     markStep(currentStep, PipelineStepStatus.COMPLETED, "မြန်မာ Dialogue ${normalized.size} ခု အသင့်ဖြစ်ပါပြီ ($providerLabel)")
                 }
 
-                // 5. မြန်မာအသံ ထုတ်လုပ်ခြင်း (Nara Mini v1 ONLY + Actual Duration Measurement & Timing Validation)
+                // 5. မြန်မာအသံ ထုတ်လုပ်ခြင်း (Nara Mini v1 ONLY — Bounded Parallel Synthesis for maximum speed)
                 currentStep = PipelineStepType.VOICEOVER
                 val voicedSegments = mutableListOf<TranscriptSegment>()
                 if (RecapJobRepository.isStageCompleted(jobEntity.completedStagesMask, currentStep) &&
@@ -866,77 +881,49 @@ class StudioViewModel(
                     voicedSegments.addAll(translatedSegments)
                 } else {
                     val voicePreset = NaraVoicePreset.forGender(settings.voiceGender)
-                    markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "Nara Mini v1 (${voicePreset.displayName}) ဖြင့် မြန်မာအသံ ထုတ်လုပ်နေသည်...")
-                    for (i in translatedSegments.indices) {
-                        val seg = translatedSegments[i]
-                        val audioOut = File(workDir, "nara_vo_$i.wav")
-                        var textToSpeak = seg.burmeseText.ifBlank { seg.originalText }
-
-                        var outcome = voiceoverRouter.synthesizeSegment(
-                            text = textToSpeak,
-                            settings = settings,
-                            huggingFaceToken = creds.huggingFaceToken,
-                            baseUrlOverride = creds.naraBaseUrlOverride,
-                            outputAudioFile = audioOut
-                        )
-                        var measuredMs = VideoProcessor.measureAudioDurationMs(audioOut.absolutePath)
-                        if (measuredMs <= 0L) {
-                            throw IllegalStateException("Nara Mini v1 အသံဖိုင် Duration တိုင်းတာ၍ မရပါ (${audioOut.name})။")
-                        }
-
-                        val originalWindowMs = (seg.endMs - seg.startMs).coerceAtLeast(500L)
-                        val nextStart = translatedSegments.getOrNull(i + 1)?.startMs ?: meta.durationMs
-                        val maxAllowedWindowMs = minOf(originalWindowMs, (nextStart - seg.startMs - 50L).coerceAtLeast(450L))
-
-                        // Section 8 Timing Loop: Condense with Groq -> Re-synthesize with Nara Mini v1 -> Re-measure WAV
-                        var attempts = 0
-                        while (measuredMs > maxAllowedWindowMs && attempts < 2 && textToSpeak.length > 10) {
-                            attempts++
-                            val condensed = runCatching {
+                    markStep(
+                        currentStep,
+                        PipelineStepStatus.IN_PROGRESS,
+                        "Nara Mini v1 (${voicePreset.displayName}) ဖြင့် အမြန်ဆုံး အပြိုင်အသံထုတ်လုပ်နေသည်..."
+                    )
+                    // Wait only briefly for warm-up if still running, otherwise start synthesizing immediately
+                    if (warmUpJob.isActive) {
+                        runCatching { withTimeout(1_500L) { warmUpJob.join() } }
+                    }
+                    val synthesized = synthesizeSegmentsConcurrently(
+                        segments = translatedSegments,
+                        totalDurationMs = meta.durationMs,
+                        workDir = workDir,
+                        voiceoverRouter = voiceoverRouter,
+                        settings = settings,
+                        huggingFaceToken = creds.huggingFaceToken,
+                        baseUrlOverride = creds.naraBaseUrlOverride,
+                        maxConcurrency = 3,
+                        measureDurationMs = { path -> VideoProcessor.measureAudioDurationMs(path) },
+                        condenseSegment = { seg, targetWindowSec ->
+                            try {
                                 runTranslationWithFallback(creds, settings.llmEngine) { isGemini, key ->
                                     if (isGemini) {
-                                        apiClient.condenseBurmeseSegmentForWindowWithGemini(seg, maxAllowedWindowMs / 1000.0, key)
+                                        apiClient.condenseBurmeseSegmentForWindowWithGemini(seg, targetWindowSec, key)
                                     } else {
-                                        apiClient.condenseBurmeseSegmentForWindow(seg, maxAllowedWindowMs / 1000.0, key)
+                                        apiClient.condenseBurmeseSegmentForWindow(seg, targetWindowSec, key)
                                     }
                                 }
-                            }.getOrNull()
-                            if (condensed.isNullOrBlank() || condensed == textToSpeak) break
-
-                            textToSpeak = condensed
-                            outcome = voiceoverRouter.synthesizeSegment(
-                                text = textToSpeak,
-                                settings = settings,
-                                huggingFaceToken = creds.huggingFaceToken,
-                                baseUrlOverride = creds.naraBaseUrlOverride,
-                                outputAudioFile = audioOut
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (_: Exception) {
+                                null
+                            }
+                        },
+                        onSegmentDone = { completedCount, totalCount, measuredMs ->
+                            val stepFrac = completedCount.toFloat() / totalCount.toFloat()
+                            updateProgress(
+                                0.58f + stepFrac * 0.22f,
+                                "Nara Mini v1 Voiceover $completedCount/$totalCount (${measuredMs}ms)..."
                             )
-                            measuredMs = VideoProcessor.measureAudioDurationMs(audioOut.absolutePath)
                         }
-
-                        val hasTimingConflict = measuredMs > maxAllowedWindowMs
-                        val conflictMsg = if (hasTimingConflict) {
-                            "Timing Conflict: မူရင်း ${maxAllowedWindowMs}ms အတွင်း Nara Audio ${measuredMs}ms မဆံ့ပါ"
-                        } else null
-
-                        voicedSegments.add(
-                            seg.copy(
-                                burmeseText = textToSpeak,
-                                voiceAudioPath = audioOut.absolutePath,
-                                measuredAudioDurationMs = measuredMs,
-                                hasTimingConflict = hasTimingConflict,
-                                timingConflictReason = conflictMsg,
-                                detectedLanguage = outcome.detectedLanguage,
-                                providerUsed = outcome.providerUsed,
-                                voiceIdUsed = outcome.voiceIdUsed
-                            )
-                        )
-                        val stepFrac = (i + 1).toFloat() / translatedSegments.size.toFloat()
-                        updateProgress(
-                            0.58f + stepFrac * 0.22f,
-                            "Nara Mini v1 Voiceover ${i + 1}/${translatedSegments.size} (${measuredMs}ms)..."
-                        )
-                    }
+                    )
+                    voicedSegments.addAll(synthesized)
                     jobEntity = jobEntity.copy(
                         segmentsJson = RecapJobRepository.encodeSegments(voicedSegments),
                         voiceoverSummary = "Nara Mini v1 (${voicePreset.displayName})"
@@ -1095,6 +1082,8 @@ class StudioViewModel(
                         statusHeadline = "${currentStep.label} အဆင့်တွင် အမှားဖြစ်ပွားသည်"
                     )
                 }
+            } finally {
+                warmUpJob?.cancel()
             }
         }
     }
@@ -1459,6 +1448,114 @@ class StudioViewModel(
             )
         }
     }
+}
+
+internal suspend fun synthesizeSegmentsConcurrently(
+    segments: List<TranscriptSegment>,
+    totalDurationMs: Long,
+    workDir: File,
+    voiceoverRouter: VoiceoverRouter,
+    settings: ApiSettings,
+    huggingFaceToken: String,
+    baseUrlOverride: String,
+    maxConcurrency: Int = 3,
+    measureDurationMs: suspend (String) -> Long,
+    condenseSegment: suspend (TranscriptSegment, Double) -> String?,
+    onSegmentDone: (completedCount: Int, totalCount: Int, measuredMs: Long) -> Unit = { _, _, _ -> }
+): List<TranscriptSegment> = coroutineScope {
+    if (segments.isEmpty()) return@coroutineScope emptyList()
+    val semaphore = Semaphore(maxConcurrency.coerceIn(1, 6))
+    val doneCounter = AtomicInteger(0)
+    val total = segments.size
+
+    segments.mapIndexed { i, seg ->
+        async {
+            semaphore.withPermit {
+                val audioOut = File(workDir, "nara_vo_$i.wav")
+                var textToSpeak = seg.burmeseText.ifBlank { seg.originalText }
+
+                val existingMs = if (
+                    seg.voiceAudioPath == audioOut.absolutePath &&
+                    audioOut.exists() &&
+                    audioOut.length() > 512L
+                ) {
+                    measureDurationMs(audioOut.absolutePath)
+                } else {
+                    0L
+                }
+
+                var providerUsed = seg.providerUsed.ifBlank { "Nara Mini v1 ($NARA_MINI_MODEL_ID)" }
+                var voiceIdUsed = seg.voiceIdUsed.ifBlank { NaraVoicePreset.forGender(settings.voiceGender).voiceId }
+                var detectedLanguage = seg.detectedLanguage
+                var measuredMs = existingMs
+
+                if (measuredMs <= 0L) {
+                    val outcome = voiceoverRouter.synthesizeSegment(
+                        text = textToSpeak,
+                        settings = settings,
+                        huggingFaceToken = huggingFaceToken,
+                        baseUrlOverride = baseUrlOverride,
+                        outputAudioFile = audioOut
+                    )
+                    providerUsed = outcome.providerUsed
+                    voiceIdUsed = outcome.voiceIdUsed
+                    detectedLanguage = outcome.detectedLanguage
+                    measuredMs = measureDurationMs(audioOut.absolutePath)
+                    if (measuredMs <= 0L) {
+                        throw IllegalStateException("Nara Mini v1 အသံဖိုင် Duration တိုင်းတာ၍ မရပါ (${audioOut.name})။")
+                    }
+                }
+
+                val originalWindowMs = (seg.endMs - seg.startMs).coerceAtLeast(500L)
+                val nextStart = segments.getOrNull(i + 1)?.startMs ?: totalDurationMs
+                val maxAllowedWindowMs = minOf(originalWindowMs, (nextStart - seg.startMs - 50L).coerceAtLeast(450L))
+
+                // Fast timing loop: only condense & re-synthesize once when overflow is noticeable (> 250ms).
+                if (measuredMs > maxAllowedWindowMs + 250L && textToSpeak.length > 10) {
+                    val condensed = try {
+                        condenseSegment(seg, maxAllowedWindowMs / 1000.0)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (!condensed.isNullOrBlank() && condensed != textToSpeak) {
+                        textToSpeak = condensed
+                        val retryOutcome = voiceoverRouter.synthesizeSegment(
+                            text = textToSpeak,
+                            settings = settings,
+                            huggingFaceToken = huggingFaceToken,
+                            baseUrlOverride = baseUrlOverride,
+                            outputAudioFile = audioOut
+                        )
+                        providerUsed = retryOutcome.providerUsed
+                        voiceIdUsed = retryOutcome.voiceIdUsed
+                        detectedLanguage = retryOutcome.detectedLanguage
+                        measuredMs = measureDurationMs(audioOut.absolutePath)
+                    }
+                }
+
+                val hasTimingConflict = measuredMs > maxAllowedWindowMs
+                val conflictMsg = if (hasTimingConflict) {
+                    "Timing Conflict: မူရင်း ${maxAllowedWindowMs}ms အတွင်း Nara Audio ${measuredMs}ms မဆံ့ပါ"
+                } else null
+
+                val completedCount = doneCounter.incrementAndGet()
+                onSegmentDone(completedCount, total, measuredMs)
+
+                seg.copy(
+                    burmeseText = textToSpeak,
+                    voiceAudioPath = audioOut.absolutePath,
+                    measuredAudioDurationMs = measuredMs,
+                    hasTimingConflict = hasTimingConflict,
+                    timingConflictReason = conflictMsg,
+                    detectedLanguage = detectedLanguage,
+                    providerUsed = providerUsed,
+                    voiceIdUsed = voiceIdUsed
+                )
+            }
+        }
+    }.awaitAll()
 }
 
 fun formatMs(ms: Long): String {

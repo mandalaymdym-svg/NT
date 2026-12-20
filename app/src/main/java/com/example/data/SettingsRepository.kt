@@ -90,10 +90,10 @@ class SettingsRepository(
         val storedAsm = SecureKeyCrypto.decrypt(prefs[keyAssemblyEnc], pkg)
         val storedHf = SecureKeyCrypto.decrypt(prefs[keyHfTokenEnc], pkg)
         val savedLlm = prefs[keyLlmEngine]?.let { runCatching { LlmEngine.valueOf(it) }.getOrNull() }
-            ?: if (storedGemini.isNotBlank() && storedGroq1.isBlank() && storedGroq2.isBlank()) {
-                LlmEngine.GEMINI_FREE
-            } else {
+            ?: if (storedGemini.isBlank() && (storedGroq1.isNotBlank() || storedGroq2.isNotBlank())) {
                 LlmEngine.GROQ_LLAMA
+            } else {
+                LlmEngine.GEMINI_FREE
             }
 
         ApiSettings(

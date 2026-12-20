@@ -907,5 +907,129 @@ class VoiceoverEngineUpgradeTest {
         assertEquals(4_000L, plan.totalOutputDurationMs)
         assertEquals(0L, plan.skippedDurationMs)
     }
+
+    @Test
+    fun `gemini free tier is default primary llm engine and groq acts as backup when gemini is absent`() = kotlinx.coroutines.runBlocking {
+        assertEquals(com.example.model.LlmEngine.GEMINI_FREE, ApiSettings().llmEngine)
+        assertEquals(com.example.model.LlmEngine.GEMINI_FREE, com.example.model.LlmEngine.entries.first())
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = SettingsRepository(context, "gemini_primary_test_user")
+        repo.deleteAllApiKeys()
+
+        // When both Gemini and Groq keys are present with no saved engine override, Gemini is Primary
+        repo.saveSingleApiKey(ApiKeyField.GEMINI, "AIzaSyPrimaryTestKey987654")
+        repo.saveSingleApiKey(ApiKeyField.GROQ_PRIMARY, "gsk_backup_test_key_123456")
+        assertEquals(com.example.model.LlmEngine.GEMINI_FREE, repo.apiSettingsFlow.first().llmEngine)
+
+        // When only Groq is configured, gracefully default to Groq so Groq-only users keep working
+        repo.deleteApiKey(ApiKeyField.GEMINI)
+        assertEquals(com.example.model.LlmEngine.GROQ_LLAMA, repo.apiSettingsFlow.first().llmEngine)
+
+        repo.deleteAllApiKeys()
+    }
+
+    @Test
+    fun `nara endpoint ordering prefers healthy space and skips cooled down space`() {
+        val client = RecapApiClient()
+        val now = 100_000L
+
+        val initial = client.orderNaraEndpoints(RecapApiClient.NARA_PRIMARY_SPACE_URL, now)
+        assertEquals(RecapApiClient.NARA_PRIMARY_SPACE_URL, initial[0].first)
+        assertEquals(RecapApiClient.NARA_MIRROR_SPACE_URL, initial[1].first)
+
+        // Primary fails -> mirror is tried first during cooldown
+        client.markNaraSpaceFailed(RecapApiClient.NARA_PRIMARY_SPACE_URL, now)
+        client.markNaraSpaceHealthy(RecapApiClient.NARA_MIRROR_SPACE_URL)
+        val afterPrimaryFail = client.orderNaraEndpoints(RecapApiClient.NARA_PRIMARY_SPACE_URL, now + 5_000L)
+        assertEquals(RecapApiClient.NARA_MIRROR_SPACE_URL, afterPrimaryFail[0].first)
+        assertEquals(RecapApiClient.NARA_PRIMARY_SPACE_URL, afterPrimaryFail[1].first)
+
+        // After cooldown expires, last healthy Space still stays preferred until it fails
+        val afterCooldown = client.orderNaraEndpoints(RecapApiClient.NARA_PRIMARY_SPACE_URL, now + 65_000L)
+        assertEquals(RecapApiClient.NARA_MIRROR_SPACE_URL, afterCooldown[0].first)
+    }
+
+    @Test
+    fun `parallel nara synthesis overlaps work preserves segment order and avoids minor overflow retries`() = kotlinx.coroutines.runBlocking {
+        val tempDir = File(System.getProperty("java.io.tmpdir"), "nara_parallel_test_${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val active = java.util.concurrent.atomic.AtomicInteger(0)
+            val peakConcurrency = java.util.concurrent.atomic.AtomicInteger(0)
+            val synthCalls = java.util.concurrent.atomic.AtomicInteger(0)
+            val condenseCalls = java.util.concurrent.atomic.AtomicInteger(0)
+
+            val fakeGateway = object : com.example.audio.VoiceSynthesizerGateway {
+                override suspend fun synthesizeWithNaraMiniV1(
+                    text: String,
+                    gender: VoiceGender,
+                    speakingSpeed: Float,
+                    huggingFaceToken: String,
+                    baseUrlOverride: String,
+                    outputAudioFile: File
+                ): String {
+                    synthCalls.incrementAndGet()
+                    val nowActive = active.incrementAndGet()
+                    peakConcurrency.updateAndGet { prev -> maxOf(prev, nowActive) }
+                    kotlinx.coroutines.delay(60L)
+                    outputAudioFile.writeBytes(ByteArray(1024) { 1 })
+                    active.decrementAndGet()
+                    return "shoon"
+                }
+            }
+
+            val segs = (0 until 6).map { i ->
+                TranscriptSegment(
+                    index = i,
+                    startMs = i * 2000L,
+                    endMs = i * 2000L + 1500L,
+                    originalText = "line $i",
+                    burmeseText = "စာကြောင်းနံပါတ် $i ဖြစ်ပါတယ်"
+                )
+            }
+
+            val results = com.example.viewmodel.synthesizeSegmentsConcurrently(
+                segments = segs,
+                totalDurationMs = 15_000L,
+                workDir = tempDir,
+                voiceoverRouter = VoiceoverRouter(fakeGateway),
+                settings = ApiSettings(),
+                huggingFaceToken = "",
+                baseUrlOverride = "",
+                maxConcurrency = 3,
+                // 1700ms vs 1500ms window = +200ms minor overflow -> should NOT trigger slow condense retry
+                measureDurationMs = { 1700L },
+                condenseSegment = { _, _ ->
+                    condenseCalls.incrementAndGet()
+                    "အတို"
+                }
+            )
+
+            assertEquals(6, results.size)
+            assertEquals(listOf(0, 1, 2, 3, 4, 5), results.map { it.index })
+            assertTrue("Expected concurrent synthesis (peak >= 2), got ${peakConcurrency.get()}", peakConcurrency.get() >= 2)
+            assertEquals(6, synthCalls.get())
+            assertEquals(0, condenseCalls.get())
+            assertTrue(results.all { it.voiceAudioPath != null && File(it.voiceAudioPath).exists() })
+
+            // Re-running with already-valid WAV paths reuses them without redundant network calls
+            val reused = com.example.viewmodel.synthesizeSegmentsConcurrently(
+                segments = results,
+                totalDurationMs = 15_000L,
+                workDir = tempDir,
+                voiceoverRouter = VoiceoverRouter(fakeGateway),
+                settings = ApiSettings(),
+                huggingFaceToken = "",
+                baseUrlOverride = "",
+                maxConcurrency = 3,
+                measureDurationMs = { 1400L },
+                condenseSegment = { _, _ -> null }
+            )
+            assertEquals(6, reused.size)
+            assertEquals(6, synthCalls.get())
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }
 

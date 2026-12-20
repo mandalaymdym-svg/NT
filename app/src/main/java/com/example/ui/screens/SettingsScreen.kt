@@ -514,7 +514,7 @@ fun SettingsScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = "လိုအပ်သော Provider များ (AssemblyAI နှင့် Groq သို့မဟုတ် Gemini Free) ကိုယ်ပိုင် Key ထည့်သွင်းပြီးပါပြီ။",
+                                    text = "လိုအပ်သော Provider များ (AssemblyAI နှင့် Gemini Free Primary သို့မဟုတ် Groq Backup) ကိုယ်ပိုင် Key ထည့်သွင်းပြီးပါပြီ။",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = EmeraldSuccess
                                 )
@@ -533,24 +533,24 @@ fun SettingsScreen(
                         tag = "assembly_status"
                     )
                     ProviderStatusRow(
-                        name = "Groq (မြန်မာ ဘာသာပြန်)",
-                        status = when {
-                            diagnosticState.groqConnected != null -> diagnosticState.groqStatus
-                            draft.activeGroqKey().isNotBlank() -> "Configured (သိမ်းဆည်းပြီး)"
-                            else -> "Not Configured (Key မထည့်ရသေးပါ)"
-                        },
-                        connected = diagnosticState.groqConnected ?: draft.activeGroqKey().isNotBlank(),
-                        tag = "groq_status"
-                    )
-                    ProviderStatusRow(
-                        name = "Gemini (Free Tier ဘာသာပြန်)",
+                        name = "Gemini (Primary • Free Tier ဘာသာပြန်)",
                         status = when {
                             diagnosticState.geminiConnected != null -> diagnosticState.geminiStatus
                             draft.geminiKey.isNotBlank() -> "Configured (သိမ်းဆည်းပြီး)"
-                            else -> "Optional (Billing မလိုပါ)"
+                            else -> "Primary (Key မထည့်ရသေးပါ • Billing မလို)"
                         },
-                        connected = diagnosticState.geminiConnected ?: if (draft.geminiKey.isNotBlank()) true else null,
+                        connected = diagnosticState.geminiConnected ?: draft.geminiKey.isNotBlank(),
                         tag = "gemini_status"
+                    )
+                    ProviderStatusRow(
+                        name = "Groq (Backup ဘာသာပြန်)",
+                        status = when {
+                            diagnosticState.groqConnected != null -> diagnosticState.groqStatus
+                            draft.activeGroqKey().isNotBlank() -> "Configured (Backup သိမ်းဆည်းပြီး)"
+                            else -> "Optional (Backup)"
+                        },
+                        connected = diagnosticState.groqConnected ?: if (draft.activeGroqKey().isNotBlank()) true else null,
+                        tag = "groq_status"
                     )
                     ProviderStatusRow(
                         name = "Nara Mini v1 (မြန်မာ TTS)",
@@ -654,9 +654,34 @@ fun SettingsScreen(
                             )
 
                             PersonalApiKeyManagerCard(
-                                title = "Groq Primary API Key (Required)",
-                                helperNote = "သဘာဝကျသော မြန်မာ Unicode ဘာသာပြန်ရန် လိုအပ်ပါသည်",
-                                label = "Groq Primary Key",
+                                title = "Gemini API Key (Primary • Free Tier — Billing မလိုပါ)",
+                                helperNote = "ဦးစားပေး Primary ဘာသာပြန် AI • Google AI Studio မှ Billing မချိတ်ဘဲ Free Key ယူပြီး ထည့်သွင်းနိုင်ပါသည်။",
+                                label = "Gemini Free API Key (Primary)",
+                                value = draft.geminiKey,
+                                isSavedOnDevice = currentSettings.geminiKey.isNotBlank(),
+                                diagnosticConnected = diagnosticState.geminiConnected,
+                                diagnosticMessage = diagnosticState.geminiStatus,
+                                onValueChange = { draft = draft.copy(geminiKey = it) },
+                                onSaveOrUpdate = { onSaveSingleKey(ApiKeyField.GEMINI, draft.geminiKey) },
+                                onDelete = {
+                                    draft = draft.copy(geminiKey = "")
+                                    onDeleteApiKey(ApiKeyField.GEMINI)
+                                },
+                                onTest = { onTestSingleProvider(ApiKeyField.GEMINI, draft.geminiKey) },
+                                inputTag = "gemini_key_input",
+                                visibilityTag = "toggle_visibility_gemini_key",
+                                saveTag = "save_gemini_key_button",
+                                deleteTag = "delete_gemini_key_button",
+                                testTagName = "test_gemini_key_button",
+                                getKeyUrl = "https://aistudio.google.com/apikey",
+                                getKeyLabel = "Get Free Gemini Key",
+                                getKeyTag = "get_gemini_key_link"
+                            )
+
+                            PersonalApiKeyManagerCard(
+                                title = "Groq Primary API Key (Backup)",
+                                helperNote = "Gemini Key မရှိပါက သို့မဟုတ် Rate Limit ပြည့်ပါက Backup အဖြစ် အလိုအလျောက် ပြောင်းသုံးပေးပါမည်။",
+                                label = "Groq Primary Key (Backup)",
                                 value = draft.groqKey1,
                                 isSavedOnDevice = currentSettings.groqKey1.isNotBlank(),
                                 diagnosticConnected = diagnosticState.groqConnected,
@@ -680,7 +705,7 @@ fun SettingsScreen(
 
                             PersonalApiKeyManagerCard(
                                 title = "Groq Backup API Key (Optional)",
-                                helperNote = "Primary Key Rate Limit ပြည့်ပါက အလိုအလျောက် ပြောင်းသုံးနိုင်ရန်",
+                                helperNote = "Groq ပထမ Key Rate Limit ပြည့်ပါက ထပ်မံပြောင်းသုံးနိုင်ရန်",
                                 label = "Groq Backup Key (Optional)",
                                 value = draft.groqKey2,
                                 isSavedOnDevice = currentSettings.groqKey2.isNotBlank(),
@@ -701,31 +726,6 @@ fun SettingsScreen(
                                 getKeyUrl = "https://console.groq.com/keys",
                                 getKeyLabel = "Get Groq Key",
                                 getKeyTag = "get_groq_key_2_link"
-                            )
-
-                            PersonalApiKeyManagerCard(
-                                title = "Gemini API Key (Free Tier — Billing မလိုပါ)",
-                                helperNote = "Google AI Studio မှ Billing မချိတ်ဘဲ Free Key ယူပြီး ထည့်သွင်းနိုင်ပါသည်။ Groq အစား (သို့မဟုတ်) Backup အနေဖြင့် အလုပ်လုပ်ပါမည်။",
-                                label = "Gemini Free API Key (Optional)",
-                                value = draft.geminiKey,
-                                isSavedOnDevice = currentSettings.geminiKey.isNotBlank(),
-                                diagnosticConnected = diagnosticState.geminiConnected,
-                                diagnosticMessage = diagnosticState.geminiStatus,
-                                onValueChange = { draft = draft.copy(geminiKey = it) },
-                                onSaveOrUpdate = { onSaveSingleKey(ApiKeyField.GEMINI, draft.geminiKey) },
-                                onDelete = {
-                                    draft = draft.copy(geminiKey = "")
-                                    onDeleteApiKey(ApiKeyField.GEMINI)
-                                },
-                                onTest = { onTestSingleProvider(ApiKeyField.GEMINI, draft.geminiKey) },
-                                inputTag = "gemini_key_input",
-                                visibilityTag = "toggle_visibility_gemini_key",
-                                saveTag = "save_gemini_key_button",
-                                deleteTag = "delete_gemini_key_button",
-                                testTagName = "test_gemini_key_button",
-                                getKeyUrl = "https://aistudio.google.com/apikey",
-                                getKeyLabel = "Get Free Gemini Key",
-                                getKeyTag = "get_gemini_key_link"
                             )
 
                             PersonalApiKeyManagerCard(
