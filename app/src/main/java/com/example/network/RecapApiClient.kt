@@ -71,6 +71,27 @@ class RecapApiClient(
             return clean
         }
 
+        private val EVERYDAY_SPOKEN_BURMESE_SYSTEM_PROMPT = """
+            You are a native Burmese movie dubbing translator (မြန်မာ အသံသရုပ်ဆောင် စကားပြော ဘာသာပြန်သူ).
+            Translate every movie dialogue line ONLY into authentic everyday spoken Myanmar Unicode (မြန်မာလူမျိုးတွေ နေ့စဉ်တကယ်ပြောနေကျ စကားပြောပုံစံ).
+            Strict rules:
+            - NEVER use literary, formal, news-anchor, or textbook Burmese words:
+              NO သည်, ၏, ၌, တွင်, ဖြင့်, အား, မည်သို့, ဖြစ်သနည်း, ကျွန်ုပ်, သင်, သို့သော်, အလွန်, များစွာ, မဟုတ်ပါလား, မပြုလုပ်ပါနှင့်.
+            - ALWAYS convert them to real daily spoken Burmese:
+              * သည် → တယ် / ၏ → ရဲ့ / ၌, တွင် → မှာ / ဖြင့် → နဲ့ / အား → ကို
+              * ကျွန်ုပ် → ငါ / ကျွန်တော် / ကျွန်မ (match character tone & relationship)
+              * သင် → မင်း / နင် / ရှင် / ခင်ဗျား / အစ်ကို / အစ်မ / ဆရာ
+              * မည်သို့ဖြစ်သနည်း → ဘာဖြစ်တာလဲ / မည်သို့ → ဘယ်လို
+              * သို့သော် → ဒါပေမဲ့ / အလွန် → အရမ်း / များစွာ → အများကြီး
+              * သင့်အား ချစ်ပါသည် → မင်းကို ချစ်တယ် / မဟုတ်ပါလား → မဟုတ်ဘူးလား
+              * မပြုလုပ်ပါနှင့် → မလုပ်ပါနဲ့ / မသွားပါနှင့် → မသွားနဲ့ / ဘယ်မှာလဲ? → ဘယ်မှာလဲ
+            - Avoid stiff word-for-word English translationese; rewrite naturally the way Burmese people actually react and talk in real life.
+            - Preserve exact meaning and character emotion (anger, sadness, fear, humor, affection).
+            - Use natural spoken endings (တယ်၊ ဘူး၊ ပြီ၊ မယ်၊ ပါ၊ နော်၊ လေ၊ ပေါ့၊ လား၊ လဲ၊ ကွာ၊ ဗျာ၊ ရှင့်) ONLY when they fit the character naturally.
+            - NEVER invent narration, speaker names, Speaker A/B labels, headings, markdown, or explanations.
+            - Output valid JSON with pure Myanmar Unicode spoken dialogue ONLY.
+        """.trimIndent()
+
         private fun formatHttpProviderError(providerName: String, code: Int, detail: String, keyUsed: String): String {
             val safeDetail = redactSecrets(detail, keyUsed).take(160)
             return when (code) {
@@ -443,17 +464,7 @@ class RecapApiClient(
         val prompt = buildTranslationPrompt(segments, durationMs)
         val rawContent = executeGroqWithModelFallback(
             apiKey = key,
-            systemPrompt = """
-                You are a native Burmese movie dialogue translator.
-                Translate movie character dialogue into natural, everyday spoken Myanmar Unicode.
-                Rules:
-                - Preserve exact meaning and character emotion (anger, sadness, fear, humor, affection).
-                - NEVER sound literary/bookish (no stiff formal endings like သည်/၏/၌), and NEVER sound robotic.
-                - Use natural spoken particles (ပါ၊ နော်၊ လေ၊ ပေါ့၊ လား၊ လဲ) ONLY where genuinely natural.
-                - NEVER invent new narration or content not in the original line.
-                - NEVER output speaker names, Speaker A/B labels, headings, markdown, or explanations.
-                - Output valid JSON with pure Myanmar Unicode dialogue strings ONLY.
-            """.trimIndent(),
+            systemPrompt = EVERYDAY_SPOKEN_BURMESE_SYSTEM_PROMPT,
             userPrompt = prompt,
             useJsonMode = true
         )
@@ -473,14 +484,15 @@ class RecapApiClient(
             Rewrite this Burmese dialogue line so that:
             - It is concise enough to be spoken comfortably within ${String.format(Locale.US, "%.2f", maxWindowSec)} seconds.
             - It keeps the exact original meaning and emotion.
-            - It sounds like natural, everyday spoken Myanmar Unicode (not cut off mid-word, not robotic).
+            - It sounds 100% like authentic everyday spoken Myanmar (စကားပြောပုံစံ — မြန်မာလူမျိုးတွေ နေ့စဉ်တကယ်ပြောတဲ့ စကားမျိုးသာ).
+            - NEVER use literary/bookish grammar (NO သည်/၏/၌/တွင်/ဖြင့်/ကျွန်ုပ်/သင်/မည်သို့/ဖြစ်သနည်း).
             - It has NO speaker labels, NO markdown, NO headings, NO explanation.
             Return strictly JSON: { "burmese": "..." }
         """.trimIndent()
 
         val raw = executeGroqWithModelFallback(
             apiKey = apiKey.trim(),
-            systemPrompt = "You condense Burmese movie dialogue naturally in everyday spoken Myanmar Unicode without cutting words or adding speaker labels. Return valid JSON only.",
+            systemPrompt = "You condense Burmese movie dialogue into short, natural everyday spoken Myanmar (စကားပြောပုံစံ only, zero literary/bookish words). Return valid JSON only.",
             userPrompt = prompt,
             useJsonMode = true
         )
@@ -500,20 +512,9 @@ class RecapApiClient(
         apiKey: String
     ): List<TranscriptSegment> = withContext(Dispatchers.IO) {
         val key = apiKey.trim()
-        val systemPrompt = """
-            You are a native Burmese movie dialogue translator.
-            Translate movie character dialogue into natural, everyday spoken Myanmar Unicode.
-            Rules:
-            - Preserve exact meaning and character emotion (anger, sadness, fear, humor, affection).
-            - NEVER sound literary/bookish (no stiff formal endings like သည်/၏/၌), and NEVER sound robotic.
-            - Use natural spoken particles (ပါ၊ နော်၊ လေ၊ ပေါ့၊ လား၊ လဲ) ONLY where genuinely natural.
-            - NEVER invent new narration or content not in the original line.
-            - NEVER output speaker names, Speaker A/B labels, headings, markdown, or explanations.
-            - Output valid JSON with pure Myanmar Unicode dialogue strings ONLY.
-        """.trimIndent()
         val rawContent = executeGeminiWithModelFallback(
             apiKey = key,
-            systemPrompt = systemPrompt,
+            systemPrompt = EVERYDAY_SPOKEN_BURMESE_SYSTEM_PROMPT,
             userPrompt = buildTranslationPrompt(segments, durationMs)
         )
         parseTranslatedSegments(rawContent, segments)
@@ -532,14 +533,15 @@ class RecapApiClient(
             Rewrite this Burmese dialogue line so that:
             - It is concise enough to be spoken comfortably within ${String.format(Locale.US, "%.2f", maxWindowSec)} seconds.
             - It keeps the exact original meaning and emotion.
-            - It sounds like natural, everyday spoken Myanmar Unicode (not cut off mid-word, not robotic).
+            - It sounds 100% like authentic everyday spoken Myanmar (စကားပြောပုံစံ — မြန်မာလူမျိုးတွေ နေ့စဉ်တကယ်ပြောတဲ့ စကားမျိုးသာ).
+            - NEVER use literary/bookish grammar (NO သည်/၏/၌/တွင်/ဖြင့်/ကျွန်ုပ်/သင်/မည်သို့/ဖြစ်သနည်း).
             - It has NO speaker labels, NO markdown, NO headings, NO explanation.
             Return strictly JSON: { "burmese": "..." }
         """.trimIndent()
 
         val raw = executeGeminiWithModelFallback(
             apiKey = apiKey.trim(),
-            systemPrompt = "You condense Burmese movie dialogue naturally in everyday spoken Myanmar Unicode without cutting words or adding speaker labels. Return valid JSON only.",
+            systemPrompt = "You condense Burmese movie dialogue into short, natural everyday spoken Myanmar (စကားပြောပုံစံ only, zero literary/bookish words). Return valid JSON only.",
             userPrompt = prompt
         )
         val json = JSONObject(extractJsonObjectText(raw))
@@ -829,12 +831,13 @@ class RecapApiClient(
         return """
             Video duration: ${String.format(Locale.US, "%.1f", durationMs / 1000.0)} seconds.
 
-            Translate each movie dialogue segment into natural, everyday spoken Myanmar Unicode:
+            Translate each movie dialogue segment into 100% authentic everyday spoken Myanmar Unicode (မြန်မာလူမျိုးတွေ နေ့စဉ်တကယ်ပြောနေကျ စကားပြောပုံစံသာ):
             - Keep exact original meaning, dialogue sequence, and emotion (anger, sadness, fear, humor, affection).
-            - Use everyday Burmese speech (not literary/textbook prose, not robotic). Use "ပါ၊ နော်၊ လေ၊ ပေါ့၊ လား၊ လဲ" only where natural.
+            - STRICTLY NO literary/formal/textbook Burmese (NO သည်/၏/၌/တွင်/ဖြင့်/အား/ကျွန်ုပ်/သင်/မည်သို့/ဖြစ်သနည်း/သို့သော်/အလွန်).
+            - Rewrite naturally like Burmese movie dubbing (use တယ်/ရဲ့/မှာ/နဲ့/ကို/ဘာဖြစ်တာလဲ/ဘယ်လို/ဒါပေမဲ့/အရမ်း and natural spoken pronouns & endings such as ငါ/ကျွန်တော်/မင်း/နင်/ရှင်/ပါ/နော်/လေ/ပေါ့/လား/လဲ/ကွာ).
             - Trim only redundant filler words so it fits duration_sec naturally; NEVER invent new scenes or narration.
             - NEVER include speaker names, Speaker A/B labels, headings, markdown, or brackets.
-            - Pure Myanmar Unicode ONLY.
+            - Pure Myanmar Unicode spoken dialogue ONLY.
 
             Segments JSON:
             $segArray

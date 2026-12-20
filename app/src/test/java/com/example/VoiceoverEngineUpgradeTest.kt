@@ -839,5 +839,73 @@ class VoiceoverEngineUpgradeTest {
 
         repo.deleteAllApiKeys()
     }
+
+    @Test
+    fun `DialogueTimelineCompactor skips non-dialogue silent gaps and keeps audio cues locked`() {
+        val cues = listOf(
+            com.example.model.SubtitleCue(
+                dialogueId = "d1",
+                subtitleText = "မင်္ဂလာပါ",
+                displaySubtitleText = "မင်္ဂလာပါ",
+                startTimeMs = 2_000L,
+                endTimeMs = 4_000L,
+                voiceAudioPath = "/tmp/a1.wav"
+            ),
+            com.example.model.SubtitleCue(
+                dialogueId = "d2",
+                subtitleText = "ဘာဖြစ်တာလဲ",
+                displaySubtitleText = "ဘာဖြစ်တာလဲ",
+                startTimeMs = 10_000L,
+                endTimeMs = 12_000L,
+                voiceAudioPath = "/tmp/a2.wav"
+            )
+        )
+
+        val plan = com.example.media.DialogueTimelineCompactor.buildPlan(
+            videoDurationMs = 15_000L,
+            cues = cues
+        )
+
+        assertTrue(plan.isCompacted)
+        assertEquals(2, plan.ranges.size)
+        // [1850..4200] (2350ms) + [9850..12200] (2350ms) = 4700ms total; 10300ms skipped
+        assertEquals(4_700L, plan.totalOutputDurationMs)
+        assertEquals(10_300L, plan.skippedDurationMs)
+
+        // First cue starts at 150ms (prePad) in compacted video; second starts right after first range + prePad
+        assertEquals(150L, plan.remappedCues[0].startTimeMs)
+        assertEquals(2_150L, plan.remappedCues[0].endTimeMs)
+        assertEquals(2_500L, plan.remappedCues[1].startTimeMs)
+        assertEquals(4_500L, plan.remappedCues[1].endTimeMs)
+
+        // Source <-> output mapping agrees at dialogue start points
+        assertEquals(2_000L, plan.mapOutputMsToSourceMs(plan.remappedCues[0].startTimeMs))
+        assertEquals(10_000L, plan.mapOutputMsToSourceMs(plan.remappedCues[1].startTimeMs))
+
+        // PCM compaction produces exact expected length and preserves audio energy in kept range
+        val sampleRate = 1000
+        val fullPcm = ShortArray(15_000)
+        for (i in 2_000 until 4_000) fullPcm[i] = 10_000
+        for (i in 10_000 until 12_000) fullPcm[i] = 12_000
+        val compacted = com.example.media.DialogueTimelineCompactor.compactPcm(fullPcm, sampleRate, plan)
+        assertEquals(4_700, compacted.size)
+        assertEquals(10_000.toShort(), compacted[1_000])
+        assertEquals(12_000.toShort(), compacted[3_500])
+    }
+
+    @Test
+    fun `DialogueTimelineCompactor merges close dialogue gaps without unnecessary cuts`() {
+        val cues = listOf(
+            com.example.model.SubtitleCue("d1", "အေးပါ", "အေးပါ", 100L, 1_500L, "/tmp/a1.wav"),
+            com.example.model.SubtitleCue("d2", "သွားမယ်", "သွားမယ်", 1_900L, 3_800L, "/tmp/a2.wav")
+        )
+        val plan = com.example.media.DialogueTimelineCompactor.buildPlan(
+            videoDurationMs = 4_000L,
+            cues = cues
+        )
+        assertFalse(plan.isCompacted)
+        assertEquals(4_000L, plan.totalOutputDurationMs)
+        assertEquals(0L, plan.skippedDurationMs)
+    }
 }
 

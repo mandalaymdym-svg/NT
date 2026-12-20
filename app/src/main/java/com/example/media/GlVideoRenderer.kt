@@ -110,6 +110,7 @@ object GlVideoRenderer {
         aspectRatioOption: VideoAspectRatioOption,
         qualityOption: VideoQualityOption,
         outMp4File: File,
+        compactedPlan: CompactedTimelinePlan? = null,
         onStageProgress: (RenderStage, Float, String) -> Unit
     ) = withContext(Dispatchers.IO) {
         val cacheDir = outMp4File.parentFile ?: context.cacheDir
@@ -117,18 +118,29 @@ object GlVideoRenderer {
         val tempVideoMp4 = File(cacheDir, "tmp_video_${System.currentTimeMillis()}.mp4")
         val (outW, outH) = resolveOutputDimensions(videoMeta, aspectRatioOption, qualityOption)
 
-        val audioDurationMs = (timelinePcm.size.toLong() * 1000L) / AUDIO_SAMPLE_RATE.toLong()
-        val maxCueEndMs = subtitleCues.maxOfOrNull { it.endTimeMs } ?: 0L
-        val targetDurationMs = max(max(1000L, videoMeta.durationMs), max(audioDurationMs, maxCueEndMs))
+        val plan = compactedPlan ?: DialogueTimelineCompactor.buildPlan(videoMeta.durationMs, subtitleCues)
+        val activeCues = if (plan.isCompacted) plan.remappedCues else subtitleCues
+        val compactedPcm = DialogueTimelineCompactor.compactPcm(timelinePcm, AUDIO_SAMPLE_RATE, plan)
+
+        val audioDurationMs = (compactedPcm.size.toLong() * 1000L) / AUDIO_SAMPLE_RATE.toLong()
+        val maxCueEndMs = activeCues.maxOfOrNull { it.endTimeMs } ?: 0L
+        val baseDurationMs = if (plan.isCompacted) plan.totalOutputDurationMs else videoMeta.durationMs
+        val targetDurationMs = max(max(1000L, baseDurationMs), max(audioDurationMs, maxCueEndMs))
         val targetSamples = ((targetDurationMs * AUDIO_SAMPLE_RATE) / 1000L).toInt().coerceAtLeast(AUDIO_SAMPLE_RATE)
-        val alignedPcm = if (timelinePcm.size >= targetSamples) {
-            timelinePcm
+        val alignedPcm = if (compactedPcm.size >= targetSamples) {
+            compactedPcm
         } else {
-            ShortArray(targetSamples).also { System.arraycopy(timelinePcm, 0, it, 0, timelinePcm.size) }
+            ShortArray(targetSamples).also { System.arraycopy(compactedPcm, 0, it, 0, compactedPcm.size) }
         }
 
         try {
-            onStageProgress(RenderStage.STARTING, 0.04f, "Render ပြင်ဆင်မှု စတင်နေသည် (${outW}×${outH})...")
+            val startMsg = if (plan.isCompacted) {
+                val skippedSec = String.format(java.util.Locale.US, "%.1f", plan.skippedDurationMs / 1000.0)
+                "အသံမပါသည့် အခန်း ${skippedSec}s ကျော်ချပြီး Render စတင်နေသည် (${outW}×${outH})..."
+            } else {
+                "Render ပြင်ဆင်မှု စတင်နေသည် (${outW}×${outH})..."
+            }
+            onStageProgress(RenderStage.STARTING, 0.04f, startMsg)
 
             onStageProgress(RenderStage.MERGING_VOICEOVER, 0.10f, "Nara Mini v1 Voiceover Audio track ပေါင်းစည်းနေသည်...")
             encodePcmToM4a(alignedPcm, tempAudioM4a)
@@ -138,7 +150,8 @@ object GlVideoRenderer {
                 context = context,
                 videoMeta = videoMeta,
                 targetDurationMs = targetDurationMs,
-                subtitleCues = subtitleCues,
+                timelinePlan = plan,
+                subtitleCues = activeCues,
                 subtitleConfig = subtitleConfig,
                 blurConfig = blurConfig,
                 watermarkConfig = watermarkConfig,
@@ -147,7 +160,7 @@ object GlVideoRenderer {
                 videoBitrate = qualityOption.bitrateBps,
                 outVideoOnlyMp4 = tempVideoMp4
             ) { videoProgress ->
-                val stage = if (subtitleConfig.enabled && subtitleCues.isNotEmpty()) {
+                val stage = if (subtitleConfig.enabled && activeCues.isNotEmpty()) {
                     RenderStage.BURNING_SUBTITLES
                 } else {
                     RenderStage.VIDEO_PROCESSING
@@ -257,6 +270,7 @@ object GlVideoRenderer {
         context: Context,
         videoMeta: VideoMeta,
         targetDurationMs: Long,
+        timelinePlan: CompactedTimelinePlan,
         subtitleCues: List<SubtitleCue>,
         subtitleConfig: SubtitleConfig,
         blurConfig: BlurOverlayConfig,
@@ -369,14 +383,39 @@ object GlVideoRenderer {
         var yuvBufferHolder = YuvPlaneBuffers(0, 0)
 
         try {
+            var previousSourcePtsUs = -1L
             for (frameIdx in 0 until totalFrames) {
                 val targetPtsUs = (frameIdx * 1_000_000L) / FPS
                 val targetPtsNs = targetPtsUs * 1000L
                 val currentMs = targetPtsUs / 1000L
+                val sourceMs = if (timelinePlan.isCompacted) {
+                    timelinePlan.mapOutputMsToSourceMs(currentMs)
+                } else {
+                    currentMs
+                }
+                val sourcePtsUs = sourceMs * 1000L
+
+                val jumpedAcrossCut = timelinePlan.isCompacted &&
+                    previousSourcePtsUs >= 0L &&
+                    (sourcePtsUs - previousSourcePtsUs) > 2_000_000L
+                if (jumpedAcrossCut && !useRgbaFallback) {
+                    runCatching {
+                        extractor.seekTo(sourcePtsUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                        decoder.flush()
+                        decInputDone = false
+                        decOutputDone = false
+                        lastDecodedPtsUs = -1L
+                    }
+                } else if (frameIdx == 0L && timelinePlan.isCompacted && sourcePtsUs > 1_000_000L) {
+                    runCatching {
+                        extractor.seekTo(sourcePtsUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                    }
+                }
+                previousSourcePtsUs = sourcePtsUs
 
                 if (!useRgbaFallback) {
                     var decTryAgainCount = 0
-                    while (!decOutputDone && (!uploadedFirstFrame || lastDecodedPtsUs < targetPtsUs)) {
+                    while (!decOutputDone && (!uploadedFirstFrame || lastDecodedPtsUs < sourcePtsUs)) {
                         if (!decInputDone) {
                             val inIdx = decoder.dequeueInputBuffer(5_000)
                             if (inIdx >= 0) {
@@ -448,10 +487,10 @@ object GlVideoRenderer {
                     }
                     if (!uploadedFirstFrame || currentMs - lastFallbackSampleMs >= 100L) {
                         val rawFrame = fallbackRetriever.getFrameAtTime(
-                            targetPtsUs,
+                            sourcePtsUs,
                             android.media.MediaMetadataRetriever.OPTION_CLOSEST
                         ) ?: fallbackRetriever.getFrameAtTime(
-                            targetPtsUs,
+                            sourcePtsUs,
                             android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC
                         )
                         if (rawFrame != null) {

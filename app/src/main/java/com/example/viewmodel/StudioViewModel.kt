@@ -14,6 +14,7 @@ import com.example.data.RecapJobRepository
 import com.example.data.ResolvedBackendCredentials
 import com.example.data.SettingsRepository
 import com.example.data.StudioDatabase
+import com.example.media.DialogueTimelineCompactor
 import com.example.media.GlVideoRenderer
 import com.example.media.VideoProcessor
 import com.example.model.APP_BRAND_NAME
@@ -1211,6 +1212,9 @@ class StudioViewModel(
                     overlaySnap.qualityOption
                 )
 
+                val timelinePlan = DialogueTimelineCompactor.buildPlan(meta.durationMs, subtitleCues)
+                val renderCues = if (timelinePlan.isCompacted) timelinePlan.remappedCues else subtitleCues
+
                 withTimeout(15 * 60 * 1000L) {
                     GlVideoRenderer.renderFullLengthRecapMp4(
                         context = context,
@@ -1222,7 +1226,8 @@ class StudioViewModel(
                         watermarkConfig = overlaySnap.watermarkConfig,
                         aspectRatioOption = overlaySnap.aspectRatioOption,
                         qualityOption = overlaySnap.qualityOption,
-                        outMp4File = outMp4File
+                        outMp4File = outMp4File,
+                        compactedPlan = timelinePlan
                     ) { stage, prog, msg ->
                         _uiState.update {
                             it.copy(
@@ -1243,15 +1248,23 @@ class StudioViewModel(
                     )
                 }
 
+                val expectedDurationMs = if (timelinePlan.isCompacted) {
+                    maxOf(800L, timelinePlan.totalOutputDurationMs)
+                } else {
+                    maxOf(800L, meta.durationMs)
+                }
                 val verified = VideoProcessor.verifyExportedMp4(
                     file = outMp4File,
                     expectedWidth = expectedW,
                     expectedHeight = expectedH,
-                    expectedMinDurationMs = maxOf(800L, meta.durationMs),
+                    expectedMinDurationMs = expectedDurationMs,
                     expectNonSilentAudio = true
                 )
 
-                val validationMsg = "Validation Passed • ${verified.width}×${verified.height} ${verified.codecSummary} • ${overlaySnap.subtitleConfig.fontFamily.label} Subtitle • မူရင်းအသံ 0%"
+                val skipNote = if (timelinePlan.isCompacted) {
+                    " • အသံမပါသည့် ${String.format(Locale.US, "%.1f", timelinePlan.skippedDurationMs / 1000.0)}s ကျော်ချပြီး"
+                } else ""
+                val validationMsg = "Validation Passed • ${verified.width}×${verified.height} ${verified.codecSummary} • ${overlaySnap.subtitleConfig.fontFamily.label} Subtitle • မူရင်းအသံ 0%$skipNote"
                 val conflictCount = segments.count { it.hasTimingConflict }
 
                 // Safe temp file cleanup only AFTER successful MP4 validation
@@ -1278,7 +1291,7 @@ class StudioViewModel(
                     qualityName = overlaySnap.qualityOption.name,
                     isValidated = true,
                     validationSummary = validationMsg,
-                    statusHeadline = "Final MP4 ထုတ်လုပ်ပြီးစီးပါပြီ (${verified.width}×${verified.height})"
+                    statusHeadline = "Final MP4 ထုတ်လုပ်ပြီးစီးပါပြီ (${verified.width}×${verified.height})$skipNote"
                 )
                 lastPersistedJob = updatedJob
                 runCatching { jobRepo.saveJob(updatedJob) }
@@ -1304,7 +1317,7 @@ class StudioViewModel(
                             aspectRatioOption = overlaySnap.aspectRatioOption,
                             qualityOption = overlaySnap.qualityOption,
                             segments = segments,
-                            subtitleCues = subtitleCues,
+                            subtitleCues = renderCues,
                             subtitleFontUsed = overlaySnap.subtitleConfig.fontFamily.label,
                             timingConflictCount = conflictCount,
                             isValidated = true,
@@ -1312,7 +1325,7 @@ class StudioViewModel(
                             voiceoverProviderSummary = updatedJob.voiceoverSummary,
                             savedVideoUri = null
                         ),
-                        userNotice = "Final MP4 ထုတ်လုပ်ပြီး Preview ကြည့်ရှုနိုင်ပါပြီ"
+                        userNotice = "Final MP4 ထုတ်လုပ်ပြီး Preview ကြည့်ရှုနိုင်ပါပြီ$skipNote"
                     )
                 }
             } catch (te: TimeoutCancellationException) {
