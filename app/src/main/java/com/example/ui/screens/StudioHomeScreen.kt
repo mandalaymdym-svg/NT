@@ -239,13 +239,14 @@ fun StudioHomeScreen(
                             disabledContentColor = SoftBlueText.copy(alpha = 0.6f)
                         )
                     ) {
+                        val s = com.example.model.AppStrings.of(apiSettings.appLanguage)
                         Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(
                             text = if (uiState.videoMeta == null) {
-                                "ဗီဒီယို ရွေးချယ်ပြီး စတင်ပါ"
+                                s.selectVideoFirst
                             } else {
-                                "စတင်မည် (${formatMs(uiState.videoMeta.durationMs)} • ${uiState.overlayConfig.qualityOption.label})"
+                                "${s.startRecap} (${formatMs(uiState.videoMeta.durationMs)} • ${uiState.overlayConfig.qualityOption.label})"
                             },
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
@@ -289,13 +290,14 @@ fun StudioHomeScreen(
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                val s = com.example.model.AppStrings.of(apiSettings.appLanguage)
                 // Comfortable 4-across tool tabs
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     StudioToolTabPill(
-                        title = "စာတန်း",
+                        title = s.tabSubtitle,
                         icon = Icons.Rounded.Subtitles,
                         selected = uiState.activeToolTab == StudioToolTab.SUBTITLE,
                         onClick = { onSelectTab(StudioToolTab.SUBTITLE) },
@@ -304,7 +306,7 @@ fun StudioHomeScreen(
                             .testTag("tile_subtitles")
                     )
                     StudioToolTabPill(
-                        title = "Blur",
+                        title = s.tabBlur,
                         icon = Icons.Rounded.BlurOn,
                         selected = uiState.activeToolTab == StudioToolTab.BLUR,
                         onClick = { onSelectTab(StudioToolTab.BLUR) },
@@ -313,7 +315,7 @@ fun StudioHomeScreen(
                             .testTag("tile_blur")
                     )
                     StudioToolTabPill(
-                        title = "Output",
+                        title = s.tabOutput,
                         icon = Icons.Rounded.AspectRatio,
                         selected = uiState.activeToolTab == StudioToolTab.VIDEO_OUTPUT,
                         onClick = { onSelectTab(StudioToolTab.VIDEO_OUTPUT) },
@@ -322,7 +324,7 @@ fun StudioHomeScreen(
                             .testTag("tile_video_output")
                     )
                     StudioToolTabPill(
-                        title = "Mark",
+                        title = s.tabWatermark,
                         icon = Icons.AutoMirrored.Rounded.BrandingWatermark,
                         selected = uiState.activeToolTab == StudioToolTab.WATERMARK,
                         onClick = { onSelectTab(StudioToolTab.WATERMARK) },
@@ -383,7 +385,7 @@ fun StudioHomeScreen(
                     ) {
                         Icon(Icons.AutoMirrored.Rounded.VolumeDown, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(16.dp))
                         Text(
-                            text = "မူရင်းအသံ ဖယ်ရှားထားသည် (0% • မြန်မာအသံ သီးသန့်)",
+                            text = s.originalAudioRemoved,
                             style = MaterialTheme.typography.labelSmall,
                             color = SoftBlueText
                         )
@@ -547,8 +549,8 @@ private fun SubtitleControlsPanel(
             CompactStepper(
                 label = "အပေါ်/အောက်",
                 valueText = "${(config.verticalPosition * 100).roundToInt()}%",
-                onMinus = { onUpdate { it.copy(verticalPosition = (it.verticalPosition - 0.04f).coerceIn(0.08f, 0.92f)) } },
-                onPlus = { onUpdate { it.copy(verticalPosition = (it.verticalPosition + 0.04f).coerceIn(0.08f, 0.92f)) } },
+                onMinus = { onUpdate { it.copy(verticalPosition = (it.verticalPosition - 0.02f).coerceIn(0.08f, 0.92f)) } },
+                onPlus = { onUpdate { it.copy(verticalPosition = (it.verticalPosition + 0.02f).coerceIn(0.08f, 0.92f)) } },
                 tag = "subtitle_vertical_slider",
                 modifier = Modifier.weight(1f)
             )
@@ -564,8 +566,9 @@ private fun SubtitleControlsPanel(
             CompactStepper(
                 label = "ဘောင်အထူ",
                 valueText = "${config.outlineThickness.roundToInt()}px",
-                onMinus = { onUpdate { it.copy(outlineThickness = (it.outlineThickness - 1f).coerceIn(1f, 12f)) } },
-                onPlus = { onUpdate { it.copy(outlineThickness = (it.outlineThickness + 1f).coerceIn(1f, 12f)) } },
+                onMinus = { onUpdate { it.copy(outlineThickness = (it.outlineThickness - 1f).coerceIn(0f, 16f)) } },
+                onPlus = { onUpdate { it.copy(outlineThickness = (it.outlineThickness + 1f).coerceIn(0f, 16f)) } },
+                tag = "subtitle_outline_thickness_stepper",
                 modifier = Modifier.weight(1f)
             )
         }
@@ -626,12 +629,10 @@ private fun BlurControlsPanel(
                 label = "အပေါ်/အောက်",
                 valueText = "${(config.centerY * 100).roundToInt()}%",
                 onMinus = {
-                    val halfH = config.heightFraction / 2f
-                    onUpdate { it.copy(centerY = (it.centerY - 0.04f).coerceIn(halfH, 1f - halfH)) }
+                    onUpdate { it.copy(centerY = (it.centerY - 0.02f).coerceIn(0.08f, 0.92f)) }
                 },
                 onPlus = {
-                    val halfH = config.heightFraction / 2f
-                    onUpdate { it.copy(centerY = (it.centerY + 0.04f).coerceIn(halfH, 1f - halfH)) }
+                    onUpdate { it.copy(centerY = (it.centerY + 0.02f).coerceIn(0.08f, 0.92f)) }
                 },
                 tag = "blur_vertical_slider",
                 modifier = Modifier.weight(1f)

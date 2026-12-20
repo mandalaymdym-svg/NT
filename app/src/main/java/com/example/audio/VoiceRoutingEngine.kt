@@ -158,7 +158,8 @@ class VoiceoverRouter(
         settings: ApiSettings,
         huggingFaceToken: String = settings.huggingFaceToken,
         baseUrlOverride: String = "",
-        outputAudioFile: File
+        outputAudioFile: File,
+        voicePresetOverride: NaraVoicePreset? = null
     ): SynthesizedSegmentOutcome {
         val cleanText = text.trim()
         if (cleanText.isEmpty()) {
@@ -167,7 +168,7 @@ class VoiceoverRouter(
 
         val speed = settings.speakingSpeed.coerceIn(0.80f, 1.25f)
         val lang = LanguageAndVoiceRouter.detectLanguage(cleanText)
-        val preset = settings.naraVoicePreset
+        val preset = voicePresetOverride ?: settings.naraVoicePreset
         val voiceId = gateway.synthesizeWithNaraMiniV1(
             text = cleanText,
             gender = preset.gender,

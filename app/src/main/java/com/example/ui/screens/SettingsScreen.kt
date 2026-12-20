@@ -78,6 +78,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.model.APP_VERSION_LABEL
+import com.example.model.AppLanguage
+import com.example.model.AppStrings
 import com.example.model.ApiKeyField
 import com.example.model.ApiSettings
 import com.example.model.LlmEngine
@@ -110,10 +113,12 @@ fun SettingsScreen(
     onTestConnections: (ApiSettings) -> Unit = {},
     onSaveSingleKey: (ApiKeyField, String) -> Unit = { _, _ -> },
     onDeleteApiKey: (ApiKeyField) -> Unit = {},
-    onTestSingleProvider: (ApiKeyField, String) -> Unit = { _, _ -> }
+    onTestSingleProvider: (ApiKeyField, String) -> Unit = { _, _ -> },
+    onLanguageChange: (AppLanguage) -> Unit = {}
 ) {
     var draft by remember(currentSettings) { mutableStateOf(currentSettings) }
     var showVaultInputs by remember { mutableStateOf(false) }
+    val strings = AppStrings.of(currentSettings.appLanguage)
 
     LaunchedEffect(currentSettings) {
         draft = currentSettings
@@ -140,16 +145,25 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "Settings",
+                        text = strings.settingsTitle,
                         style = MaterialTheme.typography.titleLarge,
                         color = NeonCyan,
                         fontWeight = FontWeight.Bold
                     )
-                    Text(
-                        text = "Nara Mini v1 • ${draft.naraVoicePreset.displayName}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = SoftBlueText
-                    )
+                    Surface(
+                        color = ElectricBlue.copy(alpha = 0.2f),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = APP_VERSION_LABEL,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SoftBlueText,
+                            modifier = Modifier
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                .testTag("settings_version_badge")
+                        )
+                    }
                 }
             }
         },
@@ -172,7 +186,7 @@ fun SettingsScreen(
                     Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "ပြင်ဆင်ချက်များ သိမ်းမည်",
+                        text = strings.saveSettings,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
@@ -189,6 +203,45 @@ fun SettingsScreen(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // 0. App Language Selector (Myanmar / English)
+            Card(
+                colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, OutlineCyanGlow)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = strings.languageLabel,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = TextWhite,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        AppLanguage.entries.forEach { lang ->
+                            FilterChip(
+                                selected = currentSettings.appLanguage == lang,
+                                onClick = {
+                                    draft = draft.copy(appLanguage = lang)
+                                    onLanguageChange(lang)
+                                },
+                                label = { Text(lang.label, style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.testTag("app_language_${lang.name}"),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = ElectricBlueContainer,
+                                    selectedLabelColor = NeonCyan
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
             // 1. Nara Mini v1 Real Voices (No Male/Female picker)
             Card(
                 colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
@@ -233,6 +286,33 @@ fun SettingsScreen(
                                 )
                             )
                         }
+                    }
+
+                    HorizontalDivider(color = OutlineCyanSubtle)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = strings.autoVoiceTitle,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextWhite,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = strings.autoVoiceSubtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SoftBlueText
+                            )
+                        }
+                        Switch(
+                            checked = draft.autoCharacterVoices,
+                            onCheckedChange = { draft = draft.copy(autoCharacterVoices = it) },
+                            modifier = Modifier.testTag("auto_character_voices_switch")
+                        )
                     }
 
                     Row(
@@ -472,7 +552,7 @@ fun SettingsScreen(
                         ) {
                             Icon(Icons.Rounded.Lock, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
                             Text(
-                                text = "API Key များ (AES-256)",
+                                text = strings.apiVaultTitle,
                                 style = MaterialTheme.typography.titleSmall,
                                 color = TextWhite,
                                 fontWeight = FontWeight.Bold
@@ -493,7 +573,7 @@ fun SettingsScreen(
                             } else {
                                 Icon(Icons.Rounded.NetworkCheck, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("စစ်ဆေး", style = MaterialTheme.typography.labelSmall, color = NeonCyan)
+                                Text(strings.testConnections, style = MaterialTheme.typography.labelSmall, color = NeonCyan)
                             }
                         }
                     }
@@ -547,21 +627,29 @@ fun SettingsScreen(
                     // Compact 4-line status summary
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         ProviderStatusRow(
-                            name = "AssemblyAI (STT)",
+                            name = "AssemblyAI (STT Primary)",
                             status = diagnosticState.assemblyConnected?.let { diagnosticState.assemblyStatus }
-                                ?: if (draft.assemblyKey.isNotBlank()) "Ready" else "Missing",
-                            connected = diagnosticState.assemblyConnected ?: draft.assemblyKey.isNotBlank(),
+                                ?: when {
+                                    draft.assemblyKey.isNotBlank() -> "Ready"
+                                    draft.activeGroqKey().isNotBlank() || draft.geminiKey.isNotBlank() -> "Optional Backup"
+                                    else -> "Optional"
+                                },
+                            connected = diagnosticState.assemblyConnected ?: when {
+                                draft.assemblyKey.isNotBlank() -> true
+                                draft.activeGroqKey().isNotBlank() || draft.geminiKey.isNotBlank() -> null
+                                else -> null
+                            },
                             tag = "assembly_status"
                         )
                         ProviderStatusRow(
-                            name = "Gemini Free (Primary)",
+                            name = "Gemini (Primary)",
                             status = diagnosticState.geminiConnected?.let { diagnosticState.geminiStatus }
                                 ?: if (draft.geminiKey.isNotBlank()) "Ready" else "Missing",
                             connected = diagnosticState.geminiConnected ?: draft.geminiKey.isNotBlank(),
                             tag = "gemini_status"
                         )
                         ProviderStatusRow(
-                            name = "Groq (Backup)",
+                            name = "Groq (LLM & STT Backup)",
                             status = diagnosticState.groqConnected?.let { diagnosticState.groqStatus }
                                 ?: if (draft.activeGroqKey().isNotBlank()) "Ready" else "Optional",
                             connected = diagnosticState.groqConnected ?: if (draft.activeGroqKey().isNotBlank()) true else null,
@@ -589,7 +677,7 @@ fun SettingsScreen(
                         Icon(Icons.Rounded.Key, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = if (showVaultInputs) "Key ထည့်ရန် ပိတ်မည်" else "API Key များ ထည့် / ပြင်မည်",
+                            text = if (showVaultInputs) strings.apiVaultClose else strings.apiVaultOpen,
                             style = MaterialTheme.typography.labelMedium,
                             color = NeonCyan,
                             fontWeight = FontWeight.SemiBold
@@ -614,7 +702,7 @@ fun SettingsScreen(
                             }
 
                             CompactApiKeyRow(
-                                title = "Gemini Free (Primary)",
+                                title = "Gemini (Primary)",
                                 value = draft.geminiKey,
                                 isSaved = currentSettings.geminiKey.isNotBlank(),
                                 diagnosticConnected = diagnosticState.geminiConnected,
@@ -737,7 +825,7 @@ fun SettingsScreen(
                 ) {
                     Icon(Icons.Rounded.Info, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(16.dp))
                     Text(
-                        text = "API Key များကို မိမိဖုန်းထဲတွင်သာ AES-256 ဖြင့် သိမ်းဆည်းပါသည်။ Gemini Free Tier (Billing မလို) Quota ပြည့်ပါက အလိုအလျောက် Paid မပြောင်းဘဲ ရပ်တန့်ပြသပေးပါမည်။",
+                        text = strings.keyPrivacyNote,
                         style = MaterialTheme.typography.labelSmall,
                         color = SoftBlueText
                     )

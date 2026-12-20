@@ -42,6 +42,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.model.AppStrings
 import com.example.model.AppTab
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.ProcessExportScreen
@@ -97,6 +98,7 @@ private fun StudioShell() {
     val scope = rememberCoroutineScope()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: AppTab.HOME.route
+    val strings = AppStrings.of(apiSettings.appLanguage)
 
     fun navigateToTab(tab: AppTab) {
         navController.navigate(tab.route) {
@@ -135,18 +137,19 @@ private fun StudioShell() {
                         AppTab.PROJECTS -> Icons.Rounded.FolderCopy
                         AppTab.SETTINGS -> Icons.Rounded.Settings
                     }
+                    val tabTitle = strings.tabLabel(tab)
                     NavigationBarItem(
                         selected = currentRoute == tab.route,
                         onClick = { navigateToTab(tab) },
                         icon = {
                             Icon(
                                 imageVector = icon,
-                                contentDescription = tab.label
+                                contentDescription = tabTitle
                             )
                         },
                         label = {
                             Text(
-                                text = tab.label,
+                                text = tabTitle,
                                 style = MaterialTheme.typography.labelSmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -182,7 +185,8 @@ private fun StudioShell() {
                     onOpenProject = { job ->
                         studioViewModel.openProject(job)
                         navigateToTab(AppTab.PROCESSING)
-                    }
+                    },
+                    onLanguageChange = studioViewModel::updateAppLanguage
                 )
             }
 
@@ -221,6 +225,7 @@ private fun StudioShell() {
             composable(AppTab.PROCESSING.route) {
                 ProcessExportScreen(
                     uiState = uiState,
+                    appLanguage = apiSettings.appLanguage,
                     onCancel = studioViewModel::cancelPipeline,
                     onRetry = studioViewModel::retryFailedPipeline,
                     onRenderFinalVideo = studioViewModel::renderFinalRecapVideo,
@@ -228,6 +233,7 @@ private fun StudioShell() {
                     onGoToStudio = { navigateToTab(AppTab.STUDIO) },
                     onThumbnailCaptionChange = studioViewModel::updateThumbnailCaption,
                     onHashtagsChange = studioViewModel::updateThumbnailHashtagsText,
+                    onSelectThumbnailCandidate = studioViewModel::selectThumbnailCandidate,
                     onRegenerateThumbnail = { studioViewModel.generateTikTokThumbnailAndHashtags(forceRegenerate = true) },
                     onDownloadThumbnail = studioViewModel::downloadThumbnailToGallery
                 )
@@ -255,7 +261,8 @@ private fun StudioShell() {
                     onTestConnections = studioViewModel::testProviderConnections,
                     onSaveSingleKey = studioViewModel::saveSingleApiKey,
                     onDeleteApiKey = studioViewModel::deleteApiKey,
-                    onTestSingleProvider = studioViewModel::testSingleProviderConnection
+                    onTestSingleProvider = studioViewModel::testSingleProviderConnection,
+                    onLanguageChange = studioViewModel::updateAppLanguage
                 )
             }
         }

@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.example.audio.DialogueSelector
 import com.example.audio.LanguageAndVoiceRouter
+import com.example.audio.SpeakerGenderDetector
 import com.example.audio.VoiceoverRouter
 import com.example.data.RecapJobEntity
 import com.example.data.RecapJobRepository
@@ -18,6 +19,7 @@ import com.example.media.DialogueTimelineCompactor
 import com.example.media.GlVideoRenderer
 import com.example.media.VideoProcessor
 import com.example.model.APP_BRAND_NAME
+import com.example.model.AppLanguage
 import com.example.model.ApiKeyField
 import com.example.model.ApiSettings
 import com.example.model.BlurOverlayConfig
@@ -86,6 +88,7 @@ data class StudioUiState(
     val thumbnailHashtagsText: String = "",
     val thumbnailTimestampMs: Long = 0L,
     val thumbnailRawFramePath: String = "",
+    val thumbnailCandidatePaths: List<String> = emptyList(),
     val isGeneratingThumbnail: Boolean = false,
     val isSavingThumbnail: Boolean = false,
     val savedThumbnailUri: String? = null,
@@ -297,6 +300,7 @@ class StudioViewModel(
                         thumbnailHashtagsText = "",
                         thumbnailTimestampMs = 0L,
                         thumbnailRawFramePath = "",
+                        thumbnailCandidatePaths = emptyList(),
                         isGeneratingThumbnail = false,
                         isSavingThumbnail = false,
                         savedThumbnailUri = null,
@@ -356,6 +360,7 @@ class StudioViewModel(
                         thumbnailHashtagsText = "",
                         thumbnailTimestampMs = 0L,
                         thumbnailRawFramePath = "",
+                        thumbnailCandidatePaths = emptyList(),
                         isGeneratingThumbnail = false,
                         isSavingThumbnail = false,
                         savedThumbnailUri = null,
@@ -497,6 +502,13 @@ class StudioViewModel(
         // Part 2 Section 10: Original video audio (BGM & ambient) is strictly 0% in the final audio pipeline.
         _uiState.update { state ->
             state.copy(overlayConfig = state.overlayConfig.copy(originalAudioMixLevel = 0.0f))
+        }
+    }
+
+    fun updateAppLanguage(language: AppLanguage) {
+        viewModelScope.launch {
+            settingsRepo.saveAppLanguage(language)
+            _apiSettings.update { it.copy(appLanguage = language) }
         }
     }
 
@@ -716,12 +728,16 @@ class StudioViewModel(
                     geminiStatus = geminiRes?.fold(
                         onSuccess = { s -> s },
                         onFailure = { e -> RecapApiClient.redactSecrets(e.message, creds.geminiKey).ifBlank { "မအောင်မြင်ပါ" } }
-                    ) ?: "Key မထည့်ရသေးပါ (Free Tier)",
+                    ) ?: "Key မထည့်ရသေးပါ",
                     assemblyConnected = asmRes?.isSuccess,
                     assemblyStatus = asmRes?.fold(
                         onSuccess = { s -> s },
                         onFailure = { e -> RecapApiClient.redactSecrets(e.message, creds.assemblyAiKey).ifBlank { "မအောင်မြင်ပါ" } }
-                    ) ?: "Key မထည့်ရသေးပါ — Settings တွင် ထည့်သွင်းပါ",
+                    ) ?: if (creds.groqPrimaryKey.isNotBlank() || creds.geminiKey.isNotBlank()) {
+                        "Optional (Backup အဆင်သင့်)"
+                    } else {
+                        "Key မထည့်ရသေးပါ — Settings တွင် ထည့်သွင်းပါ"
+                    },
                     naraConnected = naraRes.isSuccess,
                     naraStatus = naraRes.fold(
                         onSuccess = { s -> s },
@@ -738,8 +754,9 @@ class StudioViewModel(
             return "ကျေးဇူးပြု၍ ဦးစွာ ဗီဒီယိုဖိုင် တစ်ခု ရွေးချယ်ပါ။"
         }
         val missing = buildList {
-            if (creds.assemblyAiKey.isBlank()) add("AssemblyAI")
-            if (creds.groqPrimaryKey.isBlank() && creds.geminiKey.isBlank()) add("Groq သို့မဟုတ် Gemini")
+            if (creds.groqPrimaryKey.isBlank() && creds.geminiKey.isBlank()) {
+                add("Gemini သို့မဟုတ် Groq")
+            }
         }
         if (missing.isNotEmpty()) {
             return "${missing.joinToString(" နှင့် ")} ကိုယ်ပိုင် API Key မထည့်ရသေးပါ — Settings တွင် ထည့်သွင်းပါ။"
@@ -882,18 +899,68 @@ class StudioViewModel(
                         jobEntity = jobEntity.copy(extractedWavPath = wavFile.absolutePath)
                     }
 
-                    markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "AssemblyAI ဖြင့် Speaker နှင့် Timestamp ဖတ်ရှုနေသည်...")
-                    updateProgress(0.22f, "AssemblyAI သို့ အသံဖိုင် ပေးပို့စစ်ဆေးနေသည်...")
-                    rawSegments = apiClient.transcribeWithAssemblyAi(wavFile, creds.assemblyAiKey) { msg ->
-                        markStep(PipelineStepType.TRANSCRIBE, PipelineStepStatus.IN_PROGRESS, msg)
-                        updateProgress(0.26f, msg)
+                    val sttProviders = buildList<Pair<String, suspend () -> List<TranscriptSegment>>> {
+                        if (creds.assemblyAiKey.isNotBlank()) {
+                            add("AssemblyAI" to {
+                                apiClient.transcribeWithAssemblyAi(wavFile, creds.assemblyAiKey) { msg ->
+                                    markStep(PipelineStepType.TRANSCRIBE, PipelineStepStatus.IN_PROGRESS, msg)
+                                    updateProgress(0.24f, msg)
+                                }
+                            })
+                        }
+                        if (creds.groqPrimaryKey.isNotBlank()) {
+                            add("Groq Whisper" to {
+                                apiClient.transcribeWithGroqWhisper(wavFile, creds.groqPrimaryKey) { msg ->
+                                    markStep(PipelineStepType.TRANSCRIBE, PipelineStepStatus.IN_PROGRESS, msg)
+                                    updateProgress(0.25f, msg)
+                                }
+                            })
+                        }
+                        if (!creds.groqBackupKey.isNullOrBlank()) {
+                            add("Groq Whisper #2" to {
+                                apiClient.transcribeWithGroqWhisper(wavFile, creds.groqBackupKey) { msg ->
+                                    markStep(PipelineStepType.TRANSCRIBE, PipelineStepStatus.IN_PROGRESS, msg)
+                                    updateProgress(0.26f, msg)
+                                }
+                            })
+                        }
+                        if (creds.geminiKey.isNotBlank()) {
+                            add("Gemini Audio" to {
+                                apiClient.transcribeWithGeminiAudio(wavFile, creds.geminiKey) { msg ->
+                                    markStep(PipelineStepType.TRANSCRIBE, PipelineStepStatus.IN_PROGRESS, msg)
+                                    updateProgress(0.27f, msg)
+                                }
+                            })
+                        }
+                    }
+                    if (sttProviders.isEmpty()) {
+                        throw IllegalStateException("အသံမှ စာသားပြောင်းရန် AssemblyAI, Groq သို့မဟုတ် Gemini ကိုယ်ပိုင် Key ထည့်သွင်းပါ။")
+                    }
+                    var sttUsedLabel = sttProviders.first().first
+                    var lastSttErr: Exception? = null
+                    for ((label, call) in sttProviders) {
+                        markStep(PipelineStepType.TRANSCRIBE, PipelineStepStatus.IN_PROGRESS, "$label ဖြင့် စကားပြောဖတ်ရှုနေသည်...")
+                        updateProgress(0.22f, "$label သို့ အသံဖိုင် ပေးပို့စစ်ဆေးနေသည်...")
+                        try {
+                            val res = call()
+                            if (res.isNotEmpty()) {
+                                rawSegments = res
+                                sttUsedLabel = label
+                                break
+                            }
+                            lastSttErr = IllegalStateException("$label မှ စကားပြော Dialogue များ မတွေ့ရှိပါ။")
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (e: Exception) {
+                            lastSttErr = e
+                        }
                     }
                     if (rawSegments.isEmpty()) {
-                        throw IllegalStateException("AssemblyAI မှ စကားပြော Dialogue များ မတွေ့ရှိပါ။")
+                        throw lastSttErr ?: IllegalStateException("စကားပြော Dialogue များ မတွေ့ရှိပါ။")
                     }
                     jobEntity = jobEntity.copy(segmentsJson = RecapJobRepository.encodeSegments(rawSegments))
-                    persistProgress(currentStep, 0.30f, "စာကြောင်း ${rawSegments.size} ခု ဖမ်းယူပြီး", completed = true)
-                    markStep(currentStep, PipelineStepStatus.COMPLETED, "Speaker နှင့် Dialogue ${rawSegments.size} ခု ရရှိပါပြီ")
+                    persistProgress(currentStep, 0.30f, "စာကြောင်း ${rawSegments.size} ခု ဖမ်းယူပြီး ($sttUsedLabel)", completed = true)
+                    markStep(currentStep, PipelineStepStatus.COMPLETED, "Dialogue ${rawSegments.size} ခု ရရှိပါပြီ ($sttUsedLabel)")
                 }
 
                 // 3. Dialogue ရွေးချယ်ခြင်း (Character spoken dialogue only, filter music/SFX/silence)
@@ -911,7 +978,7 @@ class StudioViewModel(
                     markStep(currentStep, PipelineStepStatus.COMPLETED, "စကားပြော Dialogue ${selectedDialogue.size} ခု ရွေးချယ်ပြီးပါပြီ")
                 }
 
-                // 4. မြန်မာဘာသာ ပြောင်းလဲခြင်း (Groq or Gemini Free Tier Everyday Spoken Burmese Unicode)
+                // 4. မြန်မာဘာသာ ပြောင်းလဲခြင်း (Gemini / Groq Everyday Spoken Burmese Unicode)
                 currentStep = PipelineStepType.TRANSLATE
                 var translatedSegments = selectedDialogue
                 if (!RecapJobRepository.isStageCompleted(jobEntity.completedStagesMask, currentStep) ||
@@ -919,7 +986,7 @@ class StudioViewModel(
                 ) {
                     val usingGemini = (settings.llmEngine == com.example.model.LlmEngine.GEMINI_FREE && creds.geminiKey.isNotBlank()) ||
                         (creds.groqPrimaryKey.isBlank() && creds.geminiKey.isNotBlank())
-                    val providerLabel = if (usingGemini) "Gemini (Free Tier)" else "Groq"
+                    val providerLabel = if (usingGemini) "Gemini" else "Groq"
                     markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "$providerLabel ဖြင့် သဘာဝကျသော မြန်မာ Unicode ဘာသာပြန်နေသည်...")
                     updateProgress(0.50f, "နေ့စဉ်သုံး မြန်မာစကားပြောသို့ ပြောင်းလဲနေသည်...")
                     translatedSegments = runTranslationWithFallback(creds, settings.llmEngine) { isGemini, key ->
@@ -955,17 +1022,31 @@ class StudioViewModel(
                     voicedSegments.addAll(translatedSegments)
                 } else {
                     val voicePreset = settings.naraVoicePreset
-                    markStep(
-                        currentStep,
-                        PipelineStepStatus.IN_PROGRESS,
-                        "Nara Mini v1 (${voicePreset.displayName}) ဖြင့် အမြန်ဆုံး အပြိုင်အသံထုတ်လုပ်နေသည်..."
+                    val assignment = SpeakerGenderDetector.assignCharacterVoices(
+                        segments = translatedSegments,
+                        sourceWavFile = wavFile.takeIf { it.exists() },
+                        fallbackPreset = voicePreset,
+                        enabled = settings.autoCharacterVoices
                     )
+                    val routedSegments = assignment.segments
+                    val usedVoiceNames = routedSegments
+                        .map { NaraVoicePreset.fromVoiceId(it.voiceIdUsed).displayName }
+                        .distinct()
+                        .joinToString(" • ")
+                        .ifBlank { voicePreset.displayName }
+
+                    val stepVoiceLabel = if (settings.autoCharacterVoices && assignment.speakerVoiceMap.size > 1) {
+                        "Nara Mini v1 ဇာတ်ကောင်အလိုက် အသံခွဲ ($usedVoiceNames) ဖြင့် အသံထုတ်လုပ်နေသည်..."
+                    } else {
+                        "Nara Mini v1 ($usedVoiceNames) ဖြင့် အမြန်ဆုံး အပြိုင်အသံထုတ်လုပ်နေသည်..."
+                    }
+                    markStep(currentStep, PipelineStepStatus.IN_PROGRESS, stepVoiceLabel)
                     // Wait only briefly for warm-up if still running, otherwise start synthesizing immediately
                     if (warmUpJob.isActive) {
                         runCatching { withTimeout(1_500L) { warmUpJob.join() } }
                     }
                     val synthesized = synthesizeSegmentsConcurrently(
-                        segments = translatedSegments,
+                        segments = routedSegments,
                         totalDurationMs = meta.durationMs,
                         workDir = workDir,
                         voiceoverRouter = voiceoverRouter,
@@ -993,17 +1074,17 @@ class StudioViewModel(
                             val stepFrac = completedCount.toFloat() / totalCount.toFloat()
                             updateProgress(
                                 0.58f + stepFrac * 0.22f,
-                                "Nara Mini v1 Voiceover $completedCount/$totalCount (${measuredMs}ms)..."
+                                "Nara Mini v1 ($usedVoiceNames) $completedCount/$totalCount (${measuredMs}ms)..."
                             )
                         }
                     )
                     voicedSegments.addAll(synthesized)
                     jobEntity = jobEntity.copy(
                         segmentsJson = RecapJobRepository.encodeSegments(voicedSegments),
-                        voiceoverSummary = "Nara Mini v1 (${voicePreset.displayName})"
+                        voiceoverSummary = "Nara Mini v1 ($usedVoiceNames)"
                     )
                     persistProgress(currentStep, 0.80f, "Nara Mini v1 အသံဖိုင်များ ပြီးစီးပါပြီ", completed = true)
-                    markStep(currentStep, PipelineStepStatus.COMPLETED, "Nara Mini v1 မြန်မာအသံ ${voicedSegments.size} ခု ထုတ်လုပ်ပြီးပါပြီ")
+                    markStep(currentStep, PipelineStepStatus.COMPLETED, "Nara Mini v1 ($usedVoiceNames) • ${voicedSegments.size} ခု ထုတ်လုပ်ပြီး")
                 }
 
                 // 6. စာတန်းထိုး ပြင်ဆင်ခြင်း (Subtitle & Dialogue Timeline Sync Validation)
@@ -1455,7 +1536,7 @@ class StudioViewModel(
         var lastLabel = "LLM"
         for ((isGemini, key) in candidates) {
             lastKey = key
-            lastLabel = if (isGemini) "Gemini (Free Tier)" else "Groq"
+            lastLabel = if (isGemini) "Gemini" else "Groq"
             try {
                 return block(isGemini, key)
             } catch (e: Exception) {
@@ -1524,6 +1605,14 @@ class StudioViewModel(
         _uiState.update { it.copy(thumbnailHashtagsText = newText) }
     }
 
+    fun selectThumbnailCandidate(path: String) {
+        if (path.isBlank()) return
+        _uiState.update { state ->
+            if (state.thumbnailRawFramePath == path) state
+            else state.copy(thumbnailRawFramePath = path, savedThumbnailUri = null)
+        }
+    }
+
     fun generateTikTokThumbnailAndHashtags(forceRegenerate: Boolean = false) {
         val state = _uiState.value
         if (state.isGeneratingThumbnail) return
@@ -1564,27 +1653,46 @@ class StudioViewModel(
                 )
 
                 val outDir = File(context.filesDir, "exports").apply { mkdirs() }
-                val previousRawPath = state.thumbnailRawFramePath
-                val rawBgFile = File(outDir, "NT_Recap_ThumbBg_${export.jobId.ifBlank { "last" }}_${System.currentTimeMillis()}.jpg")
-                com.example.media.ThumbnailGenerator.extractBestRawFrame(
-                    context = context,
-                    preferredMp4Path = mp4Path,
-                    fallbackVideoUri = fallbackUri,
-                    timestampMs = chosen.bestTimestampMs,
-                    outFile = rawBgFile
-                )
+                val previousPaths = (state.thumbnailCandidatePaths + state.thumbnailRawFramePath)
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                val stamp = System.currentTimeMillis()
+                val jobTag = export.jobId.ifBlank { "last" }
+                val candidateTimestamps = chosen.bestTimestampsMs
+                    .ifEmpty { listOf(chosen.bestTimestampMs) }
+                    .distinct()
+                    .take(4)
+
+                val candidatePaths = mutableListOf<String>()
+                candidateTimestamps.forEachIndexed { idx, tsMs ->
+                    val rawBgFile = File(outDir, "NT_Recap_ThumbBg_${jobTag}_${stamp}_$idx.jpg")
+                    runCatching {
+                        com.example.media.ThumbnailGenerator.extractBestRawFrame(
+                            context = context,
+                            preferredMp4Path = mp4Path,
+                            fallbackVideoUri = fallbackUri,
+                            timestampMs = tsMs,
+                            outFile = rawBgFile
+                        )
+                        if (rawBgFile.exists() && rawBgFile.length() > 0L) {
+                            candidatePaths.add(rawBgFile.absolutePath)
+                        }
+                    }
+                }
+                val primaryPath = candidatePaths.firstOrNull().orEmpty()
 
                 _uiState.update {
                     it.copy(
                         thumbnailCaption = chosen.caption,
                         thumbnailHashtagsText = chosen.hashtags.joinToString(" "),
-                        thumbnailTimestampMs = chosen.bestTimestampMs,
-                        thumbnailRawFramePath = rawBgFile.absolutePath,
+                        thumbnailTimestampMs = candidateTimestamps.firstOrNull() ?: chosen.bestTimestampMs,
+                        thumbnailRawFramePath = primaryPath,
+                        thumbnailCandidatePaths = candidatePaths,
                         isGeneratingThumbnail = false
                     )
                 }
-                if (previousRawPath.isNotBlank() && previousRawPath != rawBgFile.absolutePath) {
-                    runCatching { File(previousRawPath).delete() }
+                previousPaths.filter { it !in candidatePaths }.forEach { oldPath ->
+                    runCatching { File(oldPath).delete() }
                 }
             } catch (ce: CancellationException) {
                 throw ce
@@ -1702,7 +1810,12 @@ internal suspend fun synthesizeSegmentsConcurrently(
                 }
 
                 var providerUsed = seg.providerUsed.ifBlank { "Nara Mini v1 ($NARA_MINI_MODEL_ID)" }
-                var voiceIdUsed = seg.voiceIdUsed.ifBlank { settings.naraVoicePreset.voiceId }
+                val segPreset = if (settings.autoCharacterVoices && seg.voiceIdUsed.isNotBlank()) {
+                    NaraVoicePreset.fromVoiceId(seg.voiceIdUsed)
+                } else {
+                    settings.naraVoicePreset
+                }
+                var voiceIdUsed = segPreset.voiceId
                 var detectedLanguage = seg.detectedLanguage
                 var measuredMs = existingMs
 
@@ -1712,7 +1825,8 @@ internal suspend fun synthesizeSegmentsConcurrently(
                         settings = settings,
                         huggingFaceToken = huggingFaceToken,
                         baseUrlOverride = baseUrlOverride,
-                        outputAudioFile = audioOut
+                        outputAudioFile = audioOut,
+                        voicePresetOverride = segPreset
                     )
                     providerUsed = outcome.providerUsed
                     voiceIdUsed = outcome.voiceIdUsed
@@ -1743,7 +1857,8 @@ internal suspend fun synthesizeSegmentsConcurrently(
                             settings = settings,
                             huggingFaceToken = huggingFaceToken,
                             baseUrlOverride = baseUrlOverride,
-                            outputAudioFile = audioOut
+                            outputAudioFile = audioOut,
+                            voicePresetOverride = segPreset
                         )
                         providerUsed = retryOutcome.providerUsed
                         voiceIdUsed = retryOutcome.voiceIdUsed

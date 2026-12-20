@@ -3,7 +3,8 @@ package com.example.model
 import android.net.Uri
 
 const val APP_BRAND_NAME = "NT Recap"
-const val APP_VERSION_LABEL = "v1.0.0"
+val APP_VERSION_LABEL: String
+    get() = "v${com.example.BuildConfig.VERSION_NAME} (#${com.example.BuildConfig.VERSION_CODE})"
 const val NARA_MINI_MODEL_ID = "YeeNyunn/nara-mini-v1"
 
 enum class AppTab(val route: String, val label: String) {
@@ -15,11 +16,11 @@ enum class AppTab(val route: String, val label: String) {
 }
 
 enum class SttEngine(val label: String) {
-    ASSEMBLY_AI("AssemblyAI")
+    ASSEMBLY_AI("AssemblyAI / Backup")
 }
 
 enum class LlmEngine(val label: String) {
-    GEMINI_FREE("Gemini (Primary • Free Tier)"),
+    GEMINI_FREE("Gemini (Primary)"),
     GROQ_LLAMA("Groq Llama (Backup)")
 }
 
@@ -163,7 +164,9 @@ data class ApiSettings(
     val subtitleSizeSp: Float = 22f,
     val subtitleVerticalPosition: Float = 0.80f,
     val videoAspectRatio: VideoAspectRatioOption = VideoAspectRatioOption.ORIGINAL,
-    val videoQuality: VideoQualityOption = VideoQualityOption.FHD_1080P
+    val videoQuality: VideoQualityOption = VideoQualityOption.FHD_1080P,
+    val appLanguage: AppLanguage = AppLanguage.MYANMAR,
+    val autoCharacterVoices: Boolean = true
 ) {
     fun activeGroqKey(): String = groqKey1.trim().ifBlank { groqKey2.trim() }
 
@@ -175,9 +178,12 @@ data class ApiSettings(
 
     fun hasTranslationKey(): Boolean = activeGroqKey().isNotBlank() || geminiKey.isNotBlank()
 
+    fun hasSttKey(): Boolean = assemblyKey.isNotBlank() || activeGroqKey().isNotBlank() || geminiKey.isNotBlank()
+
     fun missingRequiredProviders(): List<String> = buildList {
-        if (assemblyKey.isBlank()) add("AssemblyAI")
-        if (!hasTranslationKey()) add("Groq")
+        if (!hasSttKey() || !hasTranslationKey()) {
+            add("Gemini / Groq")
+        }
     }
 
     fun hasAllRequiredKeys(): Boolean = missingRequiredProviders().isEmpty()
@@ -282,9 +288,9 @@ data class VideoMeta(
 
 enum class PipelineStepType(val label: String, val subtitle: String) {
     UPLOAD("ဗီဒီယို Upload", "ရွေးချယ်ထားသော ဗီဒီယိုဖိုင်နှင့် Metadata စစ်ဆေးနေသည်"),
-    TRANSCRIBE("အသံမှ စာသားပြောင်းခြင်း", "အသံထုတ်ယူပြီး AssemblyAI ဖြင့် Speaker နှင့် Timestamp ဖမ်းယူနေသည်"),
+    TRANSCRIBE("အသံမှ စာသားပြောင်းခြင်း", "အသံထုတ်ယူပြီး AssemblyAI / Groq / Gemini ဖြင့် Timestamp ဖမ်းယူနေသည်"),
     SELECT_DIALOGUE("Dialogue ရွေးချယ်ခြင်း", "ဇာတ်ကောင်စကားပြောများကိုသာ စစ်ထုတ်ရွေးချယ်နေသည်"),
-    TRANSLATE("မြန်မာဘာသာ ပြောင်းလဲခြင်း", "Gemini Free (Primary) / Groq ဖြင့် နေ့စဉ်သုံး မြန်မာ Unicode စကားပြော ပြောင်းနေသည်"),
+    TRANSLATE("မြန်မာဘာသာ ပြောင်းလဲခြင်း", "Gemini / Groq ဖြင့် နေ့စဉ်သုံး မြန်မာ Unicode စကားပြော ပြောင်းနေသည်"),
     VOICEOVER("မြန်မာအသံ ထုတ်လုပ်ခြင်း", "Nara Mini v1 ($NARA_MINI_MODEL_ID) ဖြင့် မြန်မာအသံ ဖန်တီးနေသည်"),
     SYNC_TIMELINE("စာတန်းထိုး ပြင်ဆင်ခြင်း", "တကယ့် Audio Duration ဖြင့် Timeline နှင့် Timing တိုက်စစ်နေသည်"),
     PREPARE_RENDER("ဗီဒီယို Render အတွက် ပြင်ဆင်ခြင်း", "မူရင်းအသံဖယ်ရှားပြီး AI Voiceover Audio Pipeline အဆင်သင့်ပြင်နေသည်")
@@ -348,7 +354,8 @@ data class TranscriptSegment(
     val words: List<WordTimestamp> = emptyList(),
     val detectedLanguage: DetectedLanguage = DetectedLanguage.MYANMAR,
     val providerUsed: String = "",
-    val voiceIdUsed: String = ""
+    val voiceIdUsed: String = "",
+    val speakerGender: VoiceGender? = null
 )
 
 data class RecapExportResult(

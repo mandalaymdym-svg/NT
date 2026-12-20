@@ -614,7 +614,7 @@ class VoiceoverEngineUpgradeTest {
         repo.deleteAllApiKeys()
 
         val initial = repo.apiSettingsFlow.first()
-        assertEquals(listOf("AssemblyAI", "Groq"), initial.missingRequiredProviders())
+        assertEquals(listOf("Gemini / Groq"), initial.missingRequiredProviders())
         assertEquals("", repo.resolveBackendCredentials(initial).assemblyAiKey)
 
         // Save User A personal keys
@@ -630,17 +630,18 @@ class VoiceoverEngineUpgradeTest {
         val afterUpdate = repo.apiSettingsFlow.first()
         assertEquals("aai_userA_updated_secret", repo.resolveBackendCredentials(afterUpdate).assemblyAiKey)
 
-        // Delete AssemblyAI key -> deleted key must NOT be reusable
+        // Delete AssemblyAI key -> deleted key must NOT be reusable, while Groq backup still satisfies STT+LLM
         repo.deleteApiKey(ApiKeyField.ASSEMBLY_AI)
         val afterDelete = repo.apiSettingsFlow.first()
         assertEquals("", afterDelete.assemblyKey)
         assertEquals("", repo.resolveBackendCredentials(afterDelete).assemblyAiKey)
-        assertEquals(listOf("AssemblyAI"), afterDelete.missingRequiredProviders())
+        assertTrue(afterDelete.hasSttKey())
+        assertTrue(afterDelete.missingRequiredProviders().isEmpty())
 
         repo.deleteAllApiKeys()
         val afterClearAll = repo.apiSettingsFlow.first()
         assertFalse(afterClearAll.hasAllRequiredKeys())
-        assertEquals(listOf("AssemblyAI", "Groq"), afterClearAll.missingRequiredProviders())
+        assertEquals(listOf("Gemini / Groq"), afterClearAll.missingRequiredProviders())
     }
 
     @Test
@@ -1094,6 +1095,88 @@ class VoiceoverEngineUpgradeTest {
         assertEquals(com.example.model.OverlayGridPosition.TOP_LEFT, com.example.model.OverlayGridPosition.nearestTo(0.05f, 0.05f))
         assertEquals(com.example.model.OverlayGridPosition.CENTER, com.example.model.OverlayGridPosition.nearestTo(0.50f, 0.50f))
         assertEquals(com.example.model.OverlayGridPosition.BOTTOM_RIGHT, com.example.model.OverlayGridPosition.nearestTo(0.95f, 0.95f))
+    }
+
+    @Test
+    fun `bilingual language persistence dynamic version label and 4 thumbnail candidates work`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = SettingsRepository(context)
+        repo.saveAppLanguage(com.example.model.AppLanguage.ENGLISH)
+        assertEquals(com.example.model.AppLanguage.ENGLISH, repo.apiSettingsFlow.first().appLanguage)
+        assertEquals("Home", com.example.model.AppStrings.of(com.example.model.AppLanguage.ENGLISH).navHome)
+        repo.saveAppLanguage(com.example.model.AppLanguage.MYANMAR)
+        assertEquals(com.example.model.AppLanguage.MYANMAR, repo.apiSettingsFlow.first().appLanguage)
+        assertEquals("ပင်မစာမျက်နှာ", com.example.model.AppStrings.of(com.example.model.AppLanguage.MYANMAR).navHome)
+
+        // Dynamic version label reads directly from BuildConfig and never displays Free Tier
+        val expectedVer = "v${com.example.BuildConfig.VERSION_NAME} (#${com.example.BuildConfig.VERSION_CODE})"
+        assertEquals(expectedVer, com.example.model.APP_VERSION_LABEL)
+        assertFalse(com.example.model.LlmEngine.GEMINI_FREE.label.contains("Free", ignoreCase = true))
+
+        // Fallback TikTok pack generates 4 well-spaced candidate frames and story hashtags including #Foryou
+        val segs = listOf(
+            TranscriptSegment(0, 2_000L, 6_000L, "I love you so much!", "ငါမင်းကို အရမ်းချစ်တယ်!"),
+            TranscriptSegment(1, 14_000L, 19_000L, "This is a secret truth.", "ဒါက လျှို့ဝှက်အမှန်တရားပဲ။"),
+            TranscriptSegment(2, 28_000L, 33_000L, "Wait, don't leave!", "နေပါဦး မသွားပါနဲ့!"),
+            TranscriptSegment(3, 45_000L, 50_000L, "Why did you betray me?", "ဘာလို့ငါ့ကို သစ္စာဖောက်တာလဲ?")
+        )
+        val pack = com.example.media.ThumbnailGenerator.selectFallbackTikTokPack(segs, 60_000L)
+        assertEquals(4, pack.bestTimestampsMs.size)
+        assertTrue(pack.hashtags.any { it.equals("#Foryou", ignoreCase = true) })
+        assertTrue(pack.hashtags.any { it.contains("Love", ignoreCase = true) || it.contains("Romance", ignoreCase = true) || it.contains("Mystery", ignoreCase = true) })
+    }
+
+    @Test
+    fun `speaker gender detector assigns distinct male and female Nara voices from real pitch`() = runTest {
+        val sr = 16_000
+        val totalSamples = sr * 8 // 8 seconds: 4 speakers x 2s each
+        val freqs = listOf(120.0, 220.0, 135.0, 245.0) // M1, F1, M2, F2
+        val pcm = ShortArray(totalSamples) { idx ->
+            val segIdx = (idx / (sr * 2)).coerceIn(0, 3)
+            val freq = freqs[segIdx]
+            (kotlin.math.sin(2.0 * Math.PI * freq * idx / sr) * 12_000.0).toInt().toShort()
+        }
+        val wavFile = kotlin.io.path.createTempFile("speaker_pitch_test_", ".wav").toFile()
+        try {
+            com.example.media.VideoProcessor.writeMonoPcmToWav(wavFile, pcm, sr)
+            val segments = listOf(
+                TranscriptSegment(0, 0L, 2_000L, "Hello", speakerLabel = "A"),
+                TranscriptSegment(1, 2_000L, 4_000L, "Hi there", speakerLabel = "B"),
+                TranscriptSegment(2, 4_000L, 6_000L, "Who are you?", speakerLabel = "C"),
+                TranscriptSegment(3, 6_000L, 8_000L, "Let's go!", speakerLabel = "D")
+            )
+            val result = com.example.audio.SpeakerGenderDetector.assignCharacterVoices(
+                segments = segments,
+                sourceWavFile = wavFile,
+                fallbackPreset = com.example.model.NaraVoicePreset.SHOON,
+                enabled = true
+            )
+            assertEquals(2, result.detectedMaleCount)
+            assertEquals(2, result.detectedFemaleCount)
+            assertEquals("ko-banyar", result.segments[0].voiceIdUsed)
+            assertEquals("shoon", result.segments[1].voiceIdUsed)
+            assertEquals("htet-myat", result.segments[2].voiceIdUsed)
+            assertEquals("thazin", result.segments[3].voiceIdUsed)
+
+            // When disabled, every segment uses the user's selected fallback voice
+            val fixed = com.example.audio.SpeakerGenderDetector.assignCharacterVoices(
+                segments = segments,
+                sourceWavFile = wavFile,
+                fallbackPreset = com.example.model.NaraVoicePreset.KO_BANYAR,
+                enabled = false
+            )
+            assertTrue(fixed.segments.all { it.voiceIdUsed == "ko-banyar" })
+
+            // Verify autoCharacterVoices persists in SettingsRepository
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val repo = SettingsRepository(context)
+            repo.saveApiSettings(repo.apiSettingsFlow.first().copy(autoCharacterVoices = false))
+            assertFalse(repo.apiSettingsFlow.first().autoCharacterVoices)
+            repo.saveApiSettings(repo.apiSettingsFlow.first().copy(autoCharacterVoices = true))
+            assertTrue(repo.apiSettingsFlow.first().autoCharacterVoices)
+        } finally {
+            wavFile.delete()
+        }
     }
 }
 

@@ -175,7 +175,7 @@ class RecapApiClient(
                         }
                     }
                 }
-                "ချိတ်ဆက်ပြီး • Valid (Free Tier • $genCount models)"
+                "ချိတ်ဆက်ပြီး • Valid ($genCount models)"
             }
         } catch (e: Exception) {
             throw IllegalStateException(redactSecrets(e.message, key).ifBlank { "Gemini ချိတ်ဆက်မှု မအောင်မြင်ပါ။" }, e)
@@ -309,6 +309,177 @@ class RecapApiClient(
         val completed = completedJson ?: throw IllegalStateException("AssemblyAI စောင့်ဆိုင်းချိန် ကျော်လွန်သွားပါသည်။")
 
         parseAssemblyAiTranscript(completed, transcriptId, key, onStatus)
+    }
+
+    // -------------------------------------------------------------------------
+    // 2B. STT Backup 1: Groq Whisper (whisper-large-v3-turbo)
+    // -------------------------------------------------------------------------
+    suspend fun transcribeWithGroqWhisper(
+        audioFile: File,
+        apiKey: String,
+        onStatus: (String) -> Unit = {}
+    ): List<TranscriptSegment> = withContext(Dispatchers.IO) {
+        val key = apiKey.trim()
+        if (key.isEmpty()) throw IllegalStateException("Groq API Key မထည့်ရသေးပါ။")
+        onStatus("Groq Whisper (Backup) ဖြင့် အသံမှ စာသားပြောင်းနေသည်...")
+
+        val body = okhttp3.MultipartBody.Builder()
+            .setType(okhttp3.MultipartBody.FORM)
+            .addFormDataPart(
+                "file",
+                audioFile.name.ifBlank { "audio.wav" },
+                audioFile.asRequestBody("audio/wav".toMediaType())
+            )
+            .addFormDataPart("model", "whisper-large-v3-turbo")
+            .addFormDataPart("response_format", "verbose_json")
+            .addFormDataPart("timestamp_granularities[]", "segment")
+            .build()
+
+        val req = Request.Builder()
+            .url(validateHttpsUrl("https://api.groq.com/openai/v1/audio/transcriptions"))
+            .header("Authorization", "Bearer $key")
+            .post(body)
+            .build()
+
+        client.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw IllegalStateException(formatHttpProviderError("Groq STT", resp.code, extractErrorMsg(raw, key), key))
+            }
+            val json = JSONObject(raw)
+            val arr = json.optJSONArray("segments")
+            val result = mutableListOf<TranscriptSegment>()
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val seg = arr.optJSONObject(i) ?: continue
+                    val text = seg.optString("text", "").trim()
+                    if (text.isEmpty()) continue
+                    val startMs = (seg.optDouble("start", 0.0) * 1000.0).toLong().coerceAtLeast(0L)
+                    val endMs = (seg.optDouble("end", (startMs + 1500L) / 1000.0) * 1000.0).toLong()
+                    result.add(
+                        TranscriptSegment(
+                            index = result.size,
+                            startMs = startMs,
+                            endMs = maxOf(endMs, startMs + 400L),
+                            originalText = text
+                        )
+                    )
+                }
+            }
+            if (result.isEmpty()) {
+                val fullText = json.optString("text", "").trim()
+                if (fullText.isNotEmpty()) {
+                    result.add(TranscriptSegment(0, 0L, 4000L, fullText))
+                }
+            }
+            result
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 2C. STT Backup 2: Gemini Audio Transcription (Inline Audio)
+    // -------------------------------------------------------------------------
+    suspend fun transcribeWithGeminiAudio(
+        audioFile: File,
+        apiKey: String,
+        onStatus: (String) -> Unit = {}
+    ): List<TranscriptSegment> = withContext(Dispatchers.IO) {
+        val key = apiKey.trim()
+        if (key.isEmpty()) throw IllegalStateException("Gemini API Key မထည့်ရသေးပါ။")
+        if (audioFile.length() > 16L * 1024L * 1024L) {
+            throw IllegalStateException("အသံဖိုင် အရမ်းကြီးနေသောကြောင့် Gemini Audio Backup မသုံးနိုင်ပါ။ AssemblyAI သို့မဟုတ် Groq Key ထည့်ပါ။")
+        }
+        onStatus("Gemini Audio (Backup) ဖြင့် စကားပြောဖတ်ရှုနေသည်...")
+        val base64Audio = android.util.Base64.encodeToString(audioFile.readBytes(), android.util.Base64.NO_WRAP)
+        val instruction = """
+            Transcribe all spoken movie dialogue in this audio with accurate millisecond timestamps.
+            Identify distinct speakers as "A", "B", "C", etc. and classify each speaker's voice gender as "MALE", "FEMALE", or "UNKNOWN".
+            Skip silence, background music, and sound effects.
+            Return strictly valid JSON ONLY:
+            { "segments": [ { "start_ms": 0, "end_ms": 2500, "speaker": "A", "gender": "MALE", "text": "..." } ] }
+        """.trimIndent()
+
+        val payload = JSONObject().apply {
+            put("contents", JSONArray().put(JSONObject().apply {
+                put("role", "user")
+                put("parts", JSONArray().apply {
+                    put(JSONObject().put("text", instruction))
+                    put(JSONObject().put("inlineData", JSONObject().apply {
+                        put("mimeType", "audio/wav")
+                        put("data", base64Audio)
+                    }))
+                })
+            }))
+            put("generationConfig", JSONObject().apply {
+                put("temperature", 0.1)
+                put("responseMimeType", "application/json")
+            })
+        }
+
+        val models = listOf("gemini-2.5-flash", "gemini-2.0-flash")
+        var lastError: Exception? = null
+        var rawText = ""
+        for (modelId in models) {
+            val req = Request.Builder()
+                .url(validateHttpsUrl("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent"))
+                .header("x-goog-api-key", key)
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+            val attempt = runCatching {
+                client.newCall(req).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        throw IllegalStateException(formatHttpProviderError("Gemini STT", resp.code, extractErrorMsg(raw, key), key))
+                    }
+                    val parts = JSONObject(raw).optJSONArray("candidates")
+                        ?.optJSONObject(0)
+                        ?.optJSONObject("content")
+                        ?.optJSONArray("parts")
+                    buildString {
+                        if (parts != null) {
+                            for (i in 0 until parts.length()) {
+                                append(parts.optJSONObject(i)?.optString("text", "").orEmpty())
+                            }
+                        }
+                    }.trim()
+                }
+            }
+            if (attempt.isSuccess && attempt.getOrThrow().isNotBlank()) {
+                rawText = attempt.getOrThrow()
+                break
+            } else {
+                lastError = attempt.exceptionOrNull() as? Exception
+            }
+        }
+        if (rawText.isBlank()) throw lastError ?: IllegalStateException("Gemini Audio မှ စာသား မရရှိပါ။")
+
+        val json = JSONObject(extractJsonObjectText(rawText))
+        val arr = json.optJSONArray("segments") ?: JSONArray()
+        buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val text = obj.optString("text", "").trim()
+                if (text.isEmpty()) continue
+                val startMs = obj.optLong("start_ms", 0L).coerceAtLeast(0L)
+                val endMs = obj.optLong("end_ms", startMs + 1500L)
+                val speaker = obj.optString("speaker", "").trim().takeIf { it.isNotBlank() }
+                val gender = when (obj.optString("gender", "").trim().uppercase()) {
+                    "MALE", "M" -> VoiceGender.MALE
+                    "FEMALE", "F" -> VoiceGender.FEMALE
+                    else -> null
+                }
+                add(
+                    TranscriptSegment(
+                        index = size,
+                        startMs = startMs,
+                        endMs = maxOf(endMs, startMs + 400L),
+                        originalText = text,
+                        speakerLabel = speaker,
+                        speakerGender = gender
+                    )
+                )
+            }
+        }
     }
 
     internal fun parseAssemblyAiTranscript(
@@ -618,13 +789,13 @@ class RecapApiClient(
             $arr
 
             Tasks:
-            1. Pick "best_timestamp_ms": the single MOST interesting, dramatic, emotional, or curiosity-grabbing moment in the story for a viral TikTok cover thumbnail (must be between 0 and $durationMs).
+            1. Pick "best_timestamps_ms": an array of 4 DISTINCT, most interesting, dramatic, emotional, or curiosity-grabbing moments spread across the story (opening hook, rising conflict, twist/climax, emotional peak — each between 0 and $durationMs, spaced apart across the video so the user can choose their favorite TikTok cover frame).
             2. Write "caption": a short, punchy, scroll-stopping everyday spoken Myanmar Unicode hook headline (5 to 12 words MAX, NO hashtags, NO quotes, NO markdown) to place at the TOP-CENTER of the TikTok thumbnail.
-            3. Write "hashtags": 8 to 12 relevant TikTok hashtags matching this story (MUST include "#Foryou" and "#fyp", plus Burmese & English genre/plot hashtags specific to this story).
+            3. Write "hashtags": 8 to 10 HIGHLY RELEVANT TikTok hashtags that genuinely match THIS specific story's plot, emotion, characters, and genre (MUST include "#Foryou" and "#fyp", and ONLY story-relevant Burmese & English tags — NO unrelated generic spam).
 
             Return strictly valid JSON:
             {
-              "best_timestamp_ms": 12500,
+              "best_timestamps_ms": [3500, 12500, 26000, 41000],
               "caption": "...",
               "hashtags": ["#Foryou", "#fyp", "#MyanmarRecap", "..."]
             }
@@ -638,8 +809,19 @@ class RecapApiClient(
     ): com.example.media.TikTokPackResult {
         val fallback = com.example.media.ThumbnailGenerator.selectFallbackTikTokPack(segments, durationMs)
         val json = runCatching { JSONObject(extractJsonObjectText(raw)) }.getOrNull() ?: return fallback
-        val ts = json.optLong("best_timestamp_ms", fallback.bestTimestampMs)
-            .coerceIn(0L, durationMs.coerceAtLeast(1000L))
+        val maxDur = durationMs.coerceAtLeast(1000L)
+        val tsArr = json.optJSONArray("best_timestamps_ms")
+        val parsedList = buildList {
+            if (tsArr != null) {
+                for (i in 0 until tsArr.length()) {
+                    val v = tsArr.optLong(i, -1L)
+                    if (v >= 0L) add(v.coerceIn(0L, maxDur))
+                }
+            }
+            val single = json.optLong("best_timestamp_ms", -1L)
+            if (single >= 0L && isEmpty()) add(single.coerceIn(0L, maxDur))
+        }.distinct()
+        val combinedTs = (parsedList + fallback.bestTimestampsMs).distinct().take(4)
         val cap = sanitizeBurmeseOutput(json.optString("caption", ""))
             .replace("\"", "")
             .replace(Regex("""#\S+"""), "")
@@ -658,16 +840,17 @@ class RecapApiClient(
             if (rawTags.isNotEmpty()) rawTags else fallback.hashtags
         )
         return com.example.media.TikTokPackResult(
-            bestTimestampMs = ts,
+            bestTimestampMs = combinedTs.firstOrNull() ?: fallback.bestTimestampMs,
+            bestTimestampsMs = combinedTs,
             caption = cap,
             hashtags = normalizedTags
         )
     }
 
     private val TIKTOK_PACK_SYSTEM_PROMPT = """
-        You are a viral Myanmar TikTok Movie Recap strategist.
-        Read the full story dialogue timeline carefully to understand the plot, climax, twist, and emotional peak.
-        Choose the single most engaging timestamp for the TikTok 9:16 cover thumbnail, write a short natural everyday spoken Myanmar Unicode hook caption (no literary/bookish words, no quotes, no hashtags), and generate story-matched TikTok hashtags including #Foryou and #fyp.
+        You are an expert Myanmar TikTok Movie Recap strategist.
+        Read the entire story dialogue timeline deeply to understand the real plot, genre, conflict, twist, and emotional climax.
+        Choose 4 DISTINCT peak timestamps spread across the story for 9:16 TikTok cover thumbnail options, write a short natural everyday spoken Myanmar Unicode hook caption (no literary/bookish words, no quotes, no hashtags), and write ONLY hashtags directly relevant to this specific story (plus #Foryou and #fyp).
         Return valid JSON ONLY.
     """.trimIndent()
 
@@ -748,6 +931,10 @@ class RecapApiClient(
             }))
             put("generationConfig", JSONObject().apply {
                 put("temperature", 0.15)
+                if (cleanModel.contains("2.5-flash")) {
+                    // Disable slow thinking tokens for much faster Burmese translation & JSON responses
+                    put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+                }
                 if (useJsonMime) {
                     put("responseMimeType", "application/json")
                 }

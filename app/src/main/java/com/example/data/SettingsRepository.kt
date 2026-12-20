@@ -12,6 +12,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.APP_BRAND_NAME
 import com.example.model.ApiKeyField
 import com.example.model.ApiSettings
+import com.example.model.AppLanguage
 import com.example.model.LlmEngine
 import com.example.model.NaraVoicePreset
 import com.example.model.OverlayGridPosition
@@ -82,6 +83,8 @@ class SettingsRepository(
     private val keyWatermarkLogoOpacity = scopedFloatKey("watermark_logo_opacity")
     private val keyWatermarkLogoGrid = scopedStringKey("watermark_logo_grid")
     private val keyOriginalAudioMix = scopedFloatKey("original_audio_mix")
+    private val keyAppLanguage = scopedStringKey("app_language")
+    private val keyAutoCharacterVoices = scopedBoolKey("auto_character_voices")
 
     // Per-device + per-UID user credentials ONLY — zero developer or shared API keys are ever read or embedded.
     val apiSettingsFlow: Flow<ApiSettings> = context.studioDataStore.data.map { prefs ->
@@ -128,7 +131,9 @@ class SettingsRepository(
             subtitleSizeSp = (prefs[keySubtitleSizeSp] ?: 22f).coerceIn(14f, 36f),
             subtitleVerticalPosition = (prefs[keySubtitleVerticalPos] ?: 0.80f).coerceIn(0.08f, 0.92f),
             videoAspectRatio = aspect,
-            videoQuality = quality
+            videoQuality = quality,
+            appLanguage = AppLanguage.fromCode(prefs[keyAppLanguage]),
+            autoCharacterVoices = prefs[keyAutoCharacterVoices] ?: true
         )
     }
 
@@ -190,6 +195,14 @@ class SettingsRepository(
             prefs[keySubtitleVerticalPos] = settings.subtitleVerticalPosition.coerceIn(0.08f, 0.92f)
             prefs[keyVideoAspectRatio] = settings.videoAspectRatio.name
             prefs[keyVideoQuality] = settings.videoQuality.name
+            prefs[keyAppLanguage] = settings.appLanguage.code
+            prefs[keyAutoCharacterVoices] = settings.autoCharacterVoices
+        }
+    }
+
+    suspend fun saveAppLanguage(language: AppLanguage) {
+        context.studioDataStore.edit { prefs ->
+            prefs[keyAppLanguage] = language.code
         }
     }
 

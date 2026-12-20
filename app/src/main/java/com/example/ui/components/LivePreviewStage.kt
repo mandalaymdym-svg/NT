@@ -47,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -59,12 +60,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -548,16 +552,28 @@ fun LivePreviewStage(
                                 } else {
                                     subtitleConfig.maxWidthFraction.coerceIn(0.55f, 0.86f)
                                 }
+                                val density = LocalDensity.current
+                                var measuredSubHeightPx by remember { mutableIntStateOf(0) }
                                 val subBoxW = maxWidth * adaptiveWidthFrac
                                 val subOffsetX = ((maxWidth * subtitleConfig.horizontalPosition) - (subBoxW / 2f))
                                     .coerceIn(4.dp, (maxWidth - subBoxW - 4.dp).coerceAtLeast(4.dp))
-                                val subOffsetY = ((maxHeight * subtitleConfig.verticalPosition) - (subFontSize.value * 1.4f).dp)
-                                    .coerceIn(4.dp, (maxHeight - 24.dp).coerceAtLeast(4.dp))
+                                // Align dead-center on maxHeight * verticalPosition so Subtitle % matches Blur % identically!
+                                val subHalfHDp = if (measuredSubHeightPx > 0) {
+                                    with(density) { (measuredSubHeightPx / 2f).toDp() }
+                                } else {
+                                    (subFontSize.value * 0.9f).dp
+                                }
+                                val subOffsetY = ((maxHeight * subtitleConfig.verticalPosition) - subHalfHDp)
+                                    .coerceIn(0.dp, (maxHeight - subHalfHDp * 2f).coerceAtLeast(0.dp))
+                                val outlineStrokePx = with(density) {
+                                    (subtitleConfig.outlineThickness * 0.55f).dp.toPx()
+                                }.coerceIn(0f, 36f)
 
                                 Box(
                                     modifier = Modifier
                                         .offset(x = subOffsetX, y = subOffsetY)
                                         .width(subBoxW)
+                                        .onSizeChanged { measuredSubHeightPx = it.height }
                                         .then(
                                             if (subtitleConfig.backgroundOpacity > 0.02f) {
                                                 Modifier
@@ -569,7 +585,7 @@ fun LivePreviewStage(
                                         .testTag("preview_subtitle_text"),
                                     contentAlignment = subBoxAlignment
                                 ) {
-                                    if (subOutlineColor.alpha > 0f) {
+                                    if (subOutlineColor.alpha > 0f && outlineStrokePx > 0.25f) {
                                         Text(
                                             text = displayPreviewSub,
                                             textAlign = subAlign,
@@ -580,8 +596,9 @@ fun LivePreviewStage(
                                                 lineHeight = (subFontSize.value * subtitleConfig.lineSpacingMultiplier).sp,
                                                 color = subOutlineColor,
                                                 drawStyle = Stroke(
-                                                    width = (subtitleConfig.outlineThickness * 0.45f).coerceIn(1.2f, 5.5f),
-                                                    join = StrokeJoin.Round
+                                                    width = outlineStrokePx,
+                                                    join = StrokeJoin.Round,
+                                                    cap = StrokeCap.Round
                                                 )
                                             )
                                         )

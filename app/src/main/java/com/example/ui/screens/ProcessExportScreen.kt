@@ -12,6 +12,7 @@ import android.view.TextureView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -86,6 +87,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
+import com.example.model.AppLanguage
+import com.example.model.AppStrings
 import com.example.model.PipelineStepStatus
 import com.example.model.PipelineStepUi
 import com.example.subtitle.MyanmarSubtitleConverter
@@ -109,6 +112,7 @@ import java.io.File
 @Composable
 fun ProcessExportScreen(
     uiState: StudioUiState,
+    appLanguage: AppLanguage = AppLanguage.MYANMAR,
     onCancel: () -> Unit,
     onRetry: () -> Unit,
     onRenderFinalVideo: () -> Unit,
@@ -116,10 +120,12 @@ fun ProcessExportScreen(
     onGoToStudio: () -> Unit,
     onThumbnailCaptionChange: (String) -> Unit = {},
     onHashtagsChange: (String) -> Unit = {},
+    onSelectThumbnailCandidate: (String) -> Unit = {},
     onRegenerateThumbnail: () -> Unit = {},
     onDownloadThumbnail: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val strings = AppStrings.of(appLanguage)
     val result = uiState.exportResult
     val isFinalMp4Ready = result != null && result.outputVideoPath.isNotBlank() && result.isValidated
     val allStepsDone = uiState.canRenderFinalMp4 || uiState.isRenderingVideo || isFinalMp4Ready
@@ -143,7 +149,7 @@ fun ProcessExportScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = if (showExportPage) "ထုတ်လုပ်မှု ရလဒ်" else "လုပ်ဆောင်မှု အခြေအနေ",
+                text = if (showExportPage) strings.exportTitle else strings.statusScreenTitle,
                 style = MaterialTheme.typography.titleLarge,
                 color = NeonCyan,
                 fontWeight = FontWeight.Bold,
@@ -160,7 +166,7 @@ fun ProcessExportScreen(
                 ) {
                     Icon(Icons.Rounded.Close, contentDescription = null, tint = ErrorCrimson, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("ရပ်တန့်မည်", style = MaterialTheme.typography.labelMedium, color = ErrorCrimson)
+                    Text(strings.cancelLabel, style = MaterialTheme.typography.labelMedium, color = ErrorCrimson)
                 }
             } else if (allStepsDone) {
                 OutlinedButton(
@@ -172,7 +178,7 @@ fun ProcessExportScreen(
                         .testTag("toggle_steps_overview_button")
                 ) {
                     Text(
-                        text = if (showExportPage) "7 Steps" else "Export",
+                        text = if (showExportPage) strings.stepsToggle else strings.exportToggle,
                         style = MaterialTheme.typography.labelSmall,
                         color = NeonCyan
                     )
@@ -196,7 +202,7 @@ fun ProcessExportScreen(
                 ) {
                     Icon(Icons.Rounded.VideoFile, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(32.dp))
                     Text(
-                        text = "လက်ရှိ လုပ်ဆောင်နေသော ဗီဒီယို မရှိသေးပါ",
+                        text = strings.noActiveVideo,
                         style = MaterialTheme.typography.titleSmall,
                         color = TextWhite,
                         fontWeight = FontWeight.Bold
@@ -207,7 +213,7 @@ fun ProcessExportScreen(
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.height(48.dp)
                     ) {
-                        Text("Studio သို့ သွားမည်", fontWeight = FontWeight.Bold)
+                        Text(strings.goToStudio, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -231,7 +237,7 @@ fun ProcessExportScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (isFinalMp4Ready) "MP4 ဖိုင် ထုတ်လုပ်ပြီးပါပြီ" else "စုစုပေါင်း တိုးတက်မှု",
+                            text = if (isFinalMp4Ready) strings.mp4Ready else strings.overallProgress,
                             style = MaterialTheme.typography.labelLarge,
                             color = TextWhite,
                             fontWeight = FontWeight.Bold
@@ -294,7 +300,7 @@ fun ProcessExportScreen(
                         ) {
                             Icon(Icons.Rounded.Refresh, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
-                            Text("ရပ်သွားသည့်အဆင့်မှ ပြန်စမည်", fontWeight = FontWeight.Bold)
+                            Text(strings.retryFromFailed, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -398,7 +404,7 @@ fun ProcessExportScreen(
                         ) {
                             Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("ဗီဒီယို ပြန်ထုတ်မည်", fontWeight = FontWeight.Bold)
+                            Text(strings.retryRender, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -418,7 +424,7 @@ fun ProcessExportScreen(
             ) {
                 Icon(Icons.Rounded.VideoFile, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("ဗီဒီယို ထုတ်လုပ်မည်", fontWeight = FontWeight.Bold)
+                Text(strings.renderVideo, fontWeight = FontWeight.Bold)
             }
         }
 
@@ -462,9 +468,9 @@ fun ProcessExportScreen(
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 text = if (result.savedVideoUri != null) {
-                                    "Gallery ထဲ သိမ်းပြီးပါပြီ"
+                                    strings.savedToGallery
                                 } else {
-                                    "Download MP4"
+                                    strings.downloadMp4
                                 },
                                 fontWeight = FontWeight.Bold
                             )
@@ -473,14 +479,17 @@ fun ProcessExportScreen(
                 }
             }
 
-            // 2. AI TikTok Thumbnail (9:16) with Editable Top-Center Caption + Download
+            // 2. AI TikTok Thumbnail (9:16) with 3-4 Candidate Picker + Editable Top-Center Caption + Download
             TikTokThumbnailCard(
+                strings = strings,
                 rawBgPath = uiState.thumbnailRawFramePath,
+                candidatePaths = uiState.thumbnailCandidatePaths,
                 caption = uiState.thumbnailCaption,
                 subtitleFontFamily = uiState.overlayConfig.subtitleConfig.fontFamily,
                 isGenerating = uiState.isGeneratingThumbnail,
                 isSaving = uiState.isSavingThumbnail,
                 isSaved = uiState.savedThumbnailUri != null,
+                onSelectCandidate = onSelectThumbnailCandidate,
                 onCaptionChange = onThumbnailCaptionChange,
                 onRegenerate = onRegenerateThumbnail,
                 onDownload = onDownloadThumbnail
@@ -488,6 +497,7 @@ fun ProcessExportScreen(
 
             // 3. AI Story-Matched TikTok Hashtags + Copy All
             TikTokHashtagsCard(
+                strings = strings,
                 hashtagsText = uiState.thumbnailHashtagsText,
                 isGenerating = uiState.isGeneratingThumbnail,
                 copied = copiedHashtags,
@@ -512,12 +522,15 @@ fun ProcessExportScreen(
 
 @Composable
 private fun TikTokThumbnailCard(
+    strings: AppStrings,
     rawBgPath: String,
+    candidatePaths: List<String>,
     caption: String,
     subtitleFontFamily: com.example.model.SubtitleFontFamily,
     isGenerating: Boolean,
     isSaving: Boolean,
     isSaved: Boolean,
+    onSelectCandidate: (String) -> Unit,
     onCaptionChange: (String) -> Unit,
     onRegenerate: () -> Unit,
     onDownload: () -> Unit
@@ -544,7 +557,7 @@ private fun TikTokThumbnailCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "TikTok Thumbnail (9:16)",
+                    text = strings.thumbnailTitle,
                     style = MaterialTheme.typography.titleSmall,
                     color = NeonCyan,
                     fontWeight = FontWeight.Bold
@@ -570,7 +583,7 @@ private fun TikTokThumbnailCard(
                     }
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        text = "AI ပြန်ထုတ်",
+                        text = strings.aiRegenerate,
                         style = MaterialTheme.typography.labelSmall,
                         color = NeonCyan,
                         fontWeight = FontWeight.SemiBold
@@ -671,12 +684,74 @@ private fun TikTokThumbnailCard(
                 }
             }
 
+            // 3–4 Candidate Thumbnail Picker Strip
+            if (candidatePaths.size > 1) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = strings.chooseThumbnailHint,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SoftBlueText
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                    ) {
+                        candidatePaths.take(4).forEachIndexed { idx, path ->
+                            val isSelected = path == rawBgPath
+                            val candFile = remember(path) { File(path) }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .aspectRatio(9f / 16f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .border(
+                                        width = if (isSelected) 2.5.dp else 1.dp,
+                                        color = if (isSelected) NeonCyan else OutlineCyanGlow.copy(alpha = 0.45f),
+                                        shape = RoundedCornerShape(8.dp)
+                                    )
+                                    .clickable { onSelectCandidate(path) }
+                                    .testTag("thumbnail_candidate_$idx"),
+                                contentAlignment = Alignment.BottomEnd
+                            ) {
+                                AsyncImage(
+                                    model = candFile,
+                                    contentDescription = "Thumbnail option ${idx + 1}",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                if (isSelected) {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(3.dp)
+                                            .size(16.dp)
+                                            .clip(CircleShape)
+                                            .background(NeonCyan),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CheckCircle,
+                                            contentDescription = null,
+                                            tint = DeepNavy,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Editable Top-Center Caption Field
             OutlinedTextField(
                 value = caption,
                 onValueChange = onCaptionChange,
-                label = { Text("Thumbnail Caption (အပေါ်လယ်ထိပ်)") },
-                placeholder = { Text("AI Caption ကို စိတ်ကြိုက်ပြင်ရေးနိုင်ပါသည်") },
+                label = { Text(strings.thumbnailCaptionLabel) },
+                placeholder = { Text(strings.thumbnailCaptionHint) },
                 maxLines = 3,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = NeonCyan,
@@ -711,7 +786,7 @@ private fun TikTokThumbnailCard(
                     Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = if (isSaved) "Thumbnail သိမ်းပြီးပါပြီ" else "Download Thumbnail",
+                        text = if (isSaved) strings.thumbnailSaved else strings.downloadThumbnail,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -722,6 +797,7 @@ private fun TikTokThumbnailCard(
 
 @Composable
 private fun TikTokHashtagsCard(
+    strings: AppStrings,
     hashtagsText: String,
     isGenerating: Boolean,
     copied: Boolean,
@@ -746,7 +822,7 @@ private fun TikTokHashtagsCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "TikTok Hashtags",
+                    text = strings.hashtagsTitle,
                     style = MaterialTheme.typography.titleSmall,
                     color = NeonCyan,
                     fontWeight = FontWeight.Bold
@@ -771,7 +847,7 @@ private fun TikTokHashtagsCard(
                     )
                     Spacer(Modifier.width(5.dp))
                     Text(
-                        text = if (copied) "ကူးယူပြီးပါပြီ" else "Copy All",
+                        text = if (copied) strings.copied else strings.copyAll,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold
                     )
@@ -782,7 +858,7 @@ private fun TikTokHashtagsCard(
                 value = hashtagsText,
                 onValueChange = onHashtagsChange,
                 placeholder = {
-                    Text(if (isGenerating) "AI Hashtags ရေးပေးနေသည်..." else "#Foryou #fyp #MyanmarRecap")
+                    Text(if (isGenerating) strings.hashtagsGenerating else "#Foryou #fyp #MyanmarRecap")
                 },
                 minLines = 2,
                 maxLines = 4,

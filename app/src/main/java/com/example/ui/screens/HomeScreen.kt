@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,7 +23,9 @@ import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.MovieCreation
+import androidx.compose.material.icons.rounded.PlayLesson
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -34,9 +37,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -47,6 +52,8 @@ import com.example.data.RecapJobEntity
 import com.example.model.APP_BRAND_NAME
 import com.example.model.APP_VERSION_LABEL
 import com.example.model.ApiSettings
+import com.example.model.AppLanguage
+import com.example.model.AppStrings
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.DarkBlueCard
 import com.example.ui.theme.DarkBlueSurface
@@ -55,6 +62,7 @@ import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.OutlineCyanGlow
+import com.example.ui.theme.OutlineCyanSubtle
 import com.example.ui.theme.SoftBlueText
 import com.example.ui.theme.TextWhite
 import com.example.viewmodel.formatMs
@@ -66,8 +74,12 @@ fun HomeScreen(
     onCreateRecapClick: () -> Unit,
     onOpenProjectsClick: () -> Unit,
     onOpenSettingsClick: () -> Unit,
-    onOpenProject: (RecapJobEntity) -> Unit
+    onOpenProject: (RecapJobEntity) -> Unit,
+    onLanguageChange: (AppLanguage) -> Unit = {}
 ) {
+    val strings = AppStrings.of(apiSettings.appLanguage)
+    val hasBackupStt = apiSettings.activeGroqKey().isNotBlank() || apiSettings.geminiKey.isNotBlank()
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -77,9 +89,9 @@ fun HomeScreen(
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Text-Only Brand Header (Strictly ZERO Logo Images)
+        // Brand Header + Welcome + Language Toggle + Dynamic Version Badge
         Surface(
             color = DarkBlueCard,
             shape = RoundedCornerShape(20.dp),
@@ -87,7 +99,7 @@ fun HomeScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
-                modifier = Modifier.padding(18.dp),
+                modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
@@ -97,38 +109,74 @@ fun HomeScreen(
                 ) {
                     Text(
                         text = APP_BRAND_NAME,
-                        style = MaterialTheme.typography.headlineMedium,
+                        style = MaterialTheme.typography.headlineSmall,
                         color = NeonCyan,
                         fontWeight = FontWeight.ExtraBold,
                         modifier = Modifier.testTag("brand_text_header")
                     )
-                    Surface(
-                        color = ElectricBlue.copy(alpha = 0.22f),
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.5f))
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = APP_VERSION_LABEL,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = SoftBlueText,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
+                        // Compact Language Switcher Pill
+                        Surface(
+                            color = DarkBlueSurface,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, OutlineCyanGlow)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                LangChip(
+                                    label = "မြန်မာ",
+                                    selected = apiSettings.appLanguage == AppLanguage.MYANMAR,
+                                    tag = "home_lang_my",
+                                    onClick = { onLanguageChange(AppLanguage.MYANMAR) }
+                                )
+                                LangChip(
+                                    label = "EN",
+                                    selected = apiSettings.appLanguage == AppLanguage.ENGLISH,
+                                    tag = "home_lang_en",
+                                    onClick = { onLanguageChange(AppLanguage.ENGLISH) }
+                                )
+                            }
+                        }
+
+                        Surface(
+                            color = ElectricBlue.copy(alpha = 0.22f),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.5f))
+                        ) {
+                            Text(
+                                text = APP_VERSION_LABEL,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SoftBlueText,
+                                modifier = Modifier
+                                    .padding(horizontal = 7.dp, vertical = 4.dp)
+                                    .testTag("home_version_badge")
+                            )
+                        }
                     }
                 }
 
                 Text(
-                    text = "AI ရုပ်ရှင်စကားပြော ဘာသာပြန်နှင့် မြန်မာ Voiceover Studio",
+                    text = strings.welcomeTitle,
                     style = MaterialTheme.typography.titleMedium,
-                    color = TextWhite,
+                    color = NeonCyan,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "ဗီဒီယိုတစ်ခုကို ရွေးချယ်ပြီး AssemblyAI • Groq • Nara Mini v1 တို့ဖြင့် သဘာဝကျသော မြန်မာစာတန်းနှင့် Voiceover ဖန်တီးနိုင်ပါသည်။",
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = strings.welcomeSubtitle,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = TextWhite,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = strings.introBody,
+                    style = MaterialTheme.typography.bodySmall,
                     color = SoftBlueText
                 )
 
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(2.dp))
 
                 Button(
                     onClick = onCreateRecapClick,
@@ -145,7 +193,7 @@ fun HomeScreen(
                     Icon(Icons.Rounded.AddCircleOutline, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "အစီအစဉ်အသစ် ဖန်တီးမည်",
+                        text = strings.createNewRecap,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
@@ -169,7 +217,7 @@ fun HomeScreen(
             ) {
                 Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Projects (${recentProjects.size})", color = TextWhite)
+                Text("${strings.navProjects} (${recentProjects.size})", color = TextWhite)
             }
             OutlinedButton(
                 onClick = onOpenSettingsClick,
@@ -182,7 +230,59 @@ fun HomeScreen(
             ) {
                 Icon(Icons.Rounded.Settings, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Settings", color = TextWhite)
+                Text(strings.navSettings, color = TextWhite)
+            }
+        }
+
+        // 3-Step How-to-Use Guide Card
+        Card(
+            colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, OutlineCyanGlow),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("home_howto_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Rounded.PlayLesson, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = strings.howToTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = TextWhite,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                HowToStepRow("1", strings.howToStep1Title, strings.howToStep1Body)
+                HowToStepRow("2", strings.howToStep2Title, strings.howToStep2Body)
+                HowToStepRow("3", strings.howToStep3Title, strings.howToStep3Body)
+
+                Surface(
+                    color = ElectricBlue.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(0.8.dp, OutlineCyanSubtle),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Rounded.Key, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(15.dp))
+                        Text(
+                            text = strings.byokNote,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SoftBlueText
+                        )
+                    }
+                }
             }
         }
 
@@ -203,28 +303,34 @@ fun HomeScreen(
                 ) {
                     Icon(Icons.Rounded.Info, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
                     Text(
-                        text = "စနစ်ချိတ်ဆက်မှု အခြေအနေ",
+                        text = strings.statusTitle,
                         style = MaterialTheme.typography.titleSmall,
                         color = TextWhite,
                         fontWeight = FontWeight.Bold
                     )
                 }
                 StatusLine(
-                    label = "AssemblyAI (Speech-to-Text)",
-                    ready = apiSettings.assemblyKey.isNotBlank(),
-                    readyText = "ကိုယ်ပိုင် Key အသင့်ဖြစ်သည်",
-                    missingText = "Settings တွင် ကိုယ်ပိုင် Key ထည့်ရန်"
+                    label = "Gemini (Primary • LLM & STT)",
+                    ready = apiSettings.geminiKey.isNotBlank(),
+                    readyText = strings.keyReady,
+                    missingText = strings.keyMissing
                 )
                 StatusLine(
-                    label = "Groq (မြန်မာ Unicode ဘာသာပြန်)",
+                    label = "Groq (Backup • LLM & Whisper)",
                     ready = apiSettings.activeGroqKey().isNotBlank(),
-                    readyText = "ကိုယ်ပိုင် Key အသင့်ဖြစ်သည်",
-                    missingText = "Settings တွင် ကိုယ်ပိုင် Key ထည့်ရန်"
+                    readyText = strings.keyReady,
+                    missingText = if (apiSettings.geminiKey.isNotBlank()) strings.keyOptionalBackup else strings.keyMissing
                 )
                 StatusLine(
-                    label = "Nara Mini v1 (မြန်မာ Voiceover)",
+                    label = "AssemblyAI (STT Primary)",
+                    ready = apiSettings.assemblyKey.isNotBlank(),
+                    readyText = strings.keyReady,
+                    missingText = if (hasBackupStt) strings.keyOptionalBackup else strings.keyMissing
+                )
+                StatusLine(
+                    label = "Nara Mini v1 (Voiceover)",
                     ready = true,
-                    readyText = "Key မလိုပါ • YeeNyunn/nara-mini-v1",
+                    readyText = strings.naraReadyText,
                     missingText = ""
                 )
             }
@@ -247,19 +353,19 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "မကြာသေးမီ Projects များ",
+                        text = strings.recentProjectsTitle,
                         style = MaterialTheme.typography.titleSmall,
                         color = TextWhite,
                         fontWeight = FontWeight.Bold
                     )
                     TextButton(onClick = onOpenProjectsClick) {
-                        Text("အားလုံးကြည့်ရန်", color = NeonCyan)
+                        Text(strings.viewAll, color = NeonCyan)
                     }
                 }
 
                 if (recentProjects.isEmpty()) {
                     Text(
-                        text = "ဖန်တီးထားသော Project မရှိသေးပါ။ Studio မှ ဗီဒီယိုတစ်ခု ရွေးချယ်ပြီး စတင်လိုက်ပါ။",
+                        text = strings.noProjectsYet,
                         style = MaterialTheme.typography.bodyMedium,
                         color = SoftBlueText
                     )
@@ -311,6 +417,74 @@ fun HomeScreen(
 }
 
 @Composable
+private fun LangChip(
+    label: String,
+    selected: Boolean,
+    tag: String,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(9.dp))
+            .background(if (selected) ElectricBlue else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 5.dp)
+            .testTag(tag),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = if (selected) Color.White else SoftBlueText
+        )
+    }
+}
+
+@Composable
+private fun HowToStepRow(
+    number: String,
+    title: String,
+    body: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Surface(
+            color = ElectricBlue.copy(alpha = 0.25f),
+            shape = RoundedCornerShape(8.dp),
+            border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.6f)),
+            modifier = Modifier.size(24.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    text = number,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = NeonCyan
+                )
+            }
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelMedium,
+                color = TextWhite,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = body,
+                style = MaterialTheme.typography.labelSmall,
+                color = SoftBlueText
+            )
+        }
+    }
+}
+
+@Composable
 private fun StatusLine(
     label: String,
     ready: Boolean,
@@ -333,12 +507,21 @@ private fun StatusLine(
                 tint = if (ready) EmeraldSuccess else AmberWarning,
                 modifier = Modifier.size(16.dp)
             )
-            Text(label, style = MaterialTheme.typography.labelMedium, color = TextWhite)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = TextWhite,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
         Text(
             text = if (ready) readyText else missingText,
             style = MaterialTheme.typography.labelSmall,
-            color = if (ready) EmeraldSuccess else AmberWarning
+            color = if (ready) EmeraldSuccess else AmberWarning,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
+

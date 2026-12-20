@@ -36,6 +36,7 @@ import kotlin.math.roundToInt
 
 data class TikTokPackResult(
     val bestTimestampMs: Long,
+    val bestTimestampsMs: List<Long> = listOf(bestTimestampMs),
     val caption: String,
     val hashtags: List<String>
 )
@@ -58,10 +59,12 @@ object ThumbnailGenerator {
     ): TikTokPackResult {
         val safeDuration = durationMs.coerceAtLeast(1000L)
         if (segments.isEmpty()) {
+            val spread = listOf(0.18f, 0.38f, 0.60f, 0.80f).map { (safeDuration * it).toLong().coerceIn(0L, safeDuration) }
             return TikTokPackResult(
-                bestTimestampMs = (safeDuration * 0.35f).toLong().coerceIn(0L, safeDuration),
+                bestTimestampMs = spread[1],
+                bestTimestampsMs = spread,
                 caption = fallbackTitle.take(48),
-                hashtags = listOf("#Foryou", "#fyp", "#MyanmarRecap", "#MovieRecap", "#NTRecap", "#TikTokMyanmar", "#ဇာတ်လမ်းတို", "#foryoupage")
+                hashtags = normalizeHashtags(listOf("#Foryou", "#fyp", "#MyanmarRecap", "#MovieRecap", "#ဇာတ်လမ်းတို", "#မြန်မာဘာသာပြန်", "#MovieClip"))
             )
         }
 
@@ -70,14 +73,32 @@ object ThumbnailGenerator {
             val keywordHits = DRAMA_KEYWORDS.count { kw -> combined.contains(kw) }
             val punctBoost = (if (combined.contains("!") || combined.contains("?")) 3 else 0)
             val lenScore = min(seg.burmeseText.length, 60) / 10
-            // Slight preference away from the very first/last 5% of video
             val relPos = seg.startMs.toFloat() / safeDuration.toFloat()
             val positionBoost = if (relPos in 0.12f..0.85f) 3 else 0
             val totalScore = keywordHits * 4 + punctBoost + lenScore + positionBoost
             seg to totalScore
+        }.sortedByDescending { it.second }
+
+        val minGapMs = (safeDuration / 8L).coerceAtLeast(1500L)
+        val pickedTs = mutableListOf<Long>()
+        for ((seg, _) in scored) {
+            val midMs = ((seg.startMs + seg.endMs) / 2L).coerceIn(0L, safeDuration)
+            if (pickedTs.none { kotlin.math.abs(it - midMs) < minGapMs }) {
+                pickedTs.add(midMs)
+            }
+            if (pickedTs.size >= 4) break
         }
-        val bestSeg = scored.maxByOrNull { it.second }?.first ?: segments[segments.size / 2]
-        val midMs = ((bestSeg.startMs + bestSeg.endMs) / 2L).coerceIn(0L, safeDuration)
+        val fallbackFractions = listOf(0.20f, 0.42f, 0.64f, 0.82f)
+        for (f in fallbackFractions) {
+            if (pickedTs.size >= 4) break
+            val candidate = (safeDuration * f).toLong().coerceIn(0L, safeDuration)
+            if (pickedTs.none { kotlin.math.abs(it - candidate) < minGapMs / 2 }) {
+                pickedTs.add(candidate)
+            }
+        }
+        if (pickedTs.isEmpty()) pickedTs.add((safeDuration * 0.35f).toLong())
+
+        val bestSeg = scored.first().first
         val rawCaption = bestSeg.burmeseText.ifBlank { bestSeg.originalText }.trim()
         val conciseCaption = rawCaption
             .replace("\n", " ")
@@ -87,7 +108,8 @@ object ThumbnailGenerator {
 
         val storyTags = buildStoryHashtags(segments)
         return TikTokPackResult(
-            bestTimestampMs = midMs,
+            bestTimestampMs = pickedTs.first(),
+            bestTimestampsMs = pickedTs.take(4),
             caption = conciseCaption,
             hashtags = normalizeHashtags(storyTags)
         )
@@ -95,23 +117,32 @@ object ThumbnailGenerator {
 
     private fun buildStoryHashtags(segments: List<TranscriptSegment>): List<String> {
         val text = segments.joinToString(" ") { "${it.burmeseText} ${it.originalText}" }.lowercase()
-        val tags = mutableListOf("#Foryou", "#fyp", "#MyanmarRecap", "#MovieRecap", "#TikTokMyanmar")
-        if (text.contains("ချစ်") || text.contains("love") || text.contains("heart") || text.contains("kiss")) {
+        val tags = mutableListOf("#Foryou", "#fyp", "#MyanmarRecap", "#MovieRecap")
+        if (text.contains("ချစ်") || text.contains("love") || text.contains("heart") || text.contains("kiss") || text.contains("marry")) {
             tags.addAll(listOf("#LoveStory", "#အချစ်ဇာတ်လမ်း", "#Romance"))
         }
-        if (text.contains("သတ်") || text.contains("kill") || text.contains("fight") || text.contains("gun") || text.contains("police")) {
-            tags.addAll(listOf("#Action", "#Thriller", "#Suspense"))
+        if (text.contains("သတ်") || text.contains("kill") || text.contains("fight") || text.contains("gun") || text.contains("police") || text.contains("run")) {
+            tags.addAll(listOf("#ActionMovie", "#Thriller", "#Suspense"))
         }
-        if (text.contains("သရဲ") || text.contains("ghost") || text.contains("horror") || text.contains("scary")) {
-            tags.addAll(listOf("#Horror", "#သရဲဇာတ်လမ်း"))
+        if (text.contains("သရဲ") || text.contains("ghost") || text.contains("horror") || text.contains("scary") || text.contains("monster")) {
+            tags.addAll(listOf("#HorrorStory", "#သရဲဇာတ်လမ်း"))
         }
         if (text.contains("ဟာသ") || text.contains("funny") || text.contains("laugh") || text.contains("joke")) {
             tags.addAll(listOf("#Comedy", "#ဟာသ"))
         }
-        if (text.contains("လျှို့ဝှက်") || text.contains("secret") || text.contains("twist") || text.contains("betray")) {
-            tags.addAll(listOf("#PlotTwist", "#Mystery"))
+        if (text.contains("လျှို့ဝှက်") || text.contains("secret") || text.contains("twist") || text.contains("betray") || text.contains("lie") || text.contains("လိမ်")) {
+            tags.addAll(listOf("#PlotTwist", "#Mystery", "#လျှို့ဝှက်ချက်"))
         }
-        tags.addAll(listOf("#ဇာတ်လမ်းတို", "#မြန်မာဘာသာပြန်", "#foryoupage", "#viral", "#NTRecap"))
+        if (text.contains("မိသားစု") || text.contains("family") || text.contains("mom") || text.contains("dad") || text.contains("mother") || text.contains("father")) {
+            tags.addAll(listOf("#FamilyDrama", "#မိသားစု"))
+        }
+        if (text.contains("ကျောင်း") || text.contains("school") || text.contains("teacher") || text.contains("student")) {
+            tags.addAll(listOf("#SchoolDrama", "#TeenDrama"))
+        }
+        if (text.contains("ပိုက်ဆံ") || text.contains("money") || text.contains("rich") || text.contains("boss") || text.contains("company")) {
+            tags.addAll(listOf("#Drama", "#LifeStory"))
+        }
+        tags.addAll(listOf("#ဇာတ်လမ်းတို", "#မြန်မာဘာသာပြန်", "#TikTokMyanmar"))
         return tags
     }
 
