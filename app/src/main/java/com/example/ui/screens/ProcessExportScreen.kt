@@ -82,6 +82,8 @@ import com.example.ui.theme.ErrorCrimson
 import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.OutlineCyanGlow
 import com.example.ui.theme.SoftBlueText
+import com.example.ui.theme.TextWhite
+import com.example.ui.theme.VideoViewportBg
 import com.example.viewmodel.StudioUiState
 import com.example.viewmodel.formatFileSize
 import com.example.viewmodel.formatMs
@@ -157,7 +159,7 @@ fun ProcessExportScreen(
                     Text(
                         text = "လက်ရှိ လုပ်ဆောင်နေသော ဗီဒီယို မရှိသေးပါ",
                         style = MaterialTheme.typography.titleSmall,
-                        color = Color.White,
+                        color = TextWhite,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
@@ -196,7 +198,7 @@ fun ProcessExportScreen(
                     Text(
                         text = if (uiState.exportResult != null) "MP4 ဖိုင် ထုတ်လုပ်ပြီးပါပြီ" else "စုစုပေါင်း တိုးတက်မှု",
                         style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
+                        color = TextWhite,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
@@ -292,7 +294,7 @@ fun ProcessExportScreen(
                         Text(
                             text = "${(uiState.renderProgress * 100).toInt()}%",
                             style = MaterialTheme.typography.titleSmall,
-                            color = Color.White,
+                            color = TextWhite,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -333,7 +335,7 @@ fun ProcessExportScreen(
                     Text(
                         text = uiState.renderError,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White
+                        color = TextWhite
                     )
                 }
             }
@@ -358,7 +360,7 @@ fun ProcessExportScreen(
                         Text(
                             text = uiState.pipelineError,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White
+                            color = TextWhite
                         )
                     }
                     Button(
@@ -404,7 +406,7 @@ fun ProcessExportScreen(
                                     "AI Voiceover Audio Pipeline အသင့်ဖြစ်ပါပြီ"
                                 },
                                 style = MaterialTheme.typography.titleMedium,
-                                color = Color.White,
+                                color = TextWhite,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
@@ -566,7 +568,7 @@ private fun PipelineStepCard(step: PipelineStepUi) {
                     text = step.type.label,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (step.status == PipelineStepStatus.PENDING) SoftBlueText else Color.White
+                    color = if (step.status == PipelineStepStatus.PENDING) SoftBlueText else TextWhite
                 )
                 Text(
                     text = step.detail,
@@ -656,7 +658,7 @@ private fun ExportedVideoPreviewPlayer(
                 .fillMaxWidth(if (videoAspect >= 1f) 0.95f else 0.58f)
                 .aspectRatio(videoAspect)
                 .clip(RoundedCornerShape(14.dp))
-                .background(DeepNavy)
+                .background(VideoViewportBg)
                 .border(1.5.dp, NeonCyan.copy(alpha = 0.6f), RoundedCornerShape(14.dp)),
             contentAlignment = Alignment.Center
         ) {
@@ -809,7 +811,7 @@ private fun ExportedVideoPreviewPlayer(
                     Text(
                         text = "${formatMs(currentPosMs)} / ${formatMs(totalDurationMs)}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color.White
+                        color = TextWhite
                     )
                     IconButton(
                         onClick = { isMuted = !isMuted },
@@ -981,7 +983,7 @@ private fun PreparedVoiceoverAudioPlayer(
                     Text(
                         text = "${formatMs(currentPosMs)} / ${formatMs(totalDurationMs)}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color.White
+                        color = TextWhite
                     )
                 }
 

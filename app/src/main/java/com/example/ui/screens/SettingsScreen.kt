@@ -93,6 +93,7 @@ import com.example.ui.theme.ErrorCrimson
 import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.OutlineCyanGlow
 import com.example.ui.theme.SoftBlueText
+import com.example.ui.theme.TextWhite
 import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -199,7 +200,7 @@ fun SettingsScreen(
                         Text(
                             text = "မြန်မာ Voiceover Settings",
                             style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
+                            color = TextWhite,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -292,7 +293,7 @@ fun SettingsScreen(
                             Text(
                                 text = "Subtitle Settings",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = Color.White,
+                                color = TextWhite,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -386,7 +387,7 @@ fun SettingsScreen(
                         Text(
                             text = "Video Output Settings",
                             style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
+                            color = TextWhite,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -450,7 +451,7 @@ fun SettingsScreen(
                             Text(
                                 text = "ကိုယ်ပိုင် API Key များနှင့် Secure Vault",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = Color.White,
+                                color = TextWhite,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
@@ -485,7 +486,7 @@ fun SettingsScreen(
                                 Text(
                                     text = "လိုအပ်နေသော Provider များ: ${missingProviders.joinToString(", ")} • အောက်ပါ Secure Vault တွင် မိမိ၏ ကိုယ်ပိုင် API Key ထည့်သွင်းပြီးမှ စတင်နိုင်ပါမည်။",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White
+                                    color = TextWhite
                                 )
                             }
                         }
@@ -562,7 +563,7 @@ fun SettingsScreen(
                         if (diagnosticState.isTesting) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), color = NeonCyan, strokeWidth = 2.dp)
                             Spacer(Modifier.width(8.dp))
-                            Text("စစ်ဆေးနေသည်...", color = Color.White)
+                            Text("စစ်ဆေးနေသည်...", color = TextWhite)
                         } else {
                             Icon(Icons.Rounded.NetworkCheck, contentDescription = null, tint = NeonCyan)
                             Spacer(Modifier.width(8.dp))
@@ -704,7 +705,7 @@ fun SettingsScreen(
                         Text(
                             text = "API အသုံးပြုမှုနှင့် ကုန်ကျစရိတ် ပွင့်လင်းမြင်သာမှု",
                             style = MaterialTheme.typography.titleSmall,
-                            color = Color.White,
+                            color = TextWhite,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -772,7 +773,7 @@ private fun PersonalApiKeyManagerCard(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.labelLarge,
-                    color = Color.White,
+                    color = TextWhite,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
                 )
@@ -823,8 +824,8 @@ private fun PersonalApiKeyManagerCard(
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = NeonCyan,
                     unfocusedBorderColor = OutlineCyanGlow,
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White,
+                    focusedTextColor = TextWhite,
+                    unfocusedTextColor = TextWhite,
                     focusedLabelColor = NeonCyan,
                     unfocusedLabelColor = SoftBlueText
                 ),
@@ -944,7 +945,7 @@ private fun ProviderStatusRow(
                 tint = iconColor,
                 modifier = Modifier.size(16.dp)
             )
-            Text(name, style = MaterialTheme.typography.labelMedium, color = Color.White)
+            Text(name, style = MaterialTheme.typography.labelMedium, color = TextWhite)
         }
         Text(
             text = status,

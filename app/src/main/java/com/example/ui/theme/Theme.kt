@@ -3,22 +3,22 @@ package com.example.ui.theme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-private val NTRecapDarkColorScheme = darkColorScheme(
+private val NTRecapLightColorScheme = lightColorScheme(
     primary = ElectricBlue,
-    onPrimary = TextWhite,
+    onPrimary = Color.White,
     primaryContainer = ElectricBlueContainer,
-    onPrimaryContainer = SoftBlueText,
+    onPrimaryContainer = TextWhite,
     secondary = NeonCyan,
-    onSecondary = DeepNavy,
+    onSecondary = Color.White,
     secondaryContainer = NeonCyanContainer,
     onSecondaryContainer = TextWhite,
     tertiary = AmberWarning,
-    onTertiary = DeepNavy,
+    onTertiary = Color.White,
     background = DeepNavy,
     onBackground = TextWhite,
     surface = DarkBlueSurface,
@@ -48,7 +48,7 @@ fun NTRecapTheme(
     content: @Composable () -> Unit
 ) {
     MaterialTheme(
-        colorScheme = NTRecapDarkColorScheme,
+        colorScheme = NTRecapLightColorScheme,
         typography = StudioTypography,
         shapes = NTRecapShapes,
         content = content

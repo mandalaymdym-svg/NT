@@ -55,6 +55,7 @@ import com.example.ui.theme.ErrorCrimson
 import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.OutlineCyanGlow
 import com.example.ui.theme.SoftBlueText
+import com.example.ui.theme.TextWhite
 import com.example.viewmodel.formatFileSize
 import com.example.viewmodel.formatMs
 
@@ -130,7 +131,7 @@ fun ProjectsScreen(
                     Text(
                         text = "သိမ်းဆည်းထားသော Project မရှိသေးပါ",
                         style = MaterialTheme.typography.titleSmall,
-                        color = Color.White,
+                        color = TextWhite,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
@@ -211,7 +212,7 @@ private fun ProjectItemCard(
                     Text(
                         text = job.projectTitle.ifBlank { job.videoDisplayName },
                         style = MaterialTheme.typography.titleSmall,
-                        color = Color.White,
+                        color = TextWhite,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis

@@ -2,26 +2,31 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// NT Recap — Dark Navy, Electric Blue & Neon Cyan Cinematic Palette
-val DeepNavy = Color(0xFF06152F)
-val DeepNavyElevated = Color(0xFF081B3D)
-val DarkBlueSurface = Color(0xFF0A2450)
-val DarkBlueCard = Color(0xFF0E2C5E)
-val DarkBlueHighest = Color(0xFF133672)
+// NT Recap — Clean White, Slate & Electric Blue Light Studio Palette
+// Keeps semantic token names so all screens switch harmoniously to crisp light mode.
+val DeepNavy = Color(0xFFFFFFFF)             // Main app background (Pure White)
+val DeepNavyElevated = Color(0xFFF8FAFC)     // Subtle lifted light surface
+val DarkBlueSurface = Color(0xFFFFFFFF)      // Primary cards, top bars, bottom nav bar
+val DarkBlueCard = Color(0xFFF1F5F9)         // Secondary inset cards / input wells
+val DarkBlueHighest = Color(0xFFE2E8F0)      // Highest subtle neutral tint
 
-val ElectricBlue = Color(0xFF087BFF)
-val ElectricBlueContainer = Color(0xFF0C3B7A)
-val NeonCyan = Color(0xFF00D9FF)
-val NeonCyanContainer = Color(0xFF064266)
+val ElectricBlue = Color(0xFF0066FF)         // Vibrant accessible brand primary
+val ElectricBlueContainer = Color(0xFFE0EEFF)// Soft ice-blue active pill/chip container
+val NeonCyan = Color(0xFF0077B6)             // High-contrast ocean cyan-blue accent on white
+val NeonCyanContainer = Color(0xFFE0F2FE)    // Soft sky-blue badge container
 
-val TextWhite = Color(0xFFFFFFFF)
-val SoftBlueText = Color(0xFFA9DFFF)
-val MutedBlueText = Color(0xFF7BB2D9)
+val TextWhite = Color(0xFF0F172A)            // Primary deep slate ink on white surfaces
+val SoftBlueText = Color(0xFF475569)         // Secondary slate text
+val MutedBlueText = Color(0xFF64748B)        // Tertiary muted slate text
 
-val OutlineCyanGlow = Color(0xFF1A5A9E)
-val OutlineCyanSubtle = Color(0xFF123E73)
-val BorderCyanHighlight = Color(0xFF00D9FF)
+val OutlineCyanGlow = Color(0xFFCBD5E1)      // Crisp light border
+val OutlineCyanSubtle = Color(0xFFE2E8F0)    // Hairline divider border
+val BorderCyanHighlight = Color(0xFF0077B6)  // Focused/active border
 
-val EmeraldSuccess = Color(0xFF22C55E)
-val AmberWarning = Color(0xFFF59E0B)
-val ErrorCrimson = Color(0xFFEF4444)
+val EmeraldSuccess = Color(0xFF16A34A)       // Accessible green on white
+val AmberWarning = Color(0xFFD97706)         // Accessible amber on white
+val ErrorCrimson = Color(0xFFDC2626)         // Accessible crimson on white
+
+// Dedicated dark viewport colors exclusively for the video preview player canvas
+val VideoViewportBg = Color(0xFF0B1120)
+val VideoViewportBorder = Color(0xFF1E293B)

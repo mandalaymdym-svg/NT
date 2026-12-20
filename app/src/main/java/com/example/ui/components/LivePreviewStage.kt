@@ -104,6 +104,8 @@ import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.OutlineCyanGlow
 import com.example.ui.theme.PadaukFont
 import com.example.ui.theme.SoftBlueText
+import com.example.ui.theme.TextWhite
+import com.example.ui.theme.VideoViewportBg
 import com.example.ui.theme.ZawgyiOneStyleFont
 import com.example.viewmodel.formatFileSize
 import com.example.viewmodel.formatMs
@@ -267,7 +269,7 @@ fun LivePreviewStage(
                                 Text(
                                     text = "ဗီဒီယို Preview",
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = Color.White,
+                                    color = TextWhite,
                                     textAlign = TextAlign.Center
                                 )
                                 Text(
@@ -284,7 +286,7 @@ fun LivePreviewStage(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(DeepNavy),
+                                .background(VideoViewportBg),
                             contentAlignment = Alignment.Center
                         ) {
                             AndroidView(
@@ -586,7 +588,7 @@ fun LivePreviewStage(
                     Text(
                         text = videoMeta?.displayName ?: "ဗီဒီယို မရွေးချယ်ရသေးပါ",
                         style = MaterialTheme.typography.titleSmall,
-                        color = Color.White,
+                        color = TextWhite,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.testTag("preview_video_filename")
@@ -693,7 +695,7 @@ fun LivePreviewStage(
                                     Text(
                                         text = "${formatMs(currentPosMs)} / ${formatMs(videoMeta.durationMs)}",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White
+                                        color = TextWhite
                                     )
 
                                     IconButton(
@@ -753,7 +755,7 @@ fun LivePreviewStage(
                         Text(
                             text = uploadError,
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White
+                            color = TextWhite
                         )
                     }
                 }

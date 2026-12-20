@@ -92,6 +92,7 @@ import com.example.ui.theme.NeonCyanContainer
 import com.example.ui.theme.OutlineCyanGlow
 import com.example.ui.theme.OutlineCyanSubtle
 import com.example.ui.theme.SoftBlueText
+import com.example.ui.theme.TextWhite
 import com.example.viewmodel.StudioUiState
 import com.example.viewmodel.formatMs
 
@@ -375,7 +376,7 @@ fun StudioHomeScreen(
                                 Text(
                                     text = "မူရင်း ဗီဒီယိုအသံ (ဖယ်ရှားထားသည်)",
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = Color.White
+                                    color = TextWhite
                                 )
                             }
                             Text(
@@ -453,7 +454,7 @@ private fun StudioToolCard(
                     text = title,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
-                    color = if (selected) NeonCyan else Color.White,
+                    color = if (selected) NeonCyan else TextWhite,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -570,7 +571,7 @@ private fun SubtitleControlsPanel(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("စာလုံးအထူ (Bold)", style = MaterialTheme.typography.bodyMedium, color = Color.White)
+            Text("စာလုံးအထူ (Bold)", style = MaterialTheme.typography.bodyMedium, color = TextWhite)
             Switch(
                 checked = config.isBold,
                 onCheckedChange = { bold -> onUpdate { it.copy(isBold = bold) } }
@@ -582,7 +583,7 @@ private fun SubtitleControlsPanel(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("အရိပ် (Drop Shadow)", style = MaterialTheme.typography.bodyMedium, color = Color.White)
+            Text("အရိပ် (Drop Shadow)", style = MaterialTheme.typography.bodyMedium, color = TextWhite)
             Switch(
                 checked = config.shadowEnabled,
                 onCheckedChange = { sh -> onUpdate { it.copy(shadowEnabled = sh) } }
@@ -837,8 +838,8 @@ private fun WatermarkControlsPanel(
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = NeonCyan,
                 unfocusedBorderColor = OutlineCyanGlow,
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color.White,
+                focusedTextColor = TextWhite,
+                unfocusedTextColor = TextWhite,
                 focusedLabelColor = NeonCyan,
                 unfocusedLabelColor = SoftBlueText
             ),
@@ -878,7 +879,7 @@ private fun WatermarkControlsPanel(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("ဘောင်လိုင်း (Outline)", style = MaterialTheme.typography.bodyMedium, color = Color.White)
+            Text("ဘောင်လိုင်း (Outline)", style = MaterialTheme.typography.bodyMedium, color = TextWhite)
             Switch(
                 checked = config.outlineEnabled,
                 onCheckedChange = { on -> onUpdate { it.copy(outlineEnabled = on) } }
@@ -890,7 +891,7 @@ private fun WatermarkControlsPanel(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("အရိပ် (Shadow)", style = MaterialTheme.typography.bodyMedium, color = Color.White)
+            Text("အရိပ် (Shadow)", style = MaterialTheme.typography.bodyMedium, color = TextWhite)
             Switch(
                 checked = config.shadowEnabled,
                 onCheckedChange = { on -> onUpdate { it.copy(shadowEnabled = on) } }

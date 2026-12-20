@@ -56,6 +56,7 @@ import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.OutlineCyanGlow
 import com.example.ui.theme.SoftBlueText
+import com.example.ui.theme.TextWhite
 import com.example.viewmodel.formatMs
 
 @Composable
@@ -118,7 +119,7 @@ fun HomeScreen(
                 Text(
                     text = "AI ရုပ်ရှင်စကားပြော ဘာသာပြန်နှင့် မြန်မာ Voiceover Studio",
                     style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
+                    color = TextWhite,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
@@ -168,7 +169,7 @@ fun HomeScreen(
             ) {
                 Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Projects (${recentProjects.size})", color = Color.White)
+                Text("Projects (${recentProjects.size})", color = TextWhite)
             }
             OutlinedButton(
                 onClick = onOpenSettingsClick,
@@ -181,7 +182,7 @@ fun HomeScreen(
             ) {
                 Icon(Icons.Rounded.Settings, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Settings", color = Color.White)
+                Text("Settings", color = TextWhite)
             }
         }
 
@@ -204,7 +205,7 @@ fun HomeScreen(
                     Text(
                         text = "စနစ်ချိတ်ဆက်မှု အခြေအနေ",
                         style = MaterialTheme.typography.titleSmall,
-                        color = Color.White,
+                        color = TextWhite,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -248,7 +249,7 @@ fun HomeScreen(
                     Text(
                         text = "မကြာသေးမီ Projects များ",
                         style = MaterialTheme.typography.titleSmall,
-                        color = Color.White,
+                        color = TextWhite,
                         fontWeight = FontWeight.Bold
                     )
                     TextButton(onClick = onOpenProjectsClick) {
@@ -286,7 +287,7 @@ fun HomeScreen(
                                     Text(
                                         text = job.projectTitle.ifBlank { job.videoDisplayName },
                                         style = MaterialTheme.typography.labelLarge,
-                                        color = Color.White,
+                                        color = TextWhite,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -332,7 +333,7 @@ private fun StatusLine(
                 tint = if (ready) EmeraldSuccess else AmberWarning,
                 modifier = Modifier.size(16.dp)
             )
-            Text(label, style = MaterialTheme.typography.labelMedium, color = Color.White)
+            Text(label, style = MaterialTheme.typography.labelMedium, color = TextWhite)
         }
         Text(
             text = if (ready) readyText else missingText,
