@@ -2188,61 +2188,188 @@ class StudioViewModel(
         }
     }
 
+    fun validatePromoBeforeRender(): String? {
+        val promo = _uiState.value.promoClipState
+        return if (promo.sourceMode == com.example.model.PromoSourceMode.RECORDING_VIDEO) {
+            if (promo.recordingVideoMeta == null) "Screen Recording Video အရင် Upload တင်ပေးပါ" else null
+        } else {
+            if (promo.screenshotPaths.isEmpty()) "Screenshot ပုံ အနည်းဆုံး ၁ ပုံ ရွေးချယ်ပေးပါ" else null
+        }
+    }
+
+    fun consumeScriptResultNavigation() {
+        _uiState.update {
+            it.copy(promoClipState = it.promoClipState.copy(shouldNavigateToScriptResult = false))
+        }
+    }
+
+    private fun updateScriptStep(
+        type: com.example.model.ScriptPipelineStepType,
+        status: PipelineStepStatus,
+        detail: String? = null,
+        overallProgress: Float? = null,
+        renderStatus: String? = null
+    ) {
+        _uiState.update { state ->
+            val updatedSteps = state.promoClipState.scriptPipelineSteps.map { step ->
+                if (step.type == type) {
+                    step.copy(status = status, detail = detail ?: step.detail)
+                } else step
+            }
+            state.copy(
+                promoClipState = state.promoClipState.copy(
+                    scriptPipelineSteps = updatedSteps,
+                    clipRenderProgress = overallProgress ?: state.promoClipState.clipRenderProgress,
+                    clipRenderStatus = renderStatus ?: state.promoClipState.clipRenderStatus
+                )
+            )
+        }
+    }
+
+    private fun markActiveScriptStepFailed(errorMessage: String) {
+        _uiState.update { state ->
+            val steps = state.promoClipState.scriptPipelineSteps
+            val failedIdx = steps.indexOfFirst { it.status == PipelineStepStatus.IN_PROGRESS }
+                .takeIf { it >= 0 }
+                ?: steps.indexOfFirst { it.status == PipelineStepStatus.PENDING }.takeIf { it >= 0 }
+                ?: steps.lastIndex
+            val updatedSteps = steps.mapIndexed { idx, step ->
+                if (idx == failedIdx) step.copy(status = PipelineStepStatus.FAILED, detail = errorMessage)
+                else step
+            }
+            state.copy(
+                promoClipState = state.promoClipState.copy(
+                    isRenderingClip = false,
+                    isGeneratingThumbnail = false,
+                    scriptPipelineSteps = updatedSteps,
+                    scriptPipelineError = errorMessage,
+                    clipRenderStatus = "လုပ်ဆောင်မှု မအောင်မြင်ပါ - $errorMessage",
+                    shouldNavigateToScriptResult = false
+                ),
+                userNotice = "Clip Video ထုတ်လုပ်မှု မအောင်မြင်ပါ"
+            )
+        }
+    }
+
     fun renderPromoClipVideo() {
         val promo = _uiState.value.promoClipState
         if (promo.isRenderingClip) return
 
-        if (promo.sourceMode == com.example.model.PromoSourceMode.RECORDING_VIDEO) {
-            val recMeta = promo.recordingVideoMeta
-            if (recMeta == null) {
-                _uiState.update { it.copy(userNotice = "Screen Recording Video အရင် Upload တင်ပေးပါ") }
-                return
-            }
-            viewModelScope.launch {
-                _uiState.update {
-                    it.copy(
-                        promoClipState = it.promoClipState.copy(
-                            isRenderingClip = true,
-                            clipRenderProgress = 0.04f,
-                            clipRenderStatus = "မြန်မာအသံနှင့် Recording Video အချိန်ကိုက် ပြင်ဆင်နေသည်...",
-                            outputClipMp4Path = null,
-                            savedClipGalleryUri = null,
-                            thumbnailCandidatePaths = emptyList(),
-                            thumbnailRawFramePath = "",
-                            savedThumbnailUri = null
-                        )
-                    )
-                }
-                val outDir = File(context.cacheDir, "promo_outputs").apply { mkdirs() }
-                val outMp4 = File(outDir, "NT_Promo_Synced_${System.currentTimeMillis()}.mp4")
-                val overlaySnap = _uiState.value.overlayConfig
-                val result = runCatching {
-                    // Auto-synthesize Burmese voiceover if script exists & WAV not yet ready
-                    var activeWavPath = promo.voiceWavPath?.takeIf { File(it).exists() }
-                    if (activeWavPath == null && promo.scriptText.isNotBlank()) {
-                        _uiState.update {
-                            it.copy(promoClipState = it.promoClipState.copy(clipRenderStatus = "Nara Mini v1 မြန်မာအသံ အလိုအလျောက် ထုတ်နေသည်..."))
-                        }
-                        val (genPath, genDur) = synthesizePromoVoiceInternal(promo.scriptText)
-                        activeWavPath = genPath
-                        _uiState.update {
-                            it.copy(
-                                promoClipState = it.promoClipState.copy(
-                                    voiceWavPath = genPath,
-                                    voiceDurationMs = genDur,
-                                    voiceStatusText = "မြန်မာအသံ အဆင်သင့်ဖြစ်ပါပြီ"
-                                )
-                            )
-                        }
-                    }
+        val validationError = validatePromoBeforeRender()
+        if (validationError != null) {
+            _uiState.update { it.copy(userNotice = validationError) }
+            return
+        }
 
+        val initialSteps = com.example.model.defaultScriptPipelineSteps()
+        _uiState.update {
+            it.copy(
+                promoClipState = it.promoClipState.copy(
+                    isRenderingClip = true,
+                    clipRenderProgress = 0.04f,
+                    clipRenderStatus = "စတင်ပြင်ဆင်နေသည်...",
+                    outputClipMp4Path = null,
+                    savedClipGalleryUri = null,
+                    thumbnailCandidatePaths = emptyList(),
+                    thumbnailRawFramePath = "",
+                    savedThumbnailUri = null,
+                    scriptPipelineSteps = initialSteps,
+                    scriptPipelineError = null,
+                    shouldNavigateToScriptResult = false
+                )
+            )
+        }
+
+        viewModelScope.launch {
+            val result = runCatching {
+                // Step 1: Prepare & verify source
+                updateScriptStep(
+                    type = com.example.model.ScriptPipelineStepType.PREPARE_SOURCE,
+                    status = PipelineStepStatus.IN_PROGRESS,
+                    detail = if (promo.sourceMode == com.example.model.PromoSourceMode.RECORDING_VIDEO) {
+                        "Recording Video (${promo.recordingVideoMeta?.displayName.orEmpty()}) စစ်ဆေးနေသည်..."
+                    } else {
+                        "Screenshot ${promo.screenshotPaths.size} ပုံနှင့် Script စစ်ဆေးနေသည်..."
+                    },
+                    overallProgress = 0.06f,
+                    renderStatus = "Source စစ်ဆေးနေသည်..."
+                )
+                val sourceSummary = if (promo.sourceMode == com.example.model.PromoSourceMode.RECORDING_VIDEO) {
+                    val m = requireNotNull(promo.recordingVideoMeta)
+                    "ပြီးစီးပါပြီ • ${formatMs(m.durationMs)} • ${m.effectiveWidth}×${m.effectiveHeight}"
+                } else {
+                    "ပြီးစီးပါပြီ • Screenshot ${promo.screenshotPaths.size} ပုံ"
+                }
+                updateScriptStep(
+                    type = com.example.model.ScriptPipelineStepType.PREPARE_SOURCE,
+                    status = PipelineStepStatus.COMPLETED,
+                    detail = sourceSummary,
+                    overallProgress = 0.14f
+                )
+
+                // Step 2: Voiceover preparation (auto-synthesize via Nara Mini v1 if missing)
+                updateScriptStep(
+                    type = com.example.model.ScriptPipelineStepType.VOICEOVER,
+                    status = PipelineStepStatus.IN_PROGRESS,
+                    detail = "Nara Mini v1 မြန်မာအသံ စစ်ဆေးနေသည်...",
+                    overallProgress = 0.18f,
+                    renderStatus = "မြန်မာအသံ ပြင်ဆင်နေသည်..."
+                )
+                var activeWavPath = promo.voiceWavPath?.takeIf { File(it).exists() }
+                var activeVoiceDurMs = promo.voiceDurationMs
+                if (activeWavPath == null && promo.scriptText.isNotBlank()) {
+                    updateScriptStep(
+                        type = com.example.model.ScriptPipelineStepType.VOICEOVER,
+                        status = PipelineStepStatus.IN_PROGRESS,
+                        detail = "Nara Mini v1 ဖြင့် မြန်မာအသံ အလိုအလျောက် ထုတ်နေသည်...",
+                        overallProgress = 0.22f,
+                        renderStatus = "Nara Mini v1 မြန်မာအသံ ထုတ်နေသည်..."
+                    )
+                    val (genPath, genDur) = synthesizePromoVoiceInternal(promo.scriptText)
+                    activeWavPath = genPath
+                    activeVoiceDurMs = genDur
+                    _uiState.update {
+                        it.copy(
+                            promoClipState = it.promoClipState.copy(
+                                voiceWavPath = genPath,
+                                voiceDurationMs = genDur,
+                                voiceStatusText = "မြန်မာအသံ အဆင်သင့်ဖြစ်ပါပြီ"
+                            )
+                        )
+                    }
+                }
+                updateScriptStep(
+                    type = com.example.model.ScriptPipelineStepType.VOICEOVER,
+                    status = PipelineStepStatus.COMPLETED,
+                    detail = if (activeWavPath != null) {
+                        "ပြီးစီးပါပြီ • မြန်မာအသံ (${formatMs(activeVoiceDurMs)})"
+                    } else {
+                        "ပြီးစီးပါပြီ • အသံမပါဘဲ ဗီဒီယိုထုတ်မည်"
+                    },
+                    overallProgress = 0.34f
+                )
+
+                val outDir = File(context.cacheDir, "promo_outputs").apply { mkdirs() }
+                val finalMp4Path: String
+                val finalDurationMs: Long
+                val finalRenderSummary: String
+
+                if (promo.sourceMode == com.example.model.PromoSourceMode.RECORDING_VIDEO) {
+                    val recMeta = requireNotNull(promo.recordingVideoMeta)
+                    // Step 3: Timing Sync
+                    updateScriptStep(
+                        type = com.example.model.ScriptPipelineStepType.TIMING_SYNC,
+                        status = PipelineStepStatus.IN_PROGRESS,
+                        detail = "မြန်မာအသံနှင့် Recording Video အချိန်ကိုက် တွက်ချက်နေသည်...",
+                        overallProgress = 0.38f,
+                        renderStatus = "အချိန်ကိုက် ညှိနှိုင်းနေသည်..."
+                    )
                     val sampleRate = 44100
                     val voicePcm = activeWavPath
                         ?.let { VideoProcessor.decodeWavFileToMonoPcm(File(it), targetSampleRate = sampleRate) }
                     val voiceDurationMs = if (voicePcm != null && voicePcm.isNotEmpty()) {
                         (voicePcm.size.toLong() * 1000L) / sampleRate.toLong()
                     } else 0L
-
                     val chunks = com.example.media.PromoClipRenderer.splitScriptForTts(promo.scriptText, 72)
                     val syncPlan = com.example.media.PromoClipRenderer.buildRecordingSyncPlan(
                         videoDurationMs = recMeta.durationMs,
@@ -2258,7 +2385,23 @@ class StudioViewModel(
                     }
                     val cues = if (promo.burnScriptCaptions) syncPlan.remappedCues else emptyList()
                     val syncSummary = com.example.media.PromoClipRenderer.describeRecordingSyncPlan(syncPlan, recMeta.durationMs)
+                    updateScriptStep(
+                        type = com.example.model.ScriptPipelineStepType.TIMING_SYNC,
+                        status = PipelineStepStatus.COMPLETED,
+                        detail = "ပြီးစီးပါပြီ • $syncSummary",
+                        overallProgress = 0.44f
+                    )
 
+                    // Step 4: Render MP4
+                    updateScriptStep(
+                        type = com.example.model.ScriptPipelineStepType.RENDER_VIDEO,
+                        status = PipelineStepStatus.IN_PROGRESS,
+                        detail = "MP4 Encoding စတင်နေသည်...",
+                        overallProgress = 0.46f,
+                        renderStatus = "$syncSummary • MP4 ထုတ်နေသည်..."
+                    )
+                    val outMp4 = File(outDir, "NT_Promo_Synced_${System.currentTimeMillis()}.mp4")
+                    val overlaySnap = _uiState.value.overlayConfig
                     GlVideoRenderer.renderFullLengthRecapMp4(
                         context = context,
                         videoMeta = recMeta,
@@ -2275,133 +2418,120 @@ class StudioViewModel(
                         compactedPlan = syncPlan,
                         preCompactedAudio = true
                     ) { _, prog, msg ->
-                        _uiState.update {
-                            it.copy(
-                                promoClipState = it.promoClipState.copy(
-                                    clipRenderProgress = prog.coerceIn(0f, 0.99f),
-                                    clipRenderStatus = "$syncSummary • $msg"
-                                )
-                            )
-                        }
-                    }
-                    syncPlan.totalOutputDurationMs to syncSummary
-                }
-                result.onSuccess { (durationMs, summary) ->
-                    _uiState.update {
-                        it.copy(
-                            promoClipState = it.promoClipState.copy(
-                                isRenderingClip = false,
-                                clipRenderProgress = 1f,
-                                clipRenderStatus = "အချိန်ကိုက် Promo MP4 ပြီးပါပြီ ($summary)",
-                                outputClipMp4Path = outMp4.absolutePath,
-                                outputClipDurationMs = durationMs
-                            ),
-                            userNotice = "အချိန်ကိုက် Promo Video ထုတ်လုပ်ပြီးပါပြီ"
+                        val mappedProg = 0.46f + (prog.coerceIn(0f, 1f) * 0.38f)
+                        updateScriptStep(
+                            type = com.example.model.ScriptPipelineStepType.RENDER_VIDEO,
+                            status = PipelineStepStatus.IN_PROGRESS,
+                            detail = msg,
+                            overallProgress = mappedProg,
+                            renderStatus = "$syncSummary • $msg"
                         )
                     }
-                    generatePromoThumbnailAndHashtags(outMp4.absolutePath, durationMs)
-                }.onFailure { err ->
-                    _uiState.update {
-                        it.copy(
-                            promoClipState = it.promoClipState.copy(
-                                isRenderingClip = false,
-                                clipRenderProgress = 0f,
-                                clipRenderStatus = "MP4 ထုတ်လုပ်မှု မအောင်မြင်ပါ - ${err.message ?: "Error"}"
-                            ),
-                            userNotice = "MP4 ထုတ်လုပ်မှု မအောင်မြင်ပါ"
-                        )
-                    }
-                }
-            }
-            return
-        }
-
-        if (promo.screenshotPaths.isEmpty()) {
-            _uiState.update { it.copy(userNotice = "Screenshot ပုံ အနည်းဆုံး ၁ ပုံ ရွေးချယ်ပေးပါ") }
-            return
-        }
-
-        viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    promoClipState = it.promoClipState.copy(
-                        isRenderingClip = true,
-                        clipRenderProgress = 0.04f,
-                        clipRenderStatus = "Clip Video စတင်ပြုလုပ်နေသည်...",
-                        outputClipMp4Path = null,
-                        savedClipGalleryUri = null,
-                        thumbnailCandidatePaths = emptyList(),
-                        thumbnailRawFramePath = "",
-                        savedThumbnailUri = null
+                    finalMp4Path = outMp4.absolutePath
+                    finalDurationMs = syncPlan.totalOutputDurationMs
+                    finalRenderSummary = "အချိန်ကိုက် Clip MP4 ပြီးပါပြီ ($syncSummary)"
+                } else {
+                    // Step 3: Timing Sync for Screenshots slideshow
+                    updateScriptStep(
+                        type = com.example.model.ScriptPipelineStepType.TIMING_SYNC,
+                        status = PipelineStepStatus.IN_PROGRESS,
+                        detail = "Screenshot ${promo.screenshotPaths.size} ပုံနှင့် စာတန်း Timing ချိန်ညှိနေသည်...",
+                        overallProgress = 0.38f,
+                        renderStatus = "Screenshot Timing ချိန်ညှိနေသည်..."
                     )
+                    val targetDurLabel = if (activeVoiceDurMs > 0L) formatMs(activeVoiceDurMs) else formatMs(promo.screenshotPaths.size * 3000L)
+                    updateScriptStep(
+                        type = com.example.model.ScriptPipelineStepType.TIMING_SYNC,
+                        status = PipelineStepStatus.COMPLETED,
+                        detail = "ပြီးစီးပါပြီ • ${promo.screenshotPaths.size} ပုံ • ${promo.transitionEffect.shortLabel} ($targetDurLabel)",
+                        overallProgress = 0.44f
+                    )
+
+                    // Step 4: Render Screenshots MP4
+                    updateScriptStep(
+                        type = com.example.model.ScriptPipelineStepType.RENDER_VIDEO,
+                        status = PipelineStepStatus.IN_PROGRESS,
+                        detail = "MP4 Encoding စတင်နေသည်...",
+                        overallProgress = 0.46f,
+                        renderStatus = "Clip Video MP4 ထုတ်နေသည်..."
+                    )
+                    val outMp4 = File(outDir, "NT_Promo_Clip_${System.currentTimeMillis()}.mp4")
+                    val durationMs = com.example.media.PromoClipRenderer.renderPromoClipMp4(
+                        context = context,
+                        screenshotPaths = promo.screenshotPaths,
+                        voiceWavPath = activeWavPath,
+                        scriptText = promo.scriptText,
+                        transitionEffect = promo.transitionEffect,
+                        aspectRatioOption = promo.aspectRatioOption,
+                        burnCaptions = promo.burnScriptCaptions,
+                        outMp4File = outMp4
+                    ) { prog, msg ->
+                        val mappedProg = 0.46f + (prog.coerceIn(0f, 1f) * 0.38f)
+                        updateScriptStep(
+                            type = com.example.model.ScriptPipelineStepType.RENDER_VIDEO,
+                            status = PipelineStepStatus.IN_PROGRESS,
+                            detail = msg,
+                            overallProgress = mappedProg,
+                            renderStatus = msg
+                        )
+                    }
+                    finalMp4Path = outMp4.absolutePath
+                    finalDurationMs = durationMs
+                    finalRenderSummary = "Clip Video MP4 ထုတ်လုပ်ပြီးပါပြီ (${formatMs(durationMs)})"
+                }
+
+                updateScriptStep(
+                    type = com.example.model.ScriptPipelineStepType.RENDER_VIDEO,
+                    status = PipelineStepStatus.COMPLETED,
+                    detail = "ပြီးစီးပါပြီ • MP4 (${formatMs(finalDurationMs)})",
+                    overallProgress = 0.86f
                 )
-            }
-            val outDir = File(context.cacheDir, "promo_outputs").apply { mkdirs() }
-            val outMp4 = File(outDir, "NT_Promo_Clip_${System.currentTimeMillis()}.mp4")
-            val result = runCatching {
-                // Auto-synthesize Burmese voiceover if script exists & WAV not yet ready
-                var activeWavPath = promo.voiceWavPath?.takeIf { File(it).exists() }
-                if (activeWavPath == null && promo.scriptText.isNotBlank()) {
-                    _uiState.update {
-                        it.copy(promoClipState = it.promoClipState.copy(clipRenderStatus = "Nara Mini v1 မြန်မာအသံ အလိုအလျောက် ထုတ်နေသည်..."))
-                    }
-                    val (genPath, genDur) = synthesizePromoVoiceInternal(promo.scriptText)
-                    activeWavPath = genPath
-                    _uiState.update {
-                        it.copy(
-                            promoClipState = it.promoClipState.copy(
-                                voiceWavPath = genPath,
-                                voiceDurationMs = genDur,
-                                voiceStatusText = "မြန်မာအသံ အဆင်သင့်ဖြစ်ပါပြီ"
-                            )
+
+                // Store output MP4 immediately before Step 5 so assets & result screen always have valid file
+                _uiState.update {
+                    it.copy(
+                        promoClipState = it.promoClipState.copy(
+                            outputClipMp4Path = finalMp4Path,
+                            outputClipDurationMs = finalDurationMs
                         )
-                    }
+                    )
                 }
-                com.example.media.PromoClipRenderer.renderPromoClipMp4(
-                    context = context,
-                    screenshotPaths = promo.screenshotPaths,
-                    voiceWavPath = activeWavPath,
-                    scriptText = promo.scriptText,
-                    transitionEffect = promo.transitionEffect,
-                    aspectRatioOption = promo.aspectRatioOption,
-                    burnCaptions = promo.burnScriptCaptions,
-                    outMp4File = outMp4
-                ) { prog, msg ->
-                    _uiState.update {
-                        it.copy(
-                            promoClipState = it.promoClipState.copy(
-                                clipRenderProgress = prog.coerceIn(0f, 1f),
-                                clipRenderStatus = msg
-                            )
-                        )
-                    }
-                }
+
+                // Step 5: Generate 9:16 TikTok Thumbnail candidates + Caption + Hashtags
+                updateScriptStep(
+                    type = com.example.model.ScriptPipelineStepType.GENERATE_ASSETS,
+                    status = PipelineStepStatus.IN_PROGRESS,
+                    detail = "9:16 Cover ပုံ 4 ပုံ၊ ခေါင်းစဉ်နှင့် Hashtags ပြင်ဆင်နေသည်...",
+                    overallProgress = 0.90f,
+                    renderStatus = "Thumbnail & Hashtags ပြင်ဆင်နေသည်..."
+                )
+                val thumbCount = generatePromoThumbnailAndHashtagsInternal(finalMp4Path, finalDurationMs)
+                updateScriptStep(
+                    type = com.example.model.ScriptPipelineStepType.GENERATE_ASSETS,
+                    status = PipelineStepStatus.COMPLETED,
+                    detail = "ပြီးစီးပါပြီ • Thumbnail $thumbCount ပုံနှင့် Hashtags အဆင်သင့်",
+                    overallProgress = 1.0f,
+                    renderStatus = finalRenderSummary
+                )
+
+                finalDurationMs to finalRenderSummary
             }
-            result.onSuccess { durationMs ->
+
+            result.onSuccess { (_, summary) ->
                 _uiState.update {
                     it.copy(
                         promoClipState = it.promoClipState.copy(
                             isRenderingClip = false,
                             clipRenderProgress = 1f,
-                            clipRenderStatus = "Promo Clip MP4 ထုတ်လုပ်ပြီးပါပြီ (${formatMs(durationMs)})",
-                            outputClipMp4Path = outMp4.absolutePath,
-                            outputClipDurationMs = durationMs
+                            clipRenderStatus = summary,
+                            scriptPipelineError = null,
+                            shouldNavigateToScriptResult = true
                         ),
-                        userNotice = "Promo Clip MP4 ထုတ်လုပ်ပြီးပါပြီ"
+                        userNotice = "Clip Video, Thumbnail နှင့် Hashtags အားလုံး ပြီးပါပြီ"
                     )
                 }
-                generatePromoThumbnailAndHashtags(outMp4.absolutePath, durationMs)
             }.onFailure { err ->
-                _uiState.update {
-                    it.copy(
-                        promoClipState = it.promoClipState.copy(
-                            isRenderingClip = false,
-                            clipRenderProgress = 0f,
-                            clipRenderStatus = "MP4 ထုတ်လုပ်မှု မအောင်မြင်ပါ - ${err.message ?: "Error"}"
-                        ),
-                        userNotice = "MP4 ထုတ်လုပ်မှု မအောင်မြင်ပါ"
-                    )
-                }
+                markActiveScriptStepFailed(err.message ?: "Error")
             }
         }
     }
@@ -2414,68 +2544,76 @@ class StudioViewModel(
         if (_uiState.value.promoClipState.isGeneratingThumbnail) return
 
         viewModelScope.launch {
-            _uiState.update {
-                it.copy(promoClipState = it.promoClipState.copy(isGeneratingThumbnail = true, savedThumbnailUri = null))
-            }
-            val currentPromo = _uiState.value.promoClipState
-            val safeDur = durationMs.coerceAtLeast(2_000L)
-            val topicHint = currentPromo.topicPrompt.ifBlank { currentPromo.scriptText }.trim()
+            generatePromoThumbnailAndHashtagsInternal(mp4Path, durationMs)
+        }
+    }
 
-            // Fill caption & hashtags automatically via AI if missing
-            var caption = currentPromo.thumbnailCaption.trim()
-            var hashtagsText = currentPromo.hashtagsText.trim()
-            if ((caption.isBlank() || hashtagsText.isBlank()) && topicHint.isNotBlank()) {
-                val settings = apiSettings.value
-                val creds = settingsRepo.resolveBackendCredentials(settings)
-                val aiPack = runCatching {
-                    when {
-                        creds.geminiKey.isNotBlank() -> apiClient.generateViralPromoScriptWithGemini(topicHint, creds.geminiKey)
-                        creds.groqPrimaryKey.isNotBlank() -> apiClient.generateViralPromoScriptWithGroq(topicHint, creds.groqPrimaryKey)
-                        else -> null
-                    }
-                }.getOrNull()
-                if (caption.isBlank()) {
-                    caption = aiPack?.thumbnailCaption ?: topicHint.take(28).ifBlank { "ဒီ App ကို Free သုံးလို့ရပြီ!" }
-                }
-                if (hashtagsText.isBlank()) {
-                    val tags = aiPack?.hashtags ?: com.example.media.ThumbnailGenerator.normalizeHashtags(
-                        listOf("#Foryou", "#fyp", "#NTRecap", "#MyanmarTikTok", "#FreeAppMyanmar", "#ContentCreatorMyanmar")
-                    )
-                    hashtagsText = tags.joinToString(" ")
-                }
-            }
+    private suspend fun generatePromoThumbnailAndHashtagsInternal(
+        mp4Path: String,
+        durationMs: Long
+    ): Int {
+        _uiState.update {
+            it.copy(promoClipState = it.promoClipState.copy(isGeneratingThumbnail = true, savedThumbnailUri = null))
+        }
+        val currentPromo = _uiState.value.promoClipState
+        val safeDur = durationMs.coerceAtLeast(2_000L)
+        val topicHint = currentPromo.topicPrompt.ifBlank { currentPromo.scriptText }.trim()
 
-            // Extract 4 crisp 9:16 TikTok cover candidates spread across the rendered MP4
-            val stamps = listOf(0.10, 0.35, 0.62, 0.85).map { (safeDur * it).toLong().coerceIn(0L, safeDur) }
-            val thumbDir = File(context.cacheDir, "promo_thumbs").apply { mkdirs() }
-            val candidates = mutableListOf<String>()
-            val batchId = System.currentTimeMillis()
-            stamps.forEachIndexed { idx, ts ->
-                val outFile = File(thumbDir, "promo_thumb_${batchId}_$idx.jpg")
-                runCatching {
-                    com.example.media.ThumbnailGenerator.extractBestRawFrame(
-                        context = context,
-                        preferredMp4Path = mp4Path,
-                        fallbackVideoUri = null,
-                        timestampMs = ts,
-                        outFile = outFile
-                    )
-                    if (outFile.exists() && outFile.length() > 500L) candidates.add(outFile.absolutePath)
+        // Fill caption & hashtags automatically via AI if missing
+        var caption = currentPromo.thumbnailCaption.trim()
+        var hashtagsText = currentPromo.hashtagsText.trim()
+        if ((caption.isBlank() || hashtagsText.isBlank()) && topicHint.isNotBlank()) {
+            val settings = apiSettings.value
+            val creds = settingsRepo.resolveBackendCredentials(settings)
+            val aiPack = runCatching {
+                when {
+                    creds.geminiKey.isNotBlank() -> apiClient.generateViralPromoScriptWithGemini(topicHint, creds.geminiKey)
+                    creds.groqPrimaryKey.isNotBlank() -> apiClient.generateViralPromoScriptWithGroq(topicHint, creds.groqPrimaryKey)
+                    else -> null
                 }
+            }.getOrNull()
+            if (caption.isBlank()) {
+                caption = aiPack?.thumbnailCaption ?: topicHint.take(28).ifBlank { "ဒီ App ကို Free သုံးလို့ရပြီ!" }
             }
-
-            _uiState.update {
-                it.copy(
-                    promoClipState = it.promoClipState.copy(
-                        isGeneratingThumbnail = false,
-                        thumbnailCaption = caption,
-                        hashtagsText = hashtagsText,
-                        thumbnailCandidatePaths = candidates,
-                        thumbnailRawFramePath = candidates.firstOrNull().orEmpty()
-                    )
+            if (hashtagsText.isBlank()) {
+                val tags = aiPack?.hashtags ?: com.example.media.ThumbnailGenerator.normalizeHashtags(
+                    listOf("#Foryou", "#fyp", "#NTRecap", "#MyanmarTikTok", "#FreeAppMyanmar", "#ContentCreatorMyanmar")
                 )
+                hashtagsText = tags.joinToString(" ")
             }
         }
+
+        // Extract 4 crisp 9:16 TikTok cover candidates spread across the rendered MP4
+        val stamps = listOf(0.10, 0.35, 0.62, 0.85).map { (safeDur * it).toLong().coerceIn(0L, safeDur) }
+        val thumbDir = File(context.cacheDir, "promo_thumbs").apply { mkdirs() }
+        val candidates = mutableListOf<String>()
+        val batchId = System.currentTimeMillis()
+        stamps.forEachIndexed { idx, ts ->
+            val outFile = File(thumbDir, "promo_thumb_${batchId}_$idx.jpg")
+            runCatching {
+                com.example.media.ThumbnailGenerator.extractBestRawFrame(
+                    context = context,
+                    preferredMp4Path = mp4Path,
+                    fallbackVideoUri = null,
+                    timestampMs = ts,
+                    outFile = outFile
+                )
+                if (outFile.exists() && outFile.length() > 500L) candidates.add(outFile.absolutePath)
+            }
+        }
+
+        _uiState.update {
+            it.copy(
+                promoClipState = it.promoClipState.copy(
+                    isGeneratingThumbnail = false,
+                    thumbnailCaption = caption,
+                    hashtagsText = hashtagsText,
+                    thumbnailCandidatePaths = candidates,
+                    thumbnailRawFramePath = candidates.firstOrNull().orEmpty()
+                )
+            )
+        }
+        return candidates.size
     }
 
     fun selectPromoThumbnailCandidate(path: String) {

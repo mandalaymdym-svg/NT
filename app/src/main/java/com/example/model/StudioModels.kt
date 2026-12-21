@@ -8,6 +8,8 @@ val APP_VERSION_LABEL: String
 const val NARA_MINI_MODEL_ID = "YeeNyunn/nara-mini-v1"
 
 const val ROUTE_SETTINGS = "settings"
+const val ROUTE_SCRIPT_PROCESSING = "script_processing"
+const val ROUTE_SCRIPT_RESULT = "script_result"
 
 enum class AppTab(val route: String, val label: String) {
     HOME("home", "ပင်မစာမျက်နှာ"),
@@ -272,6 +274,23 @@ enum class RecordingSyncMode(val label: String, val shortLabel: String) {
     TRIM_END("ပုံမှန်မြန်နှုန်း • အဆုံးဖြတ်", "Trim End")
 }
 
+enum class ScriptPipelineStepType(val label: String, val subtitle: String) {
+    PREPARE_SOURCE("Source စစ်ဆေးခြင်း", "Recording Video သို့မဟုတ် Screenshot ပုံများနှင့် Script စစ်ဆေးနေသည်"),
+    VOICEOVER("မြန်မာအသံ ပြင်ဆင်ခြင်း", "Nara Mini v1 မြန်မာအသံ ဖန်တီး/စစ်ဆေးနေသည်"),
+    TIMING_SYNC("အချိန်ကိုက် ညှိနှိုင်းခြင်း", "Source ကြာချိန်နှင့် စာတန်း Timing ချိန်ညှိနေသည်"),
+    RENDER_VIDEO("Clip Video (MP4) ထုတ်လုပ်ခြင်း", "အသံ၊ စာတန်းနှင့် Effect များ ပေါင်းစပ် Encoding ပြုလုပ်နေသည်"),
+    GENERATE_ASSETS("Thumbnail & Hashtags", "9:16 Cover ပုံ 4 ပုံ၊ ခေါင်းစဉ်နှင့် Hashtags ပြင်ဆင်နေသည်")
+}
+
+data class ScriptPipelineStepUi(
+    val type: ScriptPipelineStepType,
+    val status: PipelineStepStatus = PipelineStepStatus.PENDING,
+    val detail: String = type.subtitle
+)
+
+fun defaultScriptPipelineSteps(): List<ScriptPipelineStepUi> =
+    ScriptPipelineStepType.entries.map { ScriptPipelineStepUi(type = it) }
+
 data class PromoClipState(
     val sourceMode: PromoSourceMode = PromoSourceMode.RECORDING_VIDEO,
     val recordingVideoMeta: VideoMeta? = null,
@@ -301,7 +320,10 @@ data class PromoClipState(
     val thumbnailRawFramePath: String = "",
     val isGeneratingThumbnail: Boolean = false,
     val isSavingThumbnail: Boolean = false,
-    val savedThumbnailUri: String? = null
+    val savedThumbnailUri: String? = null,
+    val scriptPipelineSteps: List<ScriptPipelineStepUi> = defaultScriptPipelineSteps(),
+    val scriptPipelineError: String? = null,
+    val shouldNavigateToScriptResult: Boolean = false
 )
 
 data class VideoMeta(

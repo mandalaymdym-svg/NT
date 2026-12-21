@@ -75,7 +75,8 @@ fun ScriptScreen(
     onThumbnailCaptionChange: (String) -> Unit,
     onHashtagsChange: (String) -> Unit,
     onRegenerateThumbnail: () -> Unit,
-    onSaveThumbnail: () -> Unit
+    onSaveThumbnail: () -> Unit,
+    onViewLastResult: () -> Unit = {}
 ) {
     val strings = AppStrings.of(apiSettings.appLanguage)
 
@@ -177,7 +178,8 @@ fun ScriptScreen(
                         onThumbnailCaptionChange = onThumbnailCaptionChange,
                         onHashtagsChange = onHashtagsChange,
                         onRegenerateThumbnail = onRegenerateThumbnail,
-                        onSaveThumbnail = onSaveThumbnail
+                        onSaveThumbnail = onSaveThumbnail,
+                        onViewLastResult = onViewLastResult
                     )
                 }
             }

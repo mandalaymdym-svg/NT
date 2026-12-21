@@ -130,7 +130,8 @@ fun PromoClipPanel(
     onThumbnailCaptionChange: (String) -> Unit = {},
     onHashtagsChange: (String) -> Unit = {},
     onRegenerateThumbnail: () -> Unit = {},
-    onSaveThumbnail: () -> Unit = {}
+    onSaveThumbnail: () -> Unit = {},
+    onViewLastResult: () -> Unit = {}
 ) {
     // Zero-permission Android Photo Pickers
     val recordingPicker = rememberLauncherForActivityResult(
@@ -537,7 +538,7 @@ fun PromoClipPanel(
             } else {
                 Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("AI Script ရေးမည်", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+                Text("AI Script ရေးမည် (၁–၂ မိနစ်စာ)", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
             }
         }
 
@@ -561,8 +562,8 @@ fun PromoClipPanel(
                     color = MutedBlueText
                 )
             },
-            minLines = 3,
-            maxLines = 5,
+            minLines = 5,
+            maxLines = 10,
             textStyle = MaterialTheme.typography.bodySmall.copy(color = TextWhite),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = NeonCyan,
@@ -748,302 +749,42 @@ fun PromoClipPanel(
             )
         }
 
-        if (!state.outputClipMp4Path.isNullOrBlank() && File(state.outputClipMp4Path).exists()) {
-            Button(
-                onClick = onSaveClipToGallery,
-                colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess, contentColor = Color.White),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("promo_save_mp4_btn")
-            ) {
-                Icon(
-                    imageVector = if (state.savedClipGalleryUri != null) Icons.Rounded.CheckCircle else Icons.Rounded.Download,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = if (state.savedClipGalleryUri != null) "Gallery ထဲ သိမ်းပြီးပါပြီ (${formatMs(state.outputClipDurationMs)})" else "Gallery ထဲ သိမ်းမည် (MP4)",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                )
-            }
-        }
-
-        // --- Section 3: Auto-generated TikTok Thumbnail (9:16) & Hashtags ---
-        val showPromoAssets = !state.outputClipMp4Path.isNullOrBlank() ||
-            state.thumbnailCandidatePaths.isNotEmpty() ||
-            state.isGeneratingThumbnail
-        if (showPromoAssets) {
-            val clipboardManager = LocalClipboardManager.current
-            var copiedHashtags by remember { mutableStateOf(false) }
-
-            LaunchedEffect(copiedHashtags) {
-                if (copiedHashtags) {
-                    kotlinx.coroutines.delay(1800L)
-                    copiedHashtags = false
-                }
-            }
-
-            HorizontalDivider(color = OutlineCyanSubtle)
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
-                    Text(
-                        text = "3. TikTok Thumbnail & Hashtags",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = TextWhite,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                OutlinedButton(
-                    onClick = onRegenerateThumbnail,
-                    enabled = !state.isGeneratingThumbnail && !state.outputClipMp4Path.isNullOrBlank(),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    border = BorderStroke(1.dp, OutlineCyanGlow),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("promo_regen_thumb_btn")
-                ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("ပြန်ထုတ်", style = MaterialTheme.typography.labelSmall, color = NeonCyan)
-                }
-            }
-
-            if (state.isGeneratingThumbnail) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), color = NeonCyan, strokeWidth = 2.dp)
-                    Text(
-                        text = "9:16 Thumbnail နှင့် Hashtags ပြင်ဆင်နေသည်...",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = SoftBlueText
-                    )
-                }
-            }
-
-            // Selectable 9:16 frame candidates extracted from the rendered MP4
-            val validCandidates = state.thumbnailCandidatePaths.filter { File(it).exists() }
-            if (validCandidates.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    validCandidates.forEachIndexed { idx, path ->
-                        val isSelected = path == state.thumbnailRawFramePath
-                        Box(
-                            modifier = Modifier
-                                .size(width = 64.dp, height = 112.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .border(
-                                    width = if (isSelected) 2.dp else 1.dp,
-                                    color = if (isSelected) NeonCyan else OutlineCyanSubtle,
-                                    shape = RoundedCornerShape(8.dp)
-                                )
-                                .clickable { onSelectThumbnailCandidate(path) }
-                                .testTag("promo_thumb_cand_$idx")
-                        ) {
-                            AsyncImage(
-                                model = File(path),
-                                contentDescription = "Cover Frame ${idx + 1}",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            Surface(
-                                color = Color(0xAA0F172A),
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(4.dp)
-                            ) {
-                                Text(
-                                    text = "${idx + 1}",
-                                    color = if (isSelected) NeonCyan else Color.White,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Live 9:16 Thumbnail Preview with Top-Center Editable Caption Overlay
-            if (state.thumbnailRawFramePath.isNotBlank() && File(state.thumbnailRawFramePath).exists()) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .widthIn(max = 180.dp)
-                            .fillMaxWidth()
-                            .aspectRatio(9f / 16f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .border(1.5.dp, OutlineCyanGlow, RoundedCornerShape(12.dp))
-                            .background(DarkBlueCard)
-                    ) {
-                        AsyncImage(
-                            model = File(state.thumbnailRawFramePath),
-                            contentDescription = "TikTok Cover Thumbnail Preview",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        if (state.thumbnailCaption.isNotBlank()) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .align(Alignment.TopCenter)
-                                    .background(
-                                        Brush.verticalGradient(
-                                            colors = listOf(Color(0xAA000000), Color.Transparent)
-                                        )
-                                    )
-                                    .padding(horizontal = 10.dp, vertical = 14.dp),
-                                contentAlignment = Alignment.TopCenter
-                            ) {
-                                Text(
-                                    text = state.thumbnailCaption,
-                                    color = Color.White,
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 4,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontSize = 13.sp,
-                                        lineHeight = 17.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        shadow = Shadow(
-                                            color = Color.Black,
-                                            offset = Offset(1f, 2f),
-                                            blurRadius = 6f
-                                        )
-                                    )
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            OutlinedTextField(
-                value = state.thumbnailCaption,
-                onValueChange = onThumbnailCaptionChange,
-                label = {
-                    Text("Thumbnail ခေါင်းစဉ် (Top-Center)", style = MaterialTheme.typography.labelSmall, color = SoftBlueText)
-                },
-                placeholder = {
-                    Text("ပုံပေါ်မှာ ပြမယ့် မြန်မာခေါင်းစဉ် ရေးပါ...", style = MaterialTheme.typography.bodySmall, color = MutedBlueText)
-                },
-                minLines = 1,
-                maxLines = 2,
-                textStyle = MaterialTheme.typography.bodySmall.copy(color = TextWhite),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = NeonCyan,
-                    unfocusedBorderColor = OutlineCyanGlow,
-                    focusedContainerColor = DarkBlueCard,
-                    unfocusedContainerColor = DarkBlueCard
-                ),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("promo_thumb_caption_input")
-            )
-
-            Button(
-                onClick = onSaveThumbnail,
-                enabled = !state.isSavingThumbnail && state.thumbnailRawFramePath.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue, contentColor = Color.White),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("promo_download_thumb_btn")
-            ) {
-                if (state.isSavingThumbnail) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Thumbnail သိမ်းနေ...", style = MaterialTheme.typography.labelMedium)
-                } else {
-                    Icon(
-                        imageVector = if (state.savedThumbnailUri != null) Icons.Rounded.CheckCircle else Icons.Rounded.Download,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = if (state.savedThumbnailUri != null) "Thumbnail သိမ်းပြီးပါပြီ (9:16)" else "Download Thumbnail (9:16)",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                    )
-                }
-            }
-
-            OutlinedTextField(
-                value = state.hashtagsText,
-                onValueChange = onHashtagsChange,
-                label = {
-                    Text("TikTok Hashtags", style = MaterialTheme.typography.labelSmall, color = SoftBlueText)
-                },
-                placeholder = {
-                    Text("#Foryou #fyp #MyanmarTikTok ...", style = MaterialTheme.typography.bodySmall, color = MutedBlueText)
-                },
-                minLines = 2,
-                maxLines = 4,
-                textStyle = MaterialTheme.typography.bodySmall.copy(color = NeonCyan),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = NeonCyan,
-                    unfocusedBorderColor = OutlineCyanGlow,
-                    focusedContainerColor = DarkBlueCard,
-                    unfocusedContainerColor = DarkBlueCard
-                ),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("promo_hashtags_input")
-            )
-
+        if (state.isRenderingClip) {
             OutlinedButton(
-                onClick = {
-                    if (state.hashtagsText.isNotBlank()) {
-                        clipboardManager.setText(AnnotatedString(state.hashtagsText.trim()))
-                        copiedHashtags = true
-                    }
-                },
-                enabled = state.hashtagsText.isNotBlank(),
-                border = BorderStroke(1.dp, if (copiedHashtags) EmeraldSuccess else NeonCyan),
+                onClick = onViewLastResult,
+                border = BorderStroke(1.dp, NeonCyan),
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
-                    .testTag("promo_copy_hashtags_btn")
+                    .testTag("promo_view_progress_btn")
             ) {
-                Icon(
-                    imageVector = if (copiedHashtags) Icons.Rounded.CheckCircle else Icons.Rounded.ContentCopy,
-                    contentDescription = null,
-                    tint = if (copiedHashtags) EmeraldSuccess else NeonCyan,
-                    modifier = Modifier.size(18.dp)
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), color = NeonCyan, strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "လက်ရှိ လုပ်ဆောင်မှု ကြည့်ရန် (${(state.clipRenderProgress * 100).toInt()}%)",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = NeonCyan
                 )
+            }
+        } else if (!state.outputClipMp4Path.isNullOrBlank() && File(state.outputClipMp4Path).exists()) {
+            OutlinedButton(
+                onClick = onViewLastResult,
+                border = BorderStroke(1.dp, EmeraldSuccess),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("promo_view_last_result_btn")
+            ) {
+                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = EmeraldSuccess, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = if (copiedHashtags) "Hashtags Copy ကူးပြီးပါပြီ!" else "Copy All Hashtags",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    color = if (copiedHashtags) EmeraldSuccess else NeonCyan
+                    text = "နောက်ဆုံး MP4 & Thumbnail ရလဒ် ကြည့်ရန် (${formatMs(state.outputClipDurationMs)})",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = EmeraldSuccess,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }

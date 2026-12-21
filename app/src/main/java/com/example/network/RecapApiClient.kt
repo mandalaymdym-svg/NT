@@ -1057,12 +1057,15 @@ class RecapApiClient(
         User's promo topic & key points:
         "${topic.trim()}"
 
-        Write a high-retention, viral-ready Myanmar TikTok voiceover promo package:
-        1. "script": 4 to 6 short, punchy, everyday spoken Myanmar Unicode sentences (~25-35 seconds when spoken aloud).
-           - Sentence 1 MUST be a scroll-stopping emotional or curiosity hook tailored to the topic.
-           - Middle sentences explain the relatable problem and exciting benefit/features clearly.
-           - Final sentence MUST be a strong TikTok Call-To-Action encouraging comments/follows/saves.
-           - STRICT: Use natural conversational spoken Burmese ONLY (NEVER formal literary words like သည်, ၏, ၍, ဖြစ်ပါသည်, ပြုလုပ်သည်။). NO timestamps, NO stage directions, NO brackets, NO emojis, NO markdown.
+        Write an in-depth, high-retention, viral-ready Myanmar TikTok voiceover promo package sized specifically for **1 minute minimum to 2 minutes maximum** when read aloud at a natural Burmese speaking pace:
+        1. "script": **12 to 18 natural, rich, conversational everyday spoken Myanmar Unicode sentences** (approximately 1,000 to 1,750 Myanmar characters / ~220 to 360 Burmese words — NEVER short or summarized! Must take at least 60 seconds and at most 120 seconds when narrated by TTS).
+           Structure it naturally like a real top Myanmar TikTok storyteller:
+           - Hook (1–2 sentences): Scroll-stopping emotional or curiosity hook tailored directly to the topic so viewers stop immediately.
+           - Problem & Empathy (2–3 sentences): Paint a vivid, relatable real-life situation showing why viewers struggle with the topic today.
+           - Deep Value / Story / Walkthrough (6–9 sentences): Explain the solution, key features, real benefits, and practical step-by-step usage or tips in detail — give concrete examples rather than vague one-liners, keeping the tone warm, exciting, and easy to follow.
+           - Extra Reason to Try / Social Proof Style Wrap (2 sentences): Highlight who benefits most and why it saves real time, money, or effort right now.
+           - Strong TikTok CTA (1–2 sentences): Warmly invite viewers to Save, Share with friends who need this, Follow, and drop a specific comment.
+           - STRICT: Use natural conversational spoken Burmese ONLY (NEVER formal literary words like သည်, ၏, ၍, ဖြစ်ပါသည်, ပြုလုပ်သည်။). NO timestamps, NO section labels, NO stage directions, NO brackets, NO emojis, NO bullet points, NO markdown. Return one smooth flowing script paragraph (or clean line breaks between natural beats).
         2. "caption": Short punchy everyday spoken Myanmar Unicode headline (4 to 10 words, NO hashtags, NO quotes) for the TOP-CENTER of the 9:16 TikTok cover thumbnail.
         3. "hashtags": 8 to 10 TikTok hashtags genuinely relevant to this topic (MUST include "#Foryou" and "#fyp").
 
@@ -1119,9 +1122,10 @@ class RecapApiClient(
     }
 
     private val PROMO_SCRIPT_SYSTEM_PROMPT = """
-        You are a top viral Myanmar TikTok content strategist and copywriter.
-        Write natural, energetic, relatable everyday spoken Burmese Unicode voiceover scripts designed for high FYP retention, saves, shares, and comments.
-        Never use formal/literary Burmese words or stage directions.
+        You are a top viral Myanmar TikTok content strategist and storytelling copywriter.
+        Write detailed, engaging, relatable everyday spoken Burmese Unicode voiceover scripts sized strictly for 1 to 2 minutes of narration (12 to 18 full conversational sentences) — never write brief summaries.
+        Keep viewers hooked from start to finish with natural pacing, concrete examples, emotional relatability, and a strong CTA.
+        Never use formal/literary Burmese words, section headers, timestamps, emojis, or stage directions.
         Return strictly valid JSON ONLY.
     """.trimIndent()
 

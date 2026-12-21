@@ -44,10 +44,14 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.model.AppStrings
 import com.example.model.AppTab
+import com.example.model.ROUTE_SCRIPT_PROCESSING
+import com.example.model.ROUTE_SCRIPT_RESULT
 import com.example.model.ROUTE_SETTINGS
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.ProcessExportScreen
 import com.example.ui.screens.ProjectsScreen
+import com.example.ui.screens.ScriptProcessingScreen
+import com.example.ui.screens.ScriptResultScreen
 import com.example.ui.screens.ScriptScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StudioHomeScreen
@@ -126,6 +130,16 @@ private fun StudioShell() {
         }
     }
 
+    LaunchedEffect(uiState.promoClipState.shouldNavigateToScriptResult) {
+        if (uiState.promoClipState.shouldNavigateToScriptResult) {
+            studioViewModel.consumeScriptResultNavigation()
+            navController.navigate(ROUTE_SCRIPT_RESULT) {
+                popUpTo(ROUTE_SCRIPT_PROCESSING) { inclusive = true }
+                launchSingleTop = true
+            }
+        }
+    }
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = DeepNavy,
@@ -146,8 +160,10 @@ private fun StudioShell() {
                         AppTab.SCRIPT -> Icons.Rounded.Description
                     }
                     val tabTitle = strings.tabLabel(tab)
+                    val isSelected = currentRoute == tab.route ||
+                        (tab == AppTab.SCRIPT && (currentRoute == ROUTE_SCRIPT_PROCESSING || currentRoute == ROUTE_SCRIPT_RESULT))
                     NavigationBarItem(
-                        selected = currentRoute == tab.route,
+                        selected = isSelected,
                         onClick = { navigateToTab(tab) },
                         icon = {
                             Icon(
@@ -278,10 +294,60 @@ private fun StudioShell() {
                     onSelectTransition = studioViewModel::setPromoTransitionEffect,
                     onSelectAspectRatio = studioViewModel::setPromoAspectRatio,
                     onToggleCaptions = studioViewModel::setPromoBurnCaptions,
-                    onRenderClipVideo = studioViewModel::renderPromoClipVideo,
+                    onRenderClipVideo = {
+                        val err = studioViewModel.validatePromoBeforeRender()
+                        if (err != null) {
+                            scope.launch { snackbarHostState.showSnackbar(err) }
+                        } else {
+                            studioViewModel.renderPromoClipVideo()
+                            navController.navigate(ROUTE_SCRIPT_PROCESSING) { launchSingleTop = true }
+                        }
+                    },
                     onSaveClipToGallery = studioViewModel::savePromoClipToGallery,
                     onTopicChange = studioViewModel::updatePromoTopic,
                     onGenerateScript = studioViewModel::generateAiPromoScript,
+                    onSelectThumbnailCandidate = studioViewModel::selectPromoThumbnailCandidate,
+                    onThumbnailCaptionChange = studioViewModel::updatePromoThumbnailCaption,
+                    onHashtagsChange = studioViewModel::updatePromoHashtagsText,
+                    onRegenerateThumbnail = { studioViewModel.generatePromoThumbnailAndHashtags() },
+                    onSaveThumbnail = studioViewModel::savePromoThumbnailToGallery,
+                    onViewLastResult = {
+                        if (uiState.promoClipState.isRenderingClip) {
+                            navController.navigate(ROUTE_SCRIPT_PROCESSING) { launchSingleTop = true }
+                        } else {
+                            navController.navigate(ROUTE_SCRIPT_RESULT) { launchSingleTop = true }
+                        }
+                    }
+                )
+            }
+
+            composable(ROUTE_SCRIPT_PROCESSING) {
+                ScriptProcessingScreen(
+                    state = uiState.promoClipState,
+                    onBack = { navController.popBackStack() },
+                    onRetry = {
+                        val err = studioViewModel.validatePromoBeforeRender()
+                        if (err != null) {
+                            scope.launch { snackbarHostState.showSnackbar(err) }
+                        } else {
+                            studioViewModel.renderPromoClipVideo()
+                        }
+                    },
+                    onOpenResult = {
+                        navController.navigate(ROUTE_SCRIPT_RESULT) {
+                            popUpTo(ROUTE_SCRIPT_PROCESSING) { inclusive = true }
+                            launchSingleTop = true
+                        }
+                    }
+                )
+            }
+
+            composable(ROUTE_SCRIPT_RESULT) {
+                ScriptResultScreen(
+                    state = uiState.promoClipState,
+                    onBack = { navController.popBackStack() },
+                    onOpenSettings = { openSettings() },
+                    onSaveClipToGallery = studioViewModel::savePromoClipToGallery,
                     onSelectThumbnailCandidate = studioViewModel::selectPromoThumbnailCandidate,
                     onThumbnailCaptionChange = studioViewModel::updatePromoThumbnailCaption,
                     onHashtagsChange = studioViewModel::updatePromoHashtagsText,

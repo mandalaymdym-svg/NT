@@ -1348,5 +1348,22 @@ class VoiceoverEngineUpgradeTest {
         assertTrue(plainFallback.hashtags.any { it.equals("#Foryou", ignoreCase = true) })
         assertTrue(plainFallback.hashtags.any { it.equals("#fyp", ignoreCase = true) })
     }
+
+    @Test
+    fun `script pipeline defines five ordered pending steps ending with thumbnail and hashtags`() {
+        val steps = com.example.model.defaultScriptPipelineSteps()
+        assertEquals(5, steps.size)
+        assertEquals(
+            listOf(
+                com.example.model.ScriptPipelineStepType.PREPARE_SOURCE,
+                com.example.model.ScriptPipelineStepType.VOICEOVER,
+                com.example.model.ScriptPipelineStepType.TIMING_SYNC,
+                com.example.model.ScriptPipelineStepType.RENDER_VIDEO,
+                com.example.model.ScriptPipelineStepType.GENERATE_ASSETS
+            ),
+            steps.map { it.type }
+        )
+        assertTrue(steps.all { it.status == com.example.model.PipelineStepStatus.PENDING })
+    }
 }
 
