@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -114,7 +115,8 @@ fun SettingsScreen(
     onSaveSingleKey: (ApiKeyField, String) -> Unit = { _, _ -> },
     onDeleteApiKey: (ApiKeyField) -> Unit = {},
     onTestSingleProvider: (ApiKeyField, String) -> Unit = { _, _ -> },
-    onLanguageChange: (AppLanguage) -> Unit = {}
+    onLanguageChange: (AppLanguage) -> Unit = {},
+    onBack: (() -> Unit)? = null
 ) {
     var draft by remember(currentSettings) { mutableStateOf(currentSettings) }
     var showVaultInputs by remember { mutableStateOf(false) }
@@ -140,16 +142,35 @@ fun SettingsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                        .padding(start = if (onBack != null) 4.dp else 14.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = strings.settingsTitle,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = NeonCyan,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (onBack != null) {
+                            IconButton(
+                                onClick = onBack,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("settings_back_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = "နောက်သို့",
+                                    tint = NeonCyan
+                                )
+                            }
+                        }
+                        Text(
+                            text = strings.settingsTitle,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = NeonCyan,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                     Surface(
                         color = ElectricBlue.copy(alpha = 0.2f),
                         shape = RoundedCornerShape(8.dp),

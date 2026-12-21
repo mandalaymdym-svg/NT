@@ -18,6 +18,7 @@ data class AppStrings(
     val navStudio: String,
     val navProcessing: String,
     val navProjects: String,
+    val navScript: String,
     val navSettings: String,
     // Home Screen Welcome / Intro / How-to-Use
     val welcomeTitle: String,
@@ -45,7 +46,7 @@ data class AppStrings(
     val tabBlur: String,
     val tabOutput: String,
     val tabWatermark: String,
-    val tabPromo: String,
+    val scriptSubtitle: String,
     val originalAudioRemoved: String,
     val bgmSfxLabel: String,
     val bgmSfxHintOn: String,
@@ -95,7 +96,7 @@ data class AppStrings(
         AppTab.STUDIO -> navStudio
         AppTab.PROCESSING -> navProcessing
         AppTab.PROJECTS -> navProjects
-        AppTab.SETTINGS -> navSettings
+        AppTab.SCRIPT -> navScript
     }
 
     companion object {
@@ -105,6 +106,7 @@ data class AppStrings(
             navStudio = "Studio",
             navProcessing = "လုပ်ဆောင်မှု",
             navProjects = "Projects",
+            navScript = "Script",
             navSettings = "Settings",
             welcomeTitle = "NT Recap မှ ကြိုဆိုပါတယ်",
             welcomeSubtitle = "AI ရုပ်ရှင်စကားပြော ဘာသာပြန်နှင့် မြန်မာ Voiceover Studio",
@@ -130,7 +132,7 @@ data class AppStrings(
             tabBlur = "Blur",
             tabOutput = "Output",
             tabWatermark = "Mark",
-            tabPromo = "Promo",
+            scriptSubtitle = "AI Script • မြန်မာအသံ • Recording/Photo MP4 • Thumbnail",
             originalAudioRemoved = "မူရင်းအသံ ဖယ်ရှားထားသည် (0% • မြန်မာအသံ သီးသန့်)",
             bgmSfxLabel = "BGM & SFX",
             bgmSfxHintOn = "Dialogue ဖျောက်ပြီး နောက်ခံတေးဂီတ/အသံထည့်ထားသည်",
@@ -180,6 +182,7 @@ data class AppStrings(
             navStudio = "Studio",
             navProcessing = "Process",
             navProjects = "Projects",
+            navScript = "Script",
             navSettings = "Settings",
             welcomeTitle = "Welcome to NT Recap",
             welcomeSubtitle = "AI Movie Translation & Burmese Voiceover Studio",
@@ -205,7 +208,7 @@ data class AppStrings(
             tabBlur = "Blur",
             tabOutput = "Output",
             tabWatermark = "Mark",
-            tabPromo = "Promo",
+            scriptSubtitle = "AI Script • Burmese Voiceover • Recording/Photo MP4 • Thumbnail",
             originalAudioRemoved = "Original audio removed (0% • Burmese voiceover only)",
             bgmSfxLabel = "BGM & SFX",
             bgmSfxHintOn = "Dialogue removed • background music & SFX kept",

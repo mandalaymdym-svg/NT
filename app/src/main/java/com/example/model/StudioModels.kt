@@ -7,12 +7,14 @@ val APP_VERSION_LABEL: String
     get() = "v${com.example.BuildConfig.VERSION_NAME} (#${com.example.BuildConfig.VERSION_CODE})"
 const val NARA_MINI_MODEL_ID = "YeeNyunn/nara-mini-v1"
 
+const val ROUTE_SETTINGS = "settings"
+
 enum class AppTab(val route: String, val label: String) {
     HOME("home", "ပင်မစာမျက်နှာ"),
     STUDIO("studio", "Studio"),
     PROCESSING("processing", "လုပ်ဆောင်မှု"),
     PROJECTS("projects", "Projects"),
-    SETTINGS("settings", "Settings")
+    SCRIPT("script", "Script")
 }
 
 enum class SttEngine(val label: String) {
@@ -250,8 +252,7 @@ enum class StudioToolTab(val title: String, val subtitle: String) {
     SUBTITLE("စာတန်းပုံစံ", "Font, အရောင်နှင့် နေရာ"),
     BLUR("စာတန်း Blur", "မူရင်းစာတန်း ဖုံးအုပ်ရန်"),
     VIDEO_OUTPUT("Video အပြင်အဆင်", "Aspect Ratio & 720p/1080p"),
-    WATERMARK("Watermark", "စာသားနှင့် တည်နေရာ"),
-    PROMO_CLIP("Promo & TTS", "Script အသံ + Clip Video")
+    WATERMARK("Watermark", "စာသားနှင့် တည်နေရာ")
 }
 
 enum class ClipTransitionEffect(val label: String, val shortLabel: String) {

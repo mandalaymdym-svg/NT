@@ -166,223 +166,7 @@ fun PromoClipPanel(
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // --- Section 1: Script -> Burmese Voiceover (Nara Mini v1) ---
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
-                Text(
-                    text = "1. Script → မြန်မာအသံ (${activeVoicePreset.displayName})",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    color = TextWhite,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            OutlinedButton(
-                onClick = onFillFreeScript,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                border = BorderStroke(1.dp, OutlineCyanGlow),
-                modifier = Modifier
-                    .height(48.dp)
-                    .testTag("promo_fill_script_btn")
-            ) {
-                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Sample Script", style = MaterialTheme.typography.labelSmall, color = NeonCyan)
-            }
-        }
-
-        // AI Viral TikTok Script Generator (Topic -> Script + Caption + Hashtags)
-        OutlinedTextField(
-            value = state.topicPrompt,
-            onValueChange = onTopicChange,
-            placeholder = {
-                Text(
-                    "ဘာအကြောင်း ကြော်ညာချင်လဲ? (ဥပမာ- Free သုံးနိုင်တဲ့ Recap App)",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MutedBlueText
-                )
-            },
-            label = {
-                Text("AI Topic / အကြောင်းအရာ", style = MaterialTheme.typography.labelSmall, color = SoftBlueText)
-            },
-            minLines = 2,
-            maxLines = 3,
-            textStyle = MaterialTheme.typography.bodySmall.copy(color = TextWhite),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = NeonCyan,
-                unfocusedBorderColor = OutlineCyanGlow,
-                focusedContainerColor = DarkBlueCard,
-                unfocusedContainerColor = DarkBlueCard
-            ),
-            shape = RoundedCornerShape(10.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("promo_topic_input")
-        )
-
-        Button(
-            onClick = {
-                stopPreview()
-                onGenerateScript()
-            },
-            enabled = !state.isGeneratingScript && state.topicPrompt.isNotBlank(),
-            colors = ButtonDefaults.buttonColors(containerColor = NeonCyanContainer, contentColor = NeonCyan),
-            border = BorderStroke(1.dp, NeonCyan),
-            shape = RoundedCornerShape(10.dp),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .testTag("promo_generate_script_btn")
-        ) {
-            if (state.isGeneratingScript) {
-                CircularProgressIndicator(modifier = Modifier.size(16.dp), color = NeonCyan, strokeWidth = 2.dp)
-                Spacer(Modifier.width(8.dp))
-                Text("AI Script ရေးနေသည်...", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
-            } else {
-                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("AI Script ရေးမည်", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
-            }
-        }
-
-        if (state.scriptStatusText.isNotBlank()) {
-            Text(
-                text = state.scriptStatusText,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (state.scriptStatusText.contains("ပြီး") || state.scriptStatusText.contains("အောင်မြင်")) EmeraldSuccess else SoftBlueText,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-
-        OutlinedTextField(
-            value = state.scriptText,
-            onValueChange = onScriptChange,
-            placeholder = {
-                Text(
-                    "TikTok ကြော်ညာ Script သို့မဟုတ် မြန်မာစာသား ရိုက်ထည့်ပါ...",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MutedBlueText
-                )
-            },
-            minLines = 3,
-            maxLines = 5,
-            textStyle = MaterialTheme.typography.bodySmall.copy(color = TextWhite),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = NeonCyan,
-                unfocusedBorderColor = OutlineCyanGlow,
-                focusedContainerColor = DarkBlueCard,
-                unfocusedContainerColor = DarkBlueCard
-            ),
-            shape = RoundedCornerShape(10.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("promo_script_input")
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Button(
-                onClick = {
-                    stopPreview()
-                    onGenerateVoice()
-                },
-                enabled = !state.isGeneratingVoice && state.scriptText.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue, contentColor = Color.White),
-                shape = RoundedCornerShape(10.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp)
-                    .testTag("promo_generate_voice_btn")
-            ) {
-                if (state.isGeneratingVoice) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
-                    Spacer(Modifier.width(6.dp))
-                    Text("အသံထုတ်နေ...", style = MaterialTheme.typography.labelMedium)
-                } else {
-                    Icon(Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("အသံထုတ်မည် (.wav)", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                }
-            }
-
-            if (!state.voiceWavPath.isNullOrBlank() && File(state.voiceWavPath).exists()) {
-                IconButton(
-                    onClick = {
-                        if (isPlayingVoice) {
-                            stopPreview()
-                        } else {
-                            runCatching {
-                                val mp = MediaPlayer().apply {
-                                    setDataSource(state.voiceWavPath)
-                                    prepare()
-                                    setOnCompletionListener {
-                                        stopPreview()
-                                    }
-                                    start()
-                                }
-                                activePlayer = mp
-                                isPlayingVoice = true
-                            }.onFailure { stopPreview() }
-                        }
-                    },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(NeonCyanContainer)
-                        .testTag("promo_play_voice_btn")
-                ) {
-                    Icon(
-                        imageVector = if (isPlayingVoice) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                        contentDescription = if (isPlayingVoice) "Stop Voice Preview" else "Play Voice Preview",
-                        tint = NeonCyan
-                    )
-                }
-
-                IconButton(
-                    onClick = onSaveVoiceWav,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(ElectricBlueContainer)
-                        .testTag("promo_save_wav_btn")
-                ) {
-                    Icon(Icons.Rounded.Download, contentDescription = "Save Voice WAV", tint = ElectricBlue)
-                }
-            }
-        }
-
-        if (state.voiceStatusText.isNotBlank()) {
-            Text(
-                text = buildString {
-                    append(state.voiceStatusText)
-                    if (state.voiceDurationMs > 0L) append(" • ${formatMs(state.voiceDurationMs)}")
-                    if (!state.savedWavPathLabel.isNullOrBlank()) append(" • Saved")
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = if (!state.voiceWavPath.isNullOrBlank()) EmeraldSuccess else SoftBlueText,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-
-        HorizontalDivider(color = OutlineCyanSubtle)
-
-        // --- Section 2: Source Mode (Recording Video Sync OR Screenshot Clip) ---
+        // --- Section 1: Source Mode (Recording Video Sync OR Screenshot Clip) ---
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -390,7 +174,7 @@ fun PromoClipPanel(
         ) {
             Icon(Icons.Rounded.MovieCreation, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
             Text(
-                text = "2. Source",
+                text = "1. Source",
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                 color = TextWhite
             )
@@ -664,6 +448,222 @@ fun PromoClipPanel(
                     )
                 }
             }
+        }
+
+        HorizontalDivider(color = OutlineCyanSubtle)
+
+        // --- Section 2: Script -> Burmese Voiceover (Nara Mini v1) ---
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
+                Text(
+                    text = "2. Script → မြန်မာအသံ (${activeVoicePreset.displayName})",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = TextWhite,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            OutlinedButton(
+                onClick = onFillFreeScript,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                border = BorderStroke(1.dp, OutlineCyanGlow),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("promo_fill_script_btn")
+            ) {
+                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Sample Script", style = MaterialTheme.typography.labelSmall, color = NeonCyan)
+            }
+        }
+
+        // AI Viral TikTok Script Generator (Topic -> Script + Caption + Hashtags)
+        OutlinedTextField(
+            value = state.topicPrompt,
+            onValueChange = onTopicChange,
+            placeholder = {
+                Text(
+                    "ဘာအကြောင်း ကြော်ညာချင်လဲ? (ဥပမာ- Free သုံးနိုင်တဲ့ Recap App)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MutedBlueText
+                )
+            },
+            label = {
+                Text("AI Topic / အကြောင်းအရာ", style = MaterialTheme.typography.labelSmall, color = SoftBlueText)
+            },
+            minLines = 2,
+            maxLines = 3,
+            textStyle = MaterialTheme.typography.bodySmall.copy(color = TextWhite),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = NeonCyan,
+                unfocusedBorderColor = OutlineCyanGlow,
+                focusedContainerColor = DarkBlueCard,
+                unfocusedContainerColor = DarkBlueCard
+            ),
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("promo_topic_input")
+        )
+
+        Button(
+            onClick = {
+                stopPreview()
+                onGenerateScript()
+            },
+            enabled = !state.isGeneratingScript && state.topicPrompt.isNotBlank(),
+            colors = ButtonDefaults.buttonColors(containerColor = NeonCyanContainer, contentColor = NeonCyan),
+            border = BorderStroke(1.dp, NeonCyan),
+            shape = RoundedCornerShape(10.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("promo_generate_script_btn")
+        ) {
+            if (state.isGeneratingScript) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), color = NeonCyan, strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+                Text("AI Script ရေးနေသည်...", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+            } else {
+                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("AI Script ရေးမည်", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+            }
+        }
+
+        if (state.scriptStatusText.isNotBlank()) {
+            Text(
+                text = state.scriptStatusText,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (state.scriptStatusText.contains("ပြီး") || state.scriptStatusText.contains("အောင်မြင်")) EmeraldSuccess else SoftBlueText,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        OutlinedTextField(
+            value = state.scriptText,
+            onValueChange = onScriptChange,
+            placeholder = {
+                Text(
+                    "TikTok ကြော်ညာ Script သို့မဟုတ် မြန်မာစာသား ရိုက်ထည့်ပါ...",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MutedBlueText
+                )
+            },
+            minLines = 3,
+            maxLines = 5,
+            textStyle = MaterialTheme.typography.bodySmall.copy(color = TextWhite),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = NeonCyan,
+                unfocusedBorderColor = OutlineCyanGlow,
+                focusedContainerColor = DarkBlueCard,
+                unfocusedContainerColor = DarkBlueCard
+            ),
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("promo_script_input")
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Button(
+                onClick = {
+                    stopPreview()
+                    onGenerateVoice()
+                },
+                enabled = !state.isGeneratingVoice && state.scriptText.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue, contentColor = Color.White),
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("promo_generate_voice_btn")
+            ) {
+                if (state.isGeneratingVoice) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text("အသံထုတ်နေ...", style = MaterialTheme.typography.labelMedium)
+                } else {
+                    Icon(Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("အသံထုတ်မည် (.wav)", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                }
+            }
+
+            if (!state.voiceWavPath.isNullOrBlank() && File(state.voiceWavPath).exists()) {
+                IconButton(
+                    onClick = {
+                        if (isPlayingVoice) {
+                            stopPreview()
+                        } else {
+                            runCatching {
+                                val mp = MediaPlayer().apply {
+                                    setDataSource(state.voiceWavPath)
+                                    prepare()
+                                    setOnCompletionListener {
+                                        stopPreview()
+                                    }
+                                    start()
+                                }
+                                activePlayer = mp
+                                isPlayingVoice = true
+                            }.onFailure { stopPreview() }
+                        }
+                    },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(NeonCyanContainer)
+                        .testTag("promo_play_voice_btn")
+                ) {
+                    Icon(
+                        imageVector = if (isPlayingVoice) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isPlayingVoice) "Stop Voice Preview" else "Play Voice Preview",
+                        tint = NeonCyan
+                    )
+                }
+
+                IconButton(
+                    onClick = onSaveVoiceWav,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(ElectricBlueContainer)
+                        .testTag("promo_save_wav_btn")
+                ) {
+                    Icon(Icons.Rounded.Download, contentDescription = "Save Voice WAV", tint = ElectricBlue)
+                }
+            }
+        }
+
+        if (state.voiceStatusText.isNotBlank()) {
+            Text(
+                text = buildString {
+                    append(state.voiceStatusText)
+                    if (state.voiceDurationMs > 0L) append(" • ${formatMs(state.voiceDurationMs)}")
+                    if (!state.savedWavPathLabel.isNullOrBlank()) append(" • Saved")
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = if (!state.voiceWavPath.isNullOrBlank()) EmeraldSuccess else SoftBlueText,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
         }
 
         // Ratio & Captions row

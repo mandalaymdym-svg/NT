@@ -11,10 +11,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoGraph
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MovieFilter
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -44,9 +44,11 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.model.AppStrings
 import com.example.model.AppTab
+import com.example.model.ROUTE_SETTINGS
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.ProcessExportScreen
 import com.example.ui.screens.ProjectsScreen
+import com.example.ui.screens.ScriptScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StudioHomeScreen
 import com.example.ui.theme.DarkBlueSurface
@@ -110,6 +112,12 @@ private fun StudioShell() {
         }
     }
 
+    fun openSettings() {
+        navController.navigate(ROUTE_SETTINGS) {
+            launchSingleTop = true
+        }
+    }
+
     LaunchedEffect(uiState.userNotice) {
         val notice = uiState.userNotice
         if (!notice.isNullOrBlank()) {
@@ -135,7 +143,7 @@ private fun StudioShell() {
                         AppTab.STUDIO -> Icons.Rounded.MovieFilter
                         AppTab.PROCESSING -> Icons.Rounded.AutoGraph
                         AppTab.PROJECTS -> Icons.Rounded.FolderCopy
-                        AppTab.SETTINGS -> Icons.Rounded.Settings
+                        AppTab.SCRIPT -> Icons.Rounded.Description
                     }
                     val tabTitle = strings.tabLabel(tab)
                     NavigationBarItem(
@@ -181,7 +189,7 @@ private fun StudioShell() {
                     recentProjects = allProjects,
                     onCreateRecapClick = { navigateToTab(AppTab.STUDIO) },
                     onOpenProjectsClick = { navigateToTab(AppTab.PROJECTS) },
-                    onOpenSettingsClick = { navigateToTab(AppTab.SETTINGS) },
+                    onOpenSettingsClick = { openSettings() },
                     onOpenProject = { job ->
                         studioViewModel.openProject(job)
                         navigateToTab(AppTab.PROCESSING)
@@ -202,31 +210,8 @@ private fun StudioShell() {
                     onUpdateWatermark = studioViewModel::updateWatermarkConfig,
                     onLogoPicked = studioViewModel::setWatermarkLogo,
                     onClearLogo = studioViewModel::clearWatermarkLogo,
-                    onPromoScriptChange = studioViewModel::updatePromoScript,
-                    onPromoFillFreeScript = studioViewModel::fillDefaultTikTokPromoScript,
-                    onPromoGenerateVoice = studioViewModel::generatePromoVoiceover,
-                    onPromoSaveVoiceWav = studioViewModel::savePromoVoiceoverToDevice,
-                    onPromoSelectSourceMode = studioViewModel::setPromoSourceMode,
-                    onPromoRecordingPicked = studioViewModel::onPromoRecordingPicked,
-                    onPromoClearRecording = studioViewModel::clearPromoRecording,
-                    onPromoSelectSyncMode = studioViewModel::setPromoSyncMode,
-                    onPromoScreenshotsPicked = studioViewModel::addPromoScreenshots,
-                    onPromoRemoveScreenshot = studioViewModel::removePromoScreenshot,
-                    onPromoMoveScreenshot = studioViewModel::movePromoScreenshot,
-                    onPromoSelectTransition = studioViewModel::setPromoTransitionEffect,
-                    onPromoSelectAspectRatio = studioViewModel::setPromoAspectRatio,
-                    onPromoToggleCaptions = studioViewModel::setPromoBurnCaptions,
-                    onPromoRenderClip = studioViewModel::renderPromoClipVideo,
-                    onPromoSaveClip = studioViewModel::savePromoClipToGallery,
-                    onPromoTopicChange = studioViewModel::updatePromoTopic,
-                    onPromoGenerateScript = studioViewModel::generateAiPromoScript,
-                    onPromoSelectThumbnailCandidate = studioViewModel::selectPromoThumbnailCandidate,
-                    onPromoThumbnailCaptionChange = studioViewModel::updatePromoThumbnailCaption,
-                    onPromoHashtagsChange = studioViewModel::updatePromoHashtagsText,
-                    onPromoRegenerateThumbnail = { studioViewModel.generatePromoThumbnailAndHashtags() },
-                    onPromoSaveThumbnail = studioViewModel::savePromoThumbnailToGallery,
                     onUpdateOriginalAudioMix = studioViewModel::updateOriginalAudioMix,
-                    onOpenSettings = { navigateToTab(AppTab.SETTINGS) },
+                    onOpenSettings = { openSettings() },
                     onResumeActiveJob = { navigateToTab(AppTab.PROCESSING) },
                     onStartPipeline = {
                         val error = studioViewModel.validateBeforeStart()
@@ -235,7 +220,7 @@ private fun StudioShell() {
                                 snackbarHostState.showSnackbar(error)
                             }
                             if (uiState.videoMeta != null) {
-                                navigateToTab(AppTab.SETTINGS)
+                                openSettings()
                             }
                         } else {
                             studioViewModel.startRecapPipeline()
@@ -274,7 +259,38 @@ private fun StudioShell() {
                 )
             }
 
-            composable(AppTab.SETTINGS.route) {
+            composable(AppTab.SCRIPT.route) {
+                ScriptScreen(
+                    state = uiState.promoClipState,
+                    apiSettings = apiSettings,
+                    onOpenSettings = { openSettings() },
+                    onScriptChange = studioViewModel::updatePromoScript,
+                    onFillFreeScript = studioViewModel::fillDefaultTikTokPromoScript,
+                    onGenerateVoice = studioViewModel::generatePromoVoiceover,
+                    onSaveVoiceWav = studioViewModel::savePromoVoiceoverToDevice,
+                    onSelectSourceMode = studioViewModel::setPromoSourceMode,
+                    onRecordingPicked = studioViewModel::onPromoRecordingPicked,
+                    onClearRecording = studioViewModel::clearPromoRecording,
+                    onSelectSyncMode = studioViewModel::setPromoSyncMode,
+                    onScreenshotsPicked = studioViewModel::addPromoScreenshots,
+                    onRemoveScreenshot = studioViewModel::removePromoScreenshot,
+                    onMoveScreenshot = studioViewModel::movePromoScreenshot,
+                    onSelectTransition = studioViewModel::setPromoTransitionEffect,
+                    onSelectAspectRatio = studioViewModel::setPromoAspectRatio,
+                    onToggleCaptions = studioViewModel::setPromoBurnCaptions,
+                    onRenderClipVideo = studioViewModel::renderPromoClipVideo,
+                    onSaveClipToGallery = studioViewModel::savePromoClipToGallery,
+                    onTopicChange = studioViewModel::updatePromoTopic,
+                    onGenerateScript = studioViewModel::generateAiPromoScript,
+                    onSelectThumbnailCandidate = studioViewModel::selectPromoThumbnailCandidate,
+                    onThumbnailCaptionChange = studioViewModel::updatePromoThumbnailCaption,
+                    onHashtagsChange = studioViewModel::updatePromoHashtagsText,
+                    onRegenerateThumbnail = { studioViewModel.generatePromoThumbnailAndHashtags() },
+                    onSaveThumbnail = studioViewModel::savePromoThumbnailToGallery
+                )
+            }
+
+            composable(ROUTE_SETTINGS) {
                 SettingsScreen(
                     currentSettings = apiSettings,
                     diagnosticState = diagnosticState,
@@ -285,7 +301,8 @@ private fun StudioShell() {
                     onSaveSingleKey = studioViewModel::saveSingleApiKey,
                     onDeleteApiKey = studioViewModel::deleteApiKey,
                     onTestSingleProvider = studioViewModel::testSingleProviderConnection,
-                    onLanguageChange = studioViewModel::updateAppLanguage
+                    onLanguageChange = studioViewModel::updateAppLanguage,
+                    onBack = { navController.popBackStack() }
                 )
             }
         }

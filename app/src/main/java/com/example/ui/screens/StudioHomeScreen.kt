@@ -128,30 +128,7 @@ fun StudioHomeScreen(
     onResumeActiveJob: () -> Unit,
     onStartPipeline: () -> Unit,
     onLogoPicked: (Uri) -> Unit = {},
-    onClearLogo: () -> Unit = {},
-    onPromoScriptChange: (String) -> Unit = {},
-    onPromoFillFreeScript: () -> Unit = {},
-    onPromoGenerateVoice: () -> Unit = {},
-    onPromoSaveVoiceWav: () -> Unit = {},
-    onPromoSelectSourceMode: (com.example.model.PromoSourceMode) -> Unit = {},
-    onPromoRecordingPicked: (Uri) -> Unit = {},
-    onPromoClearRecording: () -> Unit = {},
-    onPromoSelectSyncMode: (com.example.model.RecordingSyncMode) -> Unit = {},
-    onPromoScreenshotsPicked: (List<Uri>) -> Unit = {},
-    onPromoRemoveScreenshot: (Int) -> Unit = {},
-    onPromoMoveScreenshot: (Int, Int) -> Unit = { _, _ -> },
-    onPromoSelectTransition: (com.example.model.ClipTransitionEffect) -> Unit = {},
-    onPromoSelectAspectRatio: (VideoAspectRatioOption) -> Unit = {},
-    onPromoToggleCaptions: (Boolean) -> Unit = {},
-    onPromoRenderClip: () -> Unit = {},
-    onPromoSaveClip: () -> Unit = {},
-    onPromoTopicChange: (String) -> Unit = {},
-    onPromoGenerateScript: () -> Unit = {},
-    onPromoSelectThumbnailCandidate: (String) -> Unit = {},
-    onPromoThumbnailCaptionChange: (String) -> Unit = {},
-    onPromoHashtagsChange: (String) -> Unit = {},
-    onPromoRegenerateThumbnail: () -> Unit = {},
-    onPromoSaveThumbnail: () -> Unit = {}
+    onClearLogo: () -> Unit = {}
 ) {
     val videoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -320,10 +297,10 @@ fun StudioHomeScreen(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 val s = com.example.model.AppStrings.of(apiSettings.appLanguage)
-                // Compact 5-across tool tabs (Subtitle, Blur, Output, Mark, Promo & TTS)
+                // Compact 4-across tool tabs (Subtitle, Blur, Output, Mark)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     StudioToolTabPill(
                         title = s.tabSubtitle,
@@ -361,15 +338,6 @@ fun StudioHomeScreen(
                             .weight(1f)
                             .testTag("tile_watermark")
                     )
-                    StudioToolTabPill(
-                        title = s.tabPromo,
-                        icon = Icons.Rounded.MovieCreation,
-                        selected = uiState.activeToolTab == StudioToolTab.PROMO_CLIP,
-                        onClick = { onSelectTab(StudioToolTab.PROMO_CLIP) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("tile_promo_clip")
-                    )
                 }
 
                 AnimatedVisibility(visible = uiState.activeToolTab != null) {
@@ -399,33 +367,6 @@ fun StudioHomeScreen(
                                 onUpdate = onUpdateWatermark,
                                 onPickLogo = launchLogoPick,
                                 onClearLogo = onClearLogo
-                            )
-                            StudioToolTab.PROMO_CLIP -> PromoClipPanel(
-                                state = uiState.promoClipState,
-                                activeVoicePreset = apiSettings.naraVoicePreset,
-                                onScriptChange = onPromoScriptChange,
-                                onFillFreeScript = onPromoFillFreeScript,
-                                onGenerateVoice = onPromoGenerateVoice,
-                                onSaveVoiceWav = onPromoSaveVoiceWav,
-                                onSelectSourceMode = onPromoSelectSourceMode,
-                                onRecordingPicked = onPromoRecordingPicked,
-                                onClearRecording = onPromoClearRecording,
-                                onSelectSyncMode = onPromoSelectSyncMode,
-                                onScreenshotsPicked = onPromoScreenshotsPicked,
-                                onRemoveScreenshot = onPromoRemoveScreenshot,
-                                onMoveScreenshot = onPromoMoveScreenshot,
-                                onSelectTransition = onPromoSelectTransition,
-                                onSelectAspectRatio = onPromoSelectAspectRatio,
-                                onToggleCaptions = onPromoToggleCaptions,
-                                onRenderClipVideo = onPromoRenderClip,
-                                onSaveClipToGallery = onPromoSaveClip,
-                                onTopicChange = onPromoTopicChange,
-                                onGenerateScript = onPromoGenerateScript,
-                                onSelectThumbnailCandidate = onPromoSelectThumbnailCandidate,
-                                onThumbnailCaptionChange = onPromoThumbnailCaptionChange,
-                                onHashtagsChange = onPromoHashtagsChange,
-                                onRegenerateThumbnail = onPromoRegenerateThumbnail,
-                                onSaveThumbnail = onPromoSaveThumbnail
                             )
                             null -> Unit
                         }

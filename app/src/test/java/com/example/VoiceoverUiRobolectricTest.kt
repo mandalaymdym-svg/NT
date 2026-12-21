@@ -54,7 +54,7 @@ class VoiceoverUiRobolectricTest {
     fun `app tab enum has strictly five required Burmese navigation destinations`() {
         assertEquals(5, AppTab.entries.size)
         assertEquals(
-            listOf("ပင်မစာမျက်နှာ", "Studio", "လုပ်ဆောင်မှု", "Projects", "Settings"),
+            listOf("ပင်မစာမျက်နှာ", "Studio", "လုပ်ဆောင်မှု", "Projects", "Script"),
             AppTab.entries.map { it.label }
         )
     }
@@ -117,6 +117,7 @@ class VoiceoverUiRobolectricTest {
         composeTestRule.onNodeWithTag("tile_video_output").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("tile_watermark").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("tile_logo").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("tile_promo_clip").assertDoesNotExist()
         composeTestRule.onNodeWithText("Burmese Dialogue Segment").assertDoesNotExist()
         composeTestRule.onNodeWithTag("sticky_live_preview").assertIsDisplayed()
 
