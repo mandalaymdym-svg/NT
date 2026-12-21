@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.MovieCreation
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Settings
@@ -127,7 +128,19 @@ fun StudioHomeScreen(
     onResumeActiveJob: () -> Unit,
     onStartPipeline: () -> Unit,
     onLogoPicked: (Uri) -> Unit = {},
-    onClearLogo: () -> Unit = {}
+    onClearLogo: () -> Unit = {},
+    onPromoScriptChange: (String) -> Unit = {},
+    onPromoFillFreeScript: () -> Unit = {},
+    onPromoGenerateVoice: () -> Unit = {},
+    onPromoSaveVoiceWav: () -> Unit = {},
+    onPromoScreenshotsPicked: (List<Uri>) -> Unit = {},
+    onPromoRemoveScreenshot: (Int) -> Unit = {},
+    onPromoMoveScreenshot: (Int, Int) -> Unit = { _, _ -> },
+    onPromoSelectTransition: (com.example.model.ClipTransitionEffect) -> Unit = {},
+    onPromoSelectAspectRatio: (VideoAspectRatioOption) -> Unit = {},
+    onPromoToggleCaptions: (Boolean) -> Unit = {},
+    onPromoRenderClip: () -> Unit = {},
+    onPromoSaveClip: () -> Unit = {}
 ) {
     val videoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -296,10 +309,10 @@ fun StudioHomeScreen(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 val s = com.example.model.AppStrings.of(apiSettings.appLanguage)
-                // Comfortable 4-across tool tabs
+                // Compact 5-across tool tabs (Subtitle, Blur, Output, Mark, Promo & TTS)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     StudioToolTabPill(
                         title = s.tabSubtitle,
@@ -337,6 +350,15 @@ fun StudioHomeScreen(
                             .weight(1f)
                             .testTag("tile_watermark")
                     )
+                    StudioToolTabPill(
+                        title = s.tabPromo,
+                        icon = Icons.Rounded.MovieCreation,
+                        selected = uiState.activeToolTab == StudioToolTab.PROMO_CLIP,
+                        onClick = { onSelectTab(StudioToolTab.PROMO_CLIP) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("tile_promo_clip")
+                    )
                 }
 
                 AnimatedVisibility(visible = uiState.activeToolTab != null) {
@@ -366,6 +388,22 @@ fun StudioHomeScreen(
                                 onUpdate = onUpdateWatermark,
                                 onPickLogo = launchLogoPick,
                                 onClearLogo = onClearLogo
+                            )
+                            StudioToolTab.PROMO_CLIP -> PromoClipPanel(
+                                state = uiState.promoClipState,
+                                activeVoicePreset = apiSettings.naraVoicePreset,
+                                onScriptChange = onPromoScriptChange,
+                                onFillFreeScript = onPromoFillFreeScript,
+                                onGenerateVoice = onPromoGenerateVoice,
+                                onSaveVoiceWav = onPromoSaveVoiceWav,
+                                onScreenshotsPicked = onPromoScreenshotsPicked,
+                                onRemoveScreenshot = onPromoRemoveScreenshot,
+                                onMoveScreenshot = onPromoMoveScreenshot,
+                                onSelectTransition = onPromoSelectTransition,
+                                onSelectAspectRatio = onPromoSelectAspectRatio,
+                                onToggleCaptions = onPromoToggleCaptions,
+                                onRenderClipVideo = onPromoRenderClip,
+                                onSaveClipToGallery = onPromoSaveClip
                             )
                             null -> Unit
                         }

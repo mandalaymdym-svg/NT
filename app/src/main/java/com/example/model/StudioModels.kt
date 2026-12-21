@@ -250,8 +250,35 @@ enum class StudioToolTab(val title: String, val subtitle: String) {
     SUBTITLE("စာတန်းပုံစံ", "Font, အရောင်နှင့် နေရာ"),
     BLUR("စာတန်း Blur", "မူရင်းစာတန်း ဖုံးအုပ်ရန်"),
     VIDEO_OUTPUT("Video အပြင်အဆင်", "Aspect Ratio & 720p/1080p"),
-    WATERMARK("Watermark", "စာသားနှင့် တည်နေရာ")
+    WATERMARK("Watermark", "စာသားနှင့် တည်နေရာ"),
+    PROMO_CLIP("Promo & TTS", "Script အသံ + Clip Video")
 }
+
+enum class ClipTransitionEffect(val label: String, val shortLabel: String) {
+    CROSSFADE("ချောမွေ့မှိန်ပျောက်", "Fade"),
+    SLIDE_LEFT("ဘေးသို့လျှော", "Slide"),
+    ZOOM_PULSE("ချဲ့/ချုံ့ Zoom", "Zoom"),
+    FLASH_CUT("အလင်းဖျတ် Flash", "Flash")
+}
+
+data class PromoClipState(
+    val scriptText: String = "",
+    val voiceWavPath: String? = null,
+    val voiceDurationMs: Long = 0L,
+    val isGeneratingVoice: Boolean = false,
+    val voiceStatusText: String = "",
+    val screenshotPaths: List<String> = emptyList(),
+    val transitionEffect: ClipTransitionEffect = ClipTransitionEffect.CROSSFADE,
+    val aspectRatioOption: VideoAspectRatioOption = VideoAspectRatioOption.RATIO_9_16,
+    val burnScriptCaptions: Boolean = true,
+    val isRenderingClip: Boolean = false,
+    val clipRenderProgress: Float = 0f,
+    val clipRenderStatus: String = "",
+    val outputClipMp4Path: String? = null,
+    val outputClipDurationMs: Long = 0L,
+    val savedClipGalleryUri: String? = null,
+    val savedWavPathLabel: String? = null
+)
 
 data class VideoMeta(
     val uri: Uri,

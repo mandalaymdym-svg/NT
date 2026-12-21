@@ -1239,5 +1239,28 @@ class VoiceoverEngineUpgradeTest {
         val duckedZeroSample = (total - 2000 until total).first { kotlin.math.abs(voice[it]) < 50 }
         assertTrue("Expected ducked BGM (${mixed[duckedZeroSample]}) < un-ducked BGM (${mixed[sr / 4]})", mixed[duckedZeroSample] < mixed[sr / 4] - 500)
     }
+
+    @Test
+    fun `promo clip renderer splits Burmese script, aligns slides, and computes proportional captions`() {
+        val script = "Paid App တွေ မဝယ်နိုင်လို့ စိတ်ညစ်နေလား။ NT Recap ကို Free သုံးလို့ရပြီ!\nစမ်းသုံးကြည့်ပါ။"
+        val chunks = com.example.media.PromoClipRenderer.splitScriptForTts(script, maxCharsPerChunk = 80)
+        assertEquals(3, chunks.size)
+        assertTrue(chunks[0].contains("Paid App"))
+        assertTrue(chunks[2].contains("စမ်းသုံး"))
+
+        val schedule = com.example.media.PromoClipRenderer.computeSlideSchedule(slideCount = 4, totalDurationMs = 12_000L)
+        assertEquals(4, schedule.size)
+        assertEquals(0L, schedule.first().startMs)
+        assertEquals(12_000L, schedule.last().endMs)
+        assertEquals(3_000L, schedule[0].durationMs)
+
+        val captions = com.example.media.PromoClipRenderer.buildCaptionCues(chunks, totalDurationMs = 12_000L)
+        assertEquals(3, captions.size)
+        assertEquals(0L, captions.first().first.first)
+        assertEquals(12_000L, captions.last().first.second)
+
+        assertEquals(720 to 1280, com.example.media.PromoClipRenderer.resolveClipDimensions(VideoAspectRatioOption.RATIO_9_16))
+        assertEquals(1280 to 720, com.example.media.PromoClipRenderer.resolveClipDimensions(VideoAspectRatioOption.RATIO_16_9))
+    }
 }
 

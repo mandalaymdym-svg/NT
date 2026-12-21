@@ -91,6 +91,7 @@ data class StudioUiState(
     val isGeneratingThumbnail: Boolean = false,
     val isSavingThumbnail: Boolean = false,
     val savedThumbnailUri: String? = null,
+    val promoClipState: com.example.model.PromoClipState = com.example.model.PromoClipState(),
     val userNotice: String? = null
 )
 
@@ -1754,6 +1755,312 @@ class StudioViewModel(
                         userNotice = "Thumbnail Download မအောင်မြင်ပါ - ${err.message}"
                     )
                 }
+            }
+        }
+    }
+
+    // --- Promo Clip & Script-to-Burmese-Voiceover (Nara Mini v1) ---
+
+    fun updatePromoScript(text: String) {
+        _uiState.update { it.copy(promoClipState = it.promoClipState.copy(scriptText = text)) }
+    }
+
+    fun fillDefaultTikTokPromoScript() {
+        val sample = buildString {
+            appendLine("Paid App တွေ မဝယ်နိုင်လို့ Movie Recap မလုပ်ဖြစ်သေးဘူးလား?")
+            appendLine("NT Recap ကို Free ဖန်တီးပေးထားပါတယ်!")
+            appendLine("မြန်မာလို သဘာဝကျကျ ဘာသာပြန်ပေးမယ်၊ မြန်မာအသံ ထည့်ပေးမယ်၊ မူရင်း Dialogue ဖျောက်ပြီး BGM နဲ့ SFX တွေပါ ပြန်ထည့်ပေးတယ်။")
+            append("စမ်းသုံးချင်ရင် Comment မှာ Free လို့ ရေးခဲ့နော်!")
+        }
+        _uiState.update { it.copy(promoClipState = it.promoClipState.copy(scriptText = sample)) }
+    }
+
+    fun setPromoTransitionEffect(effect: com.example.model.ClipTransitionEffect) {
+        _uiState.update { it.copy(promoClipState = it.promoClipState.copy(transitionEffect = effect)) }
+    }
+
+    fun setPromoAspectRatio(option: VideoAspectRatioOption) {
+        _uiState.update { it.copy(promoClipState = it.promoClipState.copy(aspectRatioOption = option)) }
+    }
+
+    fun setPromoBurnCaptions(enabled: Boolean) {
+        _uiState.update { it.copy(promoClipState = it.promoClipState.copy(burnScriptCaptions = enabled)) }
+    }
+
+    fun addPromoScreenshots(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val dir = File(context.cacheDir, "promo_screenshots").apply { mkdirs() }
+            val copied = mutableListOf<String>()
+            for (uri in uris) {
+                runCatching {
+                    val out = File(dir, "shot_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.jpg")
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        out.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    if (out.exists() && out.length() > 100L) copied.add(out.absolutePath)
+                }
+            }
+            if (copied.isNotEmpty()) {
+                _uiState.update { state ->
+                    val merged = (state.promoClipState.screenshotPaths + copied).take(12)
+                    state.copy(
+                        promoClipState = state.promoClipState.copy(
+                            screenshotPaths = merged,
+                            outputClipMp4Path = null,
+                            savedClipGalleryUri = null,
+                            clipRenderStatus = "Screenshot ${merged.size} ပုံ အသင့်ဖြစ်ပါပြီ"
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun removePromoScreenshot(index: Int) {
+        _uiState.update { state ->
+            val current = state.promoClipState.screenshotPaths
+            if (index !in current.indices) return@update state
+            val removed = current[index]
+            runCatching { File(removed).delete() }
+            val updated = current.toMutableList().apply { removeAt(index) }
+            state.copy(
+                promoClipState = state.promoClipState.copy(
+                    screenshotPaths = updated,
+                    outputClipMp4Path = null,
+                    savedClipGalleryUri = null
+                )
+            )
+        }
+    }
+
+    fun movePromoScreenshot(fromIndex: Int, toIndex: Int) {
+        _uiState.update { state ->
+            val list = state.promoClipState.screenshotPaths.toMutableList()
+            if (fromIndex !in list.indices || toIndex !in list.indices || fromIndex == toIndex) return@update state
+            val item = list.removeAt(fromIndex)
+            list.add(toIndex, item)
+            state.copy(
+                promoClipState = state.promoClipState.copy(
+                    screenshotPaths = list,
+                    outputClipMp4Path = null,
+                    savedClipGalleryUri = null
+                )
+            )
+        }
+    }
+
+    fun generatePromoVoiceover() {
+        val script = _uiState.value.promoClipState.scriptText.trim()
+        if (script.isEmpty()) {
+            _uiState.update { it.copy(userNotice = "Script စာသား အရင် ရိုက်ထည့်ပေးပါ") }
+            return
+        }
+        if (_uiState.value.promoClipState.isGeneratingVoice) return
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    promoClipState = it.promoClipState.copy(
+                        isGeneratingVoice = true,
+                        voiceStatusText = "Nara Mini v1 ဖြင့် မြန်မာအသံ စတင်ထုတ်နေသည်...",
+                        savedWavPathLabel = null
+                    )
+                )
+            }
+            val settings = apiSettings.value
+            val creds = settingsRepo.resolveBackendCredentials(settings)
+            val result = runCatching {
+                val workDir = File(context.cacheDir, "promo_tts_${System.currentTimeMillis()}").apply { mkdirs() }
+                val chunks = com.example.media.PromoClipRenderer.splitScriptForTts(script, maxCharsPerChunk = 135)
+                if (chunks.isEmpty()) throw IllegalStateException("Script စာသား ဗလာဖြစ်နေပါသည်။")
+
+                val sampleRate = 44100
+                val pauseSamples = (sampleRate * 0.22).toInt()
+                val collectedPcm = mutableListOf<ShortArray>()
+                try {
+                    chunks.forEachIndexed { idx, line ->
+                        _uiState.update {
+                            it.copy(
+                                promoClipState = it.promoClipState.copy(
+                                    voiceStatusText = "အသံထုတ်နေသည် (${idx + 1}/${chunks.size})..."
+                                )
+                            )
+                        }
+                        val chunkFile = File(workDir, "chunk_$idx.wav")
+                        voiceoverRouter.synthesizeSegment(
+                            text = line,
+                            settings = settings,
+                            huggingFaceToken = creds.huggingFaceToken,
+                            baseUrlOverride = creds.naraBaseUrlOverride,
+                            outputAudioFile = chunkFile
+                        )
+                        val pcm = VideoProcessor.decodeWavFileToMonoPcm(chunkFile, targetSampleRate = sampleRate)
+                            ?: VideoProcessor.decodeAudioTrackToMonoPcm(null, null, chunkFile.absolutePath, sampleRate)
+                        if (pcm != null && pcm.isNotEmpty()) {
+                            collectedPcm.add(VideoProcessor.normalizeLoudness(pcm))
+                        }
+                    }
+                    if (collectedPcm.isEmpty()) throw IllegalStateException("အသံဖိုင် ထုတ်လုပ်၍ မရပါ။")
+
+                    val totalLen = collectedPcm.sumOf { it.size } + (collectedPcm.size - 1).coerceAtLeast(0) * pauseSamples
+                    val merged = ShortArray(totalLen)
+                    var cursor = 0
+                    collectedPcm.forEachIndexed { idx, part ->
+                        System.arraycopy(part, 0, merged, cursor, part.size)
+                        cursor += part.size
+                        if (idx < collectedPcm.lastIndex) cursor += pauseSamples
+                    }
+
+                    val outDir = File(context.cacheDir, "promo_outputs").apply { mkdirs() }
+                    val outWav = File(outDir, "NT_Promo_Voice_${System.currentTimeMillis()}.wav")
+                    VideoProcessor.writeMonoPcmToWav(outWav, merged, sampleRate = sampleRate)
+                    val durationMs = (merged.size.toLong() * 1000L) / sampleRate.toLong()
+                    outWav.absolutePath to durationMs
+                } finally {
+                    runCatching { workDir.deleteRecursively() }
+                }
+            }
+
+            result.onSuccess { (path, durationMs) ->
+                _uiState.update {
+                    it.copy(
+                        promoClipState = it.promoClipState.copy(
+                            isGeneratingVoice = false,
+                            voiceWavPath = path,
+                            voiceDurationMs = durationMs,
+                            voiceStatusText = "မြန်မာအသံ အဆင်သင့်ဖြစ်ပါပြီ (${settings.naraVoicePreset.displayName})",
+                            outputClipMp4Path = null,
+                            savedClipGalleryUri = null
+                        ),
+                        userNotice = "Promo မြန်မာအသံ ထုတ်လုပ်ပြီးပါပြီ"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        promoClipState = it.promoClipState.copy(
+                            isGeneratingVoice = false,
+                            voiceStatusText = "အသံထုတ်မှု မအောင်မြင်ပါ - ${err.message ?: "Error"}"
+                        ),
+                        userNotice = "အသံထုတ်မှု မအောင်မြင်ပါ"
+                    )
+                }
+            }
+        }
+    }
+
+    fun savePromoVoiceoverToDevice() {
+        val wavPath = _uiState.value.promoClipState.voiceWavPath ?: return
+        viewModelScope.launch {
+            runCatching {
+                com.example.media.PromoClipRenderer.saveAudioWavToDevice(
+                    context = context,
+                    wavFile = File(wavPath),
+                    displayName = "NT_Promo_Voice_${System.currentTimeMillis()}.wav"
+                )
+            }.onSuccess { label ->
+                _uiState.update {
+                    it.copy(
+                        promoClipState = it.promoClipState.copy(savedWavPathLabel = label),
+                        userNotice = "Music/NT Recap ထဲသို့ WAV သိမ်းပြီးပါပြီ"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { it.copy(userNotice = "WAV သိမ်းဆည်းမှု မအောင်မြင်ပါ - ${err.message}") }
+            }
+        }
+    }
+
+    fun renderPromoClipVideo() {
+        val promo = _uiState.value.promoClipState
+        if (promo.screenshotPaths.isEmpty()) {
+            _uiState.update { it.copy(userNotice = "Screenshot ပုံ အနည်းဆုံး ၁ ပုံ ရွေးချယ်ပေးပါ") }
+            return
+        }
+        if (promo.isRenderingClip) return
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    promoClipState = it.promoClipState.copy(
+                        isRenderingClip = true,
+                        clipRenderProgress = 0.04f,
+                        clipRenderStatus = "Clip Video စတင်ပြုလုပ်နေသည်...",
+                        outputClipMp4Path = null,
+                        savedClipGalleryUri = null
+                    )
+                )
+            }
+            val outDir = File(context.cacheDir, "promo_outputs").apply { mkdirs() }
+            val outMp4 = File(outDir, "NT_Promo_Clip_${System.currentTimeMillis()}.mp4")
+            val result = runCatching {
+                com.example.media.PromoClipRenderer.renderPromoClipMp4(
+                    context = context,
+                    screenshotPaths = promo.screenshotPaths,
+                    voiceWavPath = promo.voiceWavPath,
+                    scriptText = promo.scriptText,
+                    transitionEffect = promo.transitionEffect,
+                    aspectRatioOption = promo.aspectRatioOption,
+                    burnCaptions = promo.burnScriptCaptions,
+                    outMp4File = outMp4
+                ) { prog, msg ->
+                    _uiState.update {
+                        it.copy(
+                            promoClipState = it.promoClipState.copy(
+                                clipRenderProgress = prog.coerceIn(0f, 1f),
+                                clipRenderStatus = msg
+                            )
+                        )
+                    }
+                }
+            }
+            result.onSuccess { durationMs ->
+                _uiState.update {
+                    it.copy(
+                        promoClipState = it.promoClipState.copy(
+                            isRenderingClip = false,
+                            clipRenderProgress = 1f,
+                            clipRenderStatus = "Promo Clip MP4 ထုတ်လုပ်ပြီးပါပြီ (${formatMs(durationMs)})",
+                            outputClipMp4Path = outMp4.absolutePath,
+                            outputClipDurationMs = durationMs
+                        ),
+                        userNotice = "Promo Clip MP4 ထုတ်လုပ်ပြီးပါပြီ"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        promoClipState = it.promoClipState.copy(
+                            isRenderingClip = false,
+                            clipRenderProgress = 0f,
+                            clipRenderStatus = "MP4 ထုတ်လုပ်မှု မအောင်မြင်ပါ - ${err.message ?: "Error"}"
+                        ),
+                        userNotice = "MP4 ထုတ်လုပ်မှု မအောင်မြင်ပါ"
+                    )
+                }
+            }
+        }
+    }
+
+    fun savePromoClipToGallery() {
+        val mp4Path = _uiState.value.promoClipState.outputClipMp4Path ?: return
+        viewModelScope.launch {
+            runCatching {
+                VideoProcessor.saveVideoToGallery(
+                    context = context,
+                    mp4File = File(mp4Path),
+                    displayName = "NT_Promo_Clip_${System.currentTimeMillis()}.mp4"
+                )
+            }.onSuccess { uri ->
+                _uiState.update {
+                    it.copy(
+                        promoClipState = it.promoClipState.copy(savedClipGalleryUri = uri),
+                        userNotice = "Gallery (Movies/NT Recap) ထဲသို့ Promo MP4 သိမ်းပြီးပါပြီ"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { it.copy(userNotice = "MP4 သိမ်းဆည်းမှု မအောင်မြင်ပါ - ${err.message}") }
             }
         }
     }
