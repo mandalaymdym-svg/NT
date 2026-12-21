@@ -278,11 +278,17 @@ class SettingsRepository(
         prefs[key] = encrypted
     }
 
+    suspend fun saveOriginalAudioMix(audioMix: Float) {
+        context.studioDataStore.edit { prefs ->
+            prefs[keyOriginalAudioMix] = audioMix.coerceIn(0f, 1.0f)
+        }
+    }
+
     suspend fun saveBrandingDefaults(watermarkName: String, audioMix: Float? = null) {
         context.studioDataStore.edit { prefs ->
             prefs[keyWatermarkName] = watermarkName.ifBlank { APP_BRAND_NAME }
             if (audioMix != null) {
-                prefs[keyOriginalAudioMix] = audioMix.coerceIn(0f, 0.5f)
+                prefs[keyOriginalAudioMix] = audioMix.coerceIn(0f, 1.0f)
             }
         }
     }

@@ -239,8 +239,8 @@ data class StudioOverlayConfig(
     val subtitleConfig: SubtitleConfig = SubtitleConfig(),
     val blurConfig: BlurOverlayConfig = BlurOverlayConfig(),
     val watermarkConfig: WatermarkConfig = WatermarkConfig(),
-    // Part 2 & 3: Original movie audio is completely removed (0%) in the final audio & MP4 pipeline
-    val originalAudioMixLevel: Float = 0.0f,
+    // Dialogue-removed original BGM & SFX mix level (0% = voiceover only, 35% default = balanced BGM/SFX bed)
+    val originalAudioMixLevel: Float = 0.35f,
     val voiceVolumeLevel: Float = 1.0f,
     val aspectRatioOption: VideoAspectRatioOption = VideoAspectRatioOption.ORIGINAL,
     val qualityOption: VideoQualityOption = VideoQualityOption.FHD_1080P
@@ -292,7 +292,7 @@ enum class PipelineStepType(val label: String, val subtitle: String) {
     TRANSLATE("မြန်မာဘာသာ ပြောင်းလဲခြင်း", "Gemini / Groq ဖြင့် နေ့စဉ်သုံး မြန်မာ Unicode စကားပြော ပြောင်းနေသည်"),
     VOICEOVER("မြန်မာအသံ ထုတ်လုပ်ခြင်း", "Nara Mini v1 ($NARA_MINI_MODEL_ID) ဖြင့် မြန်မာအသံ ဖန်တီးနေသည်"),
     SYNC_TIMELINE("စာတန်းထိုး ပြင်ဆင်ခြင်း", "တကယ့် Audio Duration ဖြင့် Timeline နှင့် Timing တိုက်စစ်နေသည်"),
-    PREPARE_RENDER("ဗီဒီယို Render အတွက် ပြင်ဆင်ခြင်း", "မူရင်းအသံဖယ်ရှားပြီး AI Voiceover Audio Pipeline အဆင်သင့်ပြင်နေသည်")
+    PREPARE_RENDER("ဗီဒီယို Render အတွက် ပြင်ဆင်ခြင်း", "Dialogue ဖျောက်ပြီး BGM/SFX + မြန်မာအသံ Pipeline ပြင်ဆင်နေသည်")
 }
 
 enum class PipelineStepStatus {

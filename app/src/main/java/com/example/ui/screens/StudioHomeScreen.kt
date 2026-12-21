@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Subtitles
@@ -58,6 +59,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -89,12 +92,14 @@ import com.example.model.VideoQualityOption
 import com.example.model.WatermarkConfig
 import com.example.model.WatermarkFontWeight
 import com.example.ui.components.LivePreviewStage
+import com.example.ui.theme.BorderCyanHighlight
 import com.example.ui.theme.DarkBlueCard
 import com.example.ui.theme.DarkBlueSurface
 import com.example.ui.theme.DeepNavy
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ElectricBlueContainer
 import com.example.ui.theme.ErrorCrimson
+import com.example.ui.theme.MutedBlueText
 import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.NeonCyanContainer
 import com.example.ui.theme.OutlineCyanGlow
@@ -367,27 +372,106 @@ fun StudioHomeScreen(
                     }
                 }
 
-                // Slim Original Audio Status indicator
-                @Suppress("UNUSED_EXPRESSION")
-                onUpdateOriginalAudioMix
+                // Compact Dialogue-Removed BGM & SFX control row (always visible, 48dp accessible controls)
+                val bgMix = uiState.overlayConfig.originalAudioMixLevel.coerceIn(0f, 1f)
+                val bgEnabled = bgMix > 0.01f
+                val bgPercent = (bgMix * 100f).toInt()
                 Surface(
                     color = DarkBlueSurface,
                     shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, OutlineCyanSubtle),
+                    border = BorderStroke(
+                        1.dp,
+                        if (bgEnabled) BorderCyanHighlight else OutlineCyanSubtle
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            .padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.VolumeDown, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(16.dp))
-                        Text(
-                            text = s.originalAudioRemoved,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = SoftBlueText
+                        Icon(
+                            imageVector = if (bgEnabled) Icons.Rounded.MusicNote else Icons.AutoMirrored.Rounded.VolumeDown,
+                            contentDescription = null,
+                            tint = if (bgEnabled) NeonCyan else MutedBlueText,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = s.bgmSfxLabel,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = TextWhite,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Surface(
+                                    color = if (bgEnabled) NeonCyanContainer else DarkBlueCard,
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text(
+                                        text = if (bgEnabled) "$bgPercent%" else "Off",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (bgEnabled) NeonCyan else MutedBlueText,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = if (bgEnabled) s.bgmSfxHintOn else s.bgmSfxHintOff,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                color = SoftBlueText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (bgEnabled) {
+                            IconButton(
+                                onClick = {
+                                    val next = (bgMix - 0.10f).coerceAtLeast(0f)
+                                    onUpdateOriginalAudioMix(next)
+                                },
+                                modifier = Modifier.testTag("bgm_level_dec_btn")
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Remove,
+                                    contentDescription = "BGM Volume Down",
+                                    tint = TextWhite,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    val next = (bgMix + 0.10f).coerceAtMost(1.0f)
+                                    onUpdateOriginalAudioMix(next)
+                                },
+                                modifier = Modifier.testTag("bgm_level_inc_btn")
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Add,
+                                    contentDescription = "BGM Volume Up",
+                                    tint = NeonCyan,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = bgEnabled,
+                            onCheckedChange = { enabled ->
+                                onUpdateOriginalAudioMix(
+                                    if (enabled) com.example.audio.DialogueRemover.DEFAULT_BGM_MIX_LEVEL else 0f
+                                )
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = ElectricBlue
+                            ),
+                            modifier = Modifier.testTag("bgm_sfx_toggle")
                         )
                     }
                 }

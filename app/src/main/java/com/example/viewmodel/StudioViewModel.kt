@@ -136,6 +136,8 @@ class StudioViewModel(
         viewModelScope.launch {
             val savedWatermark = settingsRepo.savedWatermarkConfigFlow.first()
             val currentCfg = settingsRepo.apiSettingsFlow.first()
+            val savedAudioMix = (settingsRepo.savedAudioMixFlow.first()
+                ?: com.example.audio.DialogueRemover.DEFAULT_BGM_MIX_LEVEL).coerceIn(0f, 1.0f)
 
             _uiState.update { state ->
                 state.copy(
@@ -147,7 +149,7 @@ class StudioViewModel(
                             verticalPosition = currentCfg.subtitleVerticalPosition
                         ),
                         watermarkConfig = savedWatermark,
-                        originalAudioMixLevel = 0.0f,
+                        originalAudioMixLevel = savedAudioMix,
                         voiceVolumeLevel = currentCfg.voiceVolume,
                         aspectRatioOption = currentCfg.videoAspectRatio,
                         qualityOption = currentCfg.videoQuality
@@ -497,10 +499,13 @@ class StudioViewModel(
         }
     }
 
-    fun updateOriginalAudioMix(@Suppress("UNUSED_PARAMETER") level: Float) {
-        // Part 2 Section 10: Original video audio (BGM & ambient) is strictly 0% in the final audio pipeline.
+    fun updateOriginalAudioMix(level: Float) {
+        val clamped = level.coerceIn(0f, 1.0f)
         _uiState.update { state ->
-            state.copy(overlayConfig = state.overlayConfig.copy(originalAudioMixLevel = 0.0f))
+            state.copy(overlayConfig = state.overlayConfig.copy(originalAudioMixLevel = clamped))
+        }
+        viewModelScope.launch {
+            settingsRepo.saveOriginalAudioMix(clamped)
         }
     }
 
@@ -527,7 +532,7 @@ class StudioViewModel(
                             fontSizeSp = newSettings.subtitleSizeSp,
                             verticalPosition = newSettings.subtitleVerticalPosition
                         ),
-                        originalAudioMixLevel = 0.0f,
+                        originalAudioMixLevel = state.overlayConfig.originalAudioMixLevel,
                         voiceVolumeLevel = newSettings.voiceVolume,
                         aspectRatioOption = newSettings.videoAspectRatio,
                         qualityOption = newSettings.videoQuality
@@ -1081,7 +1086,8 @@ class StudioViewModel(
                     sourceVideoUri = meta.uri,
                     durationMs = meta.durationMs,
                     segments = voicedSegments,
-                    voiceVolumeLevel = settings.voiceVolume
+                    voiceVolumeLevel = settings.voiceVolume,
+                    originalBgMixLevel = overlaySnap.originalAudioMixLevel
                 )
                 val conflictCount = timelineResult.syncedSegments.count { it.hasTimingConflict }
                 val encodedTimelineJson = RecapJobRepository.encodeSegments(timelineResult.syncedSegments)
@@ -1097,10 +1103,15 @@ class StudioViewModel(
                 }
                 markStep(currentStep, PipelineStepStatus.COMPLETED, syncDetail)
 
-                // 7. ဗီဒီယို Render အတွက် ပြင်ဆင်ခြင်း (Part 2 Audio Pipeline Output: Pure AI Voiceover WAV, 0% Original Audio)
+                // 7. ဗီဒီယို Render အတွက် ပြင်ဆင်ခြင်း (Dialogue-removed BGM/SFX + Burmese AI Voiceover WAV)
                 currentStep = PipelineStepType.PREPARE_RENDER
-                markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "မူရင်းအသံဖယ်ရှားပြီး AI Voiceover Audio Track ပြင်ဆင်နေသည်...")
-                updateProgress(0.95f, "Part 3 Video Render အတွက် Audio နှင့် Timeline သိမ်းဆည်းနေသည်...")
+                val step7Msg = if (timelineResult.bgmPreserved) {
+                    "Dialogue ဖျောက်ထားသော BGM/SFX နှင့် မြန်မာအသံ track ပြင်ဆင်နေသည်..."
+                } else {
+                    "မူရင်းအသံဖယ်ရှားပြီး AI Voiceover Audio Track ပြင်ဆင်နေသည်..."
+                }
+                markStep(currentStep, PipelineStepStatus.IN_PROGRESS, step7Msg)
+                updateProgress(0.95f, "Video Render အတွက် Audio နှင့် Timeline သိမ်းဆည်းနေသည်...")
 
                 val masterVoiceoverWav = File(outDir, "NT_Recap_Voiceover_${jobId}.wav")
                 VideoProcessor.writeMonoPcmToWav(file = masterVoiceoverWav, samples = timelineResult.pcm, sampleRate = 44100)
@@ -1318,16 +1329,17 @@ class StudioViewModel(
                     }
                 }
 
-                // Decode pure AI Voiceover WAV (0% original audio) and confirm non-silent voiceover energy.
-                // If individual segment WAVs remain, re-apply latest voiceVolume setting cleanly.
+                // Rebuild audio with latest voice volume and dialogue-removed BGM/SFX mix level.
                 val latestVoiceVolume = apiSettings.value.voiceVolume
+                val latestBgMix = _uiState.value.overlayConfig.originalAudioMixLevel.coerceIn(0f, 1.0f)
                 val voicePcm = if (segments.all { seg -> !seg.voiceAudioPath.isNullOrBlank() && File(seg.voiceAudioPath).exists() }) {
                     VideoProcessor.buildSyncedTimelineAudio(
                         context = context,
                         sourceVideoUri = meta.uri,
                         durationMs = meta.durationMs,
                         segments = segments,
-                        voiceVolumeLevel = latestVoiceVolume
+                        voiceVolumeLevel = latestVoiceVolume,
+                        originalBgMixLevel = latestBgMix
                     ).pcm
                 } else {
                     VideoProcessor.decodeWavFileToMonoPcm(File(preparedWavPath), targetSampleRate = 44100)
@@ -1402,7 +1414,12 @@ class StudioViewModel(
                     val joined = listOf(skippedPart, speedPart).filter { it.isNotBlank() }.joinToString(" • ")
                     if (joined.isNotBlank()) " • $joined" else ""
                 } else ""
-                val validationMsg = "Validation Passed • ${verified.width}×${verified.height} ${verified.codecSummary} • ${overlaySnap.subtitleConfig.fontFamily.label} Subtitle • မူရင်းအသံ 0%$skipNote"
+                val audioSummary = if (latestBgMix > 0.01f) {
+                    "BGM/SFX ${(latestBgMix * 100).toInt()}% (Dialogue ဖျောက်ပြီး)"
+                } else {
+                    "မူရင်းအသံ 0%"
+                }
+                val validationMsg = "Validation Passed • ${verified.width}×${verified.height} ${verified.codecSummary} • ${overlaySnap.subtitleConfig.fontFamily.label} Subtitle • $audioSummary$skipNote"
                 val conflictCount = segments.count { it.hasTimingConflict }
 
                 // Safe temp file cleanup only AFTER successful MP4 validation

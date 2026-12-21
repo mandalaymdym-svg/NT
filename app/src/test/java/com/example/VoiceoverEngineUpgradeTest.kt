@@ -1159,5 +1159,85 @@ class VoiceoverEngineUpgradeTest {
         assertTrue(RecapApiClient.containsMyanmarScript("ဘယ်သွားမလို့လဲ?"))
         assertFalse(RecapApiClient.containsMyanmarScript("Don't leave me!"))
     }
+
+    @Test
+    fun `dialogue remover suppresses centered stereo voice while preserving stereo music and bass`() {
+        val sr = 44100
+        val total = sr // 1 second
+        val left = ShortArray(total)
+        val right = ShortArray(total)
+        // Centered 1000 Hz speech tone (identical L==R) + stereo-panned 300 Hz BGM (+L / -R)
+        for (i in 0 until total) {
+            val t = i.toDouble() / sr.toDouble()
+            val centerVoice = 0.45 * kotlin.math.sin(2.0 * kotlin.math.PI * 1000.0 * t)
+            val stereoBgm = 0.25 * kotlin.math.sin(2.0 * kotlin.math.PI * 300.0 * t)
+            left[i] = ((centerVoice + stereoBgm) * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+            right[i] = ((centerVoice - stereoBgm) * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        val stereoBuf = com.example.audio.DialogueRemover.DecodedAudioBuffer(left, right, sr)
+        assertTrue(com.example.audio.DialogueRemover.hasTrueStereoSeparation(stereoBuf))
+
+        // Full 1-second active dialogue window
+        val bgBed = com.example.audio.DialogueRemover.extractBackgroundBed(
+            audio = stereoBuf,
+            dialogueIntervalsMs = listOf(0L to 1000L)
+        )
+        assertEquals(total, bgBed.size)
+
+        // Compare correlation energy of 300 Hz (BGM) vs 1000 Hz (center voice) inside steady region
+        fun toneEnergy(samples: ShortArray, freqHz: Double): Double {
+            var re = 0.0
+            var im = 0.0
+            val start = sr / 5
+            val end = (sr * 4) / 5
+            for (i in start until end) {
+                val angle = 2.0 * kotlin.math.PI * freqHz * i / sr
+                val s = samples[i] / 32767.0
+                re += s * kotlin.math.cos(angle)
+                im += s * kotlin.math.sin(angle)
+            }
+            return kotlin.math.sqrt(re * re + im * im)
+        }
+        val bgmEnergy = toneEnergy(bgBed, 300.0)
+        val voiceEnergy = toneEnergy(bgBed, 1000.0)
+        assertTrue("Expected stereo BGM ($bgmEnergy) to strongly dominate cancelled center voice ($voiceEnergy)", bgmEnergy > voiceEnergy * 8.0)
+
+        // Also verify mono / dual-mono fallback suppresses vocal-band tone relative to bass
+        val dualLeft = ShortArray(total) { i ->
+            val t = i.toDouble() / sr.toDouble()
+            val bass = 0.35 * kotlin.math.sin(2.0 * kotlin.math.PI * 80.0 * t)
+            val voice = 0.35 * kotlin.math.sin(2.0 * kotlin.math.PI * 1200.0 * t)
+            ((bass + voice) * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        val dualBuf = com.example.audio.DialogueRemover.DecodedAudioBuffer(dualLeft, dualLeft.copyOf(), sr)
+        assertFalse(com.example.audio.DialogueRemover.hasTrueStereoSeparation(dualBuf))
+        val monoBg = com.example.audio.DialogueRemover.extractBackgroundBed(
+            audio = dualBuf,
+            dialogueIntervalsMs = listOf(0L to 1000L)
+        )
+        assertTrue(toneEnergy(monoBg, 80.0) > toneEnergy(monoBg, 1200.0) * 5.0)
+    }
+
+    @Test
+    fun `dialogue remover mixer respects zero mix level and ducks bgm under voiceover`() {
+        val sr = 44100
+        val total = sr / 2
+        val voice = IntArray(total) { i ->
+            if (i >= total / 2) (16000.0 * kotlin.math.sin(2.0 * kotlin.math.PI * 440.0 * i / sr)).toInt() else 0
+        }
+        val bg = ShortArray(total) { 10000 }
+
+        val pureVoice = com.example.audio.DialogueRemover.mixWithVoiceover(voice, bg, bgMixLevel = 0.0f, sampleRate = sr)
+        assertEquals(0, pureVoice[100].toInt())
+        val activePeak = (total / 2 until total).maxOf { kotlin.math.abs(pureVoice[it].toInt()) }
+        assertTrue("Expected audible voice peak ($activePeak)", activePeak > 10_000)
+
+        val mixed = com.example.audio.DialogueRemover.mixWithVoiceover(voice, bg, bgMixLevel = 0.35f, sampleRate = sr)
+        // First half has no voiceover, so audible BGM bed (~3500) should be present cleanly
+        assertTrue("Expected BGM bed ~3500, got ${mixed[sr / 4]}", mixed[sr / 4] in 3000..4000)
+        // Second half has active voiceover: when voice crosses zero after envelope settles, BGM is smoothly ducked below un-ducked level
+        val duckedZeroSample = (total - 2000 until total).first { kotlin.math.abs(voice[it]) < 50 }
+        assertTrue("Expected ducked BGM (${mixed[duckedZeroSample]}) < un-ducked BGM (${mixed[sr / 4]})", mixed[duckedZeroSample] < mixed[sr / 4] - 500)
+    }
 }
 

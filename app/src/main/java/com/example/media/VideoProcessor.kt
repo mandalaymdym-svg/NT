@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import com.example.audio.DialogueRemover
 import com.example.model.TranscriptSegment
 import com.example.model.VideoMeta
 import kotlinx.coroutines.Dispatchers
@@ -347,9 +348,186 @@ object VideoProcessor {
         }
     }
 
+    /**
+     * Decodes a media audio track preserving true stereo L/R channels whenever available
+     * so [DialogueRemover] can cancel centered character dialogue while keeping stereo BGM/SFX.
+     */
+    fun decodeAudioTrackToStereoOrMonoPcm(
+        context: Context?,
+        uri: Uri?,
+        filePath: String?,
+        targetSampleRate: Int
+    ): DialogueRemover.DecodedAudioBuffer? {
+        val extractor = MediaExtractor()
+        try {
+            when {
+                uri != null && context != null -> extractor.setDataSource(context, uri, null)
+                filePath != null -> extractor.setDataSource(filePath)
+                else -> return null
+            }
+
+            var audioTrackIndex = -1
+            var inputFormat: MediaFormat? = null
+            for (i in 0 until extractor.trackCount) {
+                val fmt = extractor.getTrackFormat(i)
+                val mime = fmt.getString(MediaFormat.KEY_MIME).orEmpty()
+                if (mime.startsWith("audio/")) {
+                    audioTrackIndex = i
+                    inputFormat = fmt
+                    break
+                }
+            }
+            if (audioTrackIndex < 0 || inputFormat == null) return null
+
+            extractor.selectTrack(audioTrackIndex)
+            val mime = inputFormat.getString(MediaFormat.KEY_MIME)!!
+            var srcSampleRate = inputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            var srcChannels = inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+
+            val codec = MediaCodec.createDecoderByType(mime)
+            codec.configure(inputFormat, null, null, 0)
+            codec.start()
+
+            val bufferInfo = MediaCodec.BufferInfo()
+            val leftStream = ByteArrayOutputStream(256 * 1024)
+            val rightStream = ByteArrayOutputStream(256 * 1024)
+            var sawStereo = srcChannels >= 2
+            var inputDone = false
+            var outputDone = false
+
+            try {
+                while (!outputDone) {
+                    if (!inputDone) {
+                        val inIdx = codec.dequeueInputBuffer(10_000)
+                        if (inIdx >= 0) {
+                            val inBuf = codec.getInputBuffer(inIdx)!!
+                            val sampleSize = extractor.readSampleData(inBuf, 0)
+                            if (sampleSize < 0) {
+                                codec.queueInputBuffer(
+                                    inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM
+                                )
+                                inputDone = true
+                            } else {
+                                val pts = extractor.sampleTime
+                                codec.queueInputBuffer(inIdx, 0, sampleSize, pts, 0)
+                                extractor.advance()
+                            }
+                        }
+                    }
+
+                    val outIdx = codec.dequeueOutputBuffer(bufferInfo, 10_000)
+                    when {
+                        outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            val outFmt = codec.outputFormat
+                            if (outFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                                srcSampleRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                            }
+                            if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                                srcChannels = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                                if (srcChannels >= 2) sawStereo = true
+                            }
+                        }
+                        outIdx >= 0 -> {
+                            val outBuf = codec.getOutputBuffer(outIdx)
+                            if (outBuf != null && bufferInfo.size > 0) {
+                                outBuf.position(bufferInfo.offset)
+                                outBuf.limit(bufferInfo.offset + bufferInfo.size)
+                                val bytes = ByteArray(bufferInfo.size)
+                                outBuf.get(bytes)
+                                val shorts = ShortArray(bytes.size / 2)
+                                ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+                                    .asShortBuffer().get(shorts)
+
+                                val ch = max(1, srcChannels)
+                                val frameCount = shorts.size / ch
+                                val lBuf = ByteArray(frameCount * 2)
+                                val rBuf = if (sawStereo) ByteArray(frameCount * 2) else null
+
+                                for (f in 0 until frameCount) {
+                                    val base = f * ch
+                                    val lVal: Int
+                                    val rVal: Int
+                                    when {
+                                        ch == 1 -> {
+                                            lVal = shorts[base].toInt()
+                                            rVal = lVal
+                                        }
+                                        ch == 2 -> {
+                                            lVal = shorts[base].toInt()
+                                            rVal = shorts[base + 1].toInt()
+                                        }
+                                        ch >= 6 -> {
+                                            // Standard 5.1 layout: FL(0), FR(1), FC(2-dialogue), LFE(3), SL(4), SR(5)
+                                            // Keep FL/FR/SL/SR/LFE cleanly and softly fold FC so dialogue stays centered
+                                            val fl = shorts[base].toDouble()
+                                            val fr = shorts[base + 1].toDouble()
+                                            val fc = shorts[base + 2].toDouble() * 0.12
+                                            val lfe = shorts[base + 3].toDouble() * 0.45
+                                            val sl = shorts[base + 4].toDouble() * 0.72
+                                            val sr = shorts[base + 5].toDouble() * 0.72
+                                            lVal = (fl + sl + lfe + fc).roundToInt()
+                                                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                                            rVal = (fr + sr + lfe + fc).roundToInt()
+                                                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                                        }
+                                        else -> {
+                                            lVal = shorts[base].toInt()
+                                            rVal = shorts[base + 1].toInt()
+                                        }
+                                    }
+                                    lBuf[f * 2] = (lVal and 0xFF).toByte()
+                                    lBuf[f * 2 + 1] = ((lVal shr 8) and 0xFF).toByte()
+                                    if (rBuf != null) {
+                                        rBuf[f * 2] = (rVal and 0xFF).toByte()
+                                        rBuf[f * 2 + 1] = ((rVal shr 8) and 0xFF).toByte()
+                                    }
+                                }
+                                leftStream.write(lBuf)
+                                if (rBuf != null) rightStream.write(rBuf)
+                            }
+                            codec.releaseOutputBuffer(outIdx, false)
+                            if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                                outputDone = true
+                            }
+                        }
+                    }
+                }
+            } finally {
+                runCatching { codec.stop() }
+                runCatching { codec.release() }
+            }
+
+            val leftRawBytes = leftStream.toByteArray()
+            if (leftRawBytes.isEmpty()) return null
+            val leftRaw = ShortArray(leftRawBytes.size / 2)
+            ByteBuffer.wrap(leftRawBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(leftRaw)
+            val leftResampled = resampleMonoPcm(leftRaw, srcSampleRate, targetSampleRate)
+
+            val rightResampled = if (sawStereo) {
+                val rightRawBytes = rightStream.toByteArray()
+                if (rightRawBytes.size == leftRawBytes.size) {
+                    val rightRaw = ShortArray(rightRawBytes.size / 2)
+                    ByteBuffer.wrap(rightRawBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(rightRaw)
+                    resampleMonoPcm(rightRaw, srcSampleRate, targetSampleRate)
+                } else null
+            } else null
+
+            return DialogueRemover.DecodedAudioBuffer(
+                left = leftResampled,
+                right = rightResampled,
+                sampleRate = targetSampleRate
+            )
+        } catch (_: Exception) {
+            return null
+        } finally {
+            runCatching { extractor.release() }
+        }
+    }
+
     data class TimelineAudioResult(
         val pcm: ShortArray,
-        val syncedSegments: List<TranscriptSegment>
+        val syncedSegments: List<TranscriptSegment>,
+        val bgmPreserved: Boolean = false
     )
 
     suspend fun buildSyncedTimelineAudio(
@@ -357,7 +535,8 @@ object VideoProcessor {
         sourceVideoUri: Uri,
         durationMs: Long,
         segments: List<TranscriptSegment>,
-        voiceVolumeLevel: Float = 1.0f
+        voiceVolumeLevel: Float = 1.0f,
+        originalBgMixLevel: Float = 0.0f
     ): TimelineAudioResult = withContext(Dispatchers.IO) {
         val sampleRate = 44100
         val decodedClips = segments.mapNotNull { seg ->
@@ -375,13 +554,37 @@ object VideoProcessor {
             seg to rawClip
         }
 
-        // Part 2 Section 10: Original video audio (BGM & ambient sound) is 100% removed.
-        // Only AI Voiceover audio is placed on the timeline.
+        // When originalBgMixLevel > 0%, extract BGM & SFX with character dialogue suppressed.
+        val clampedBgMix = originalBgMixLevel.coerceIn(0f, 1.0f)
+        val bgBed = if (clampedBgMix > 0.01f) {
+            runCatching {
+                val decodedOriginal = decodeAudioTrackToStereoOrMonoPcm(
+                    context = context,
+                    uri = sourceVideoUri,
+                    filePath = null,
+                    targetSampleRate = sampleRate
+                )
+                if (decodedOriginal != null && decodedOriginal.frameCount > 0) {
+                    val dialogueIntervals = segments.map { it.startMs to it.endMs }
+                    DialogueRemover.extractBackgroundBed(
+                        audio = decodedOriginal,
+                        dialogueIntervalsMs = dialogueIntervals
+                    )
+                } else {
+                    ShortArray(0)
+                }
+            }.getOrDefault(ShortArray(0))
+        } else {
+            ShortArray(0)
+        }
+
         assembleTimelineFromDecodedClips(
             durationMs = durationMs,
             clips = decodedClips,
             sampleRate = sampleRate,
-            voiceVolumeLevel = voiceVolumeLevel
+            voiceVolumeLevel = voiceVolumeLevel,
+            bgBed = bgBed,
+            bgMixLevel = clampedBgMix
         )
     }
 
@@ -440,7 +643,9 @@ object VideoProcessor {
         durationMs: Long,
         clips: List<Pair<TranscriptSegment, ShortArray>>,
         sampleRate: Int = 44100,
-        voiceVolumeLevel: Float = 1.0f
+        voiceVolumeLevel: Float = 1.0f,
+        bgBed: ShortArray = ShortArray(0),
+        bgMixLevel: Float = 0.0f
     ): TimelineAudioResult {
         val preparedClips = clips.mapNotNull { (seg, rawClip) ->
             val trimmed = trimSilence(rawClip, threshold = 48, keepMarginSamples = sampleRate / 40)
@@ -471,7 +676,6 @@ object VideoProcessor {
         val baseTotalSamples = max(sampleRate, ((durationMs * sampleRate) / 1000L).toInt())
         val totalSamples = max(baseTotalSamples, maxRequiredEndSample)
 
-        val timeline = ShortArray(totalSamples)
         val voiceTimeline = IntArray(totalSamples)
         val syncedSegments = mutableListOf<TranscriptSegment>()
 
@@ -525,20 +729,18 @@ object VideoProcessor {
             )
         }
 
-        // Pure AI Voiceover only — ZERO original movie audio / BGM / environmental sound
-        // Apply smooth soft-knee limiting so Burmese narration stays loud & punchy without clipping
-        for (i in 0 until totalSamples) {
-            val rawNorm = voiceTimeline[i] / 32767.0
-            val limited = softLimit(rawNorm)
-            timeline[i] = (limited * 32767.0)
-                .roundToInt()
-                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-                .toShort()
-        }
+        val hasBgBed = bgBed.isNotEmpty() && bgMixLevel > 0.01f
+        val finalTimeline = DialogueRemover.mixWithVoiceover(
+            voiceTimeline = voiceTimeline,
+            bgBed = bgBed,
+            bgMixLevel = if (hasBgBed) bgMixLevel else 0.0f,
+            sampleRate = sampleRate
+        )
 
         return TimelineAudioResult(
-            pcm = timeline,
-            syncedSegments = syncedSegments
+            pcm = finalTimeline,
+            syncedSegments = syncedSegments,
+            bgmPreserved = hasBgBed
         )
     }
 
