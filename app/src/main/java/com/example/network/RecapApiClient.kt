@@ -1019,6 +1019,112 @@ class RecapApiClient(
         Return valid JSON ONLY.
     """.trimIndent()
 
+    // -------------------------------------------------------------------------
+    // Viral TikTok Promo Script + Cover Caption + Hashtags Generator
+    // -------------------------------------------------------------------------
+    data class PromoScriptPack(
+        val script: String,
+        val thumbnailCaption: String,
+        val hashtags: List<String>
+    )
+
+    suspend fun generateViralPromoScriptWithGemini(
+        topic: String,
+        apiKey: String
+    ): PromoScriptPack = withContext(Dispatchers.IO) {
+        val raw = executeGeminiWithModelFallback(
+            apiKey = apiKey.trim(),
+            systemPrompt = PROMO_SCRIPT_SYSTEM_PROMPT,
+            userPrompt = buildPromoScriptPrompt(topic)
+        )
+        parsePromoScriptPackResponse(raw, topic)
+    }
+
+    suspend fun generateViralPromoScriptWithGroq(
+        topic: String,
+        apiKey: String
+    ): PromoScriptPack = withContext(Dispatchers.IO) {
+        val raw = executeGroqWithModelFallback(
+            apiKey = apiKey.trim(),
+            systemPrompt = PROMO_SCRIPT_SYSTEM_PROMPT,
+            userPrompt = buildPromoScriptPrompt(topic),
+            useJsonMode = true
+        )
+        parsePromoScriptPackResponse(raw, topic)
+    }
+
+    private fun buildPromoScriptPrompt(topic: String): String = """
+        User's promo topic & key points:
+        "${topic.trim()}"
+
+        Write a high-retention, viral-ready Myanmar TikTok voiceover promo package:
+        1. "script": 4 to 6 short, punchy, everyday spoken Myanmar Unicode sentences (~25-35 seconds when spoken aloud).
+           - Sentence 1 MUST be a scroll-stopping emotional or curiosity hook tailored to the topic.
+           - Middle sentences explain the relatable problem and exciting benefit/features clearly.
+           - Final sentence MUST be a strong TikTok Call-To-Action encouraging comments/follows/saves.
+           - STRICT: Use natural conversational spoken Burmese ONLY (NEVER formal literary words like သည်, ၏, ၍, ဖြစ်ပါသည်, ပြုလုပ်သည်။). NO timestamps, NO stage directions, NO brackets, NO emojis, NO markdown.
+        2. "caption": Short punchy everyday spoken Myanmar Unicode headline (4 to 10 words, NO hashtags, NO quotes) for the TOP-CENTER of the 9:16 TikTok cover thumbnail.
+        3. "hashtags": 8 to 10 TikTok hashtags genuinely relevant to this topic (MUST include "#Foryou" and "#fyp").
+
+        Return strictly valid JSON:
+        {
+          "script": "...",
+          "caption": "...",
+          "hashtags": ["#Foryou", "#fyp", "#MyanmarTikTok", "..."]
+        }
+    """.trimIndent()
+
+    internal fun parsePromoScriptPackResponse(raw: String, topic: String): PromoScriptPack {
+        val defaultTags = com.example.media.ThumbnailGenerator.normalizeHashtags(
+            listOf("#Foryou", "#fyp", "#MyanmarTikTok", "#NTRecap", "#ContentCreatorMyanmar", "#FreeAppMyanmar", "#VideoEditingMyanmar", "#TikTokMyanmar")
+        )
+        val defaultCaption = topic.trim().take(28).ifBlank { "ဒီနေ့ မသိသေးရင် နောင်တရမယ်!" }
+        val json = runCatching { JSONObject(extractJsonObjectText(raw)) }.getOrNull()
+        if (json == null) {
+            val cleanedPlain = sanitizeBurmeseOutput(raw)
+                .replace(Regex("```[a-zA-Z]*|```"), "")
+                .trim()
+            return PromoScriptPack(
+                script = cleanedPlain,
+                thumbnailCaption = defaultCaption,
+                hashtags = defaultTags
+            )
+        }
+        val script = sanitizeBurmeseOutput(json.optString("script", ""))
+            .replace(Regex("""\[[^\]]*]"""), "")
+            .replace("\"", "")
+            .trim()
+        val caption = sanitizeBurmeseOutput(json.optString("caption", ""))
+            .replace("\"", "")
+            .replace(Regex("""#\S+"""), "")
+            .trim()
+            .ifBlank { defaultCaption }
+        val tagsArr = json.optJSONArray("hashtags")
+        val rawTags = buildList {
+            if (tagsArr != null) {
+                for (i in 0 until tagsArr.length()) {
+                    val t = tagsArr.optString(i, "").trim()
+                    if (t.isNotBlank()) add(t)
+                }
+            }
+        }
+        val tags = com.example.media.ThumbnailGenerator.normalizeHashtags(
+            if (rawTags.isNotEmpty()) rawTags else defaultTags
+        )
+        return PromoScriptPack(
+            script = script,
+            thumbnailCaption = caption,
+            hashtags = tags
+        )
+    }
+
+    private val PROMO_SCRIPT_SYSTEM_PROMPT = """
+        You are a top viral Myanmar TikTok content strategist and copywriter.
+        Write natural, energetic, relatable everyday spoken Burmese Unicode voiceover scripts designed for high FYP retention, saves, shares, and comments.
+        Never use formal/literary Burmese words or stage directions.
+        Return strictly valid JSON ONLY.
+    """.trimIndent()
+
     private fun executeGeminiWithModelFallback(
         apiKey: String,
         systemPrompt: String,

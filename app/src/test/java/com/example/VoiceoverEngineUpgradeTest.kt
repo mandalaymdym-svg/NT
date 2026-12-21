@@ -1262,5 +1262,91 @@ class VoiceoverEngineUpgradeTest {
         assertEquals(720 to 1280, com.example.media.PromoClipRenderer.resolveClipDimensions(VideoAspectRatioOption.RATIO_9_16))
         assertEquals(1280 to 720, com.example.media.PromoClipRenderer.resolveClipDimensions(VideoAspectRatioOption.RATIO_16_9))
     }
+
+    @Test
+    fun `recording sync plan aligns screen recording duration accurately to Burmese voiceover`() {
+        val chunks = listOf("Line 1", "Line 2", "Line 3", "Line 4")
+
+        // 1. Slightly longer (38s video vs 30s voiceover) -> smooth speed-fit without dropping footage
+        val smoothPlan = com.example.media.PromoClipRenderer.buildRecordingSyncPlan(
+            videoDurationMs = 38_000L,
+            voiceDurationMs = 30_000L,
+            scriptChunks = chunks,
+            syncMode = com.example.model.RecordingSyncMode.AUTO_FIT
+        )
+        assertEquals(30_000L, smoothPlan.totalOutputDurationMs)
+        assertEquals(1, smoothPlan.ranges.size)
+        assertEquals(0L, smoothPlan.skippedDurationMs)
+        assertTrue(smoothPlan.playbackSpeedFactor in 1.25f..1.28f)
+        assertEquals(4, smoothPlan.remappedCues.size)
+
+        // 2. Much longer (90s video vs 30s voiceover) -> evenly-spaced highlight cuts from start to end
+        val cutPlan = com.example.media.PromoClipRenderer.buildRecordingSyncPlan(
+            videoDurationMs = 90_000L,
+            voiceDurationMs = 30_000L,
+            scriptChunks = chunks,
+            syncMode = com.example.model.RecordingSyncMode.AUTO_FIT
+        )
+        assertEquals(30_000L, cutPlan.totalOutputDurationMs)
+        assertEquals(4, cutPlan.ranges.size)
+        assertEquals(0L, cutPlan.ranges.first().sourceStartMs)
+        assertEquals(90_000L, cutPlan.ranges.last().sourceEndMs)
+        assertTrue(cutPlan.skippedDurationMs > 40_000L)
+
+        // 3. TRIM_END mode -> natural 1.0x speed, cuts cleanly at 30s
+        val trimPlan = com.example.media.PromoClipRenderer.buildRecordingSyncPlan(
+            videoDurationMs = 60_000L,
+            voiceDurationMs = 30_000L,
+            scriptChunks = chunks,
+            syncMode = com.example.model.RecordingSyncMode.TRIM_END
+        )
+        assertEquals(30_000L, trimPlan.totalOutputDurationMs)
+        assertEquals(1.0f, trimPlan.playbackSpeedFactor, 0.01f)
+        assertEquals(30_000L, trimPlan.skippedDurationMs)
+        assertEquals(30_000L, trimPlan.ranges.first().sourceEndMs)
+
+        // 4. Shorter video (20s video vs 30s voiceover) -> gentle slow-down bounded >= 0.85x
+        val shortPlan = com.example.media.PromoClipRenderer.buildRecordingSyncPlan(
+            videoDurationMs = 20_000L,
+            voiceDurationMs = 30_000L,
+            scriptChunks = chunks,
+            syncMode = com.example.model.RecordingSyncMode.AUTO_FIT
+        )
+        assertEquals(30_000L, shortPlan.totalOutputDurationMs)
+        assertTrue(shortPlan.playbackSpeedFactor in 0.84f..0.86f)
+    }
+
+    @Test
+    fun `promo script pack parser handles json markdown fences plain fallback and normalizes hashtags`() {
+        val apiClient = RecapApiClient()
+
+        val validJson = """
+            ```json
+            {
+              "script": "[hook] Paid App တွေ မဝယ်နိုင်လို့ စိတ်ညစ်နေလား။ ဒီနေ့တော့ အလကား သုံးလို့ရပြီ။",
+              "caption": "Free သုံးနိုင်တဲ့ Recap App #test",
+              "hashtags": ["MyanmarTikTok", "NTRecap", "AIApp"]
+            }
+            ```
+        """.trimIndent()
+        val parsed = apiClient.parsePromoScriptPackResponse(validJson, "Free Recap App")
+        assertFalse(parsed.script.contains("[hook]"))
+        assertTrue(parsed.script.contains("Paid App"))
+        assertFalse(parsed.thumbnailCaption.contains("#test"))
+        assertTrue(parsed.thumbnailCaption.contains("Free"))
+        assertTrue(parsed.hashtags.any { it.equals("#Foryou", ignoreCase = true) })
+        assertTrue(parsed.hashtags.any { it.equals("#fyp", ignoreCase = true) })
+        assertTrue(parsed.hashtags.any { it.equals("#MyanmarTikTok", ignoreCase = true) })
+
+        val plainFallback = apiClient.parsePromoScriptPackResponse(
+            "```text\nTikTok မှာ View တက်ဖို့ အခုပဲ စမ်းသုံးကြည့်ပါ။\n```",
+            "TikTok Growth Tips"
+        )
+        assertFalse(plainFallback.script.contains("```"))
+        assertTrue(plainFallback.script.contains("TikTok"))
+        assertEquals("TikTok Growth Tips", plainFallback.thumbnailCaption)
+        assertTrue(plainFallback.hashtags.any { it.equals("#Foryou", ignoreCase = true) })
+        assertTrue(plainFallback.hashtags.any { it.equals("#fyp", ignoreCase = true) })
+    }
 }
 

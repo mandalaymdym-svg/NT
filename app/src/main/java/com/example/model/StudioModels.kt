@@ -261,7 +261,23 @@ enum class ClipTransitionEffect(val label: String, val shortLabel: String) {
     FLASH_CUT("အလင်းဖျတ် Flash", "Flash")
 }
 
+enum class PromoSourceMode(val shortLabel: String) {
+    RECORDING_VIDEO("Video"),
+    SCREENSHOTS("Photos")
+}
+
+enum class RecordingSyncMode(val label: String, val shortLabel: String) {
+    AUTO_FIT("အချိန်ကိုက် အလိုအလျောက်ခုတ်/ညှိ", "Auto-Sync"),
+    TRIM_END("ပုံမှန်မြန်နှုန်း • အဆုံးဖြတ်", "Trim End")
+}
+
 data class PromoClipState(
+    val sourceMode: PromoSourceMode = PromoSourceMode.RECORDING_VIDEO,
+    val recordingVideoMeta: VideoMeta? = null,
+    val recordingSyncMode: RecordingSyncMode = RecordingSyncMode.AUTO_FIT,
+    val topicPrompt: String = "",
+    val isGeneratingScript: Boolean = false,
+    val scriptStatusText: String = "",
     val scriptText: String = "",
     val voiceWavPath: String? = null,
     val voiceDurationMs: Long = 0L,
@@ -277,7 +293,14 @@ data class PromoClipState(
     val outputClipMp4Path: String? = null,
     val outputClipDurationMs: Long = 0L,
     val savedClipGalleryUri: String? = null,
-    val savedWavPathLabel: String? = null
+    val savedWavPathLabel: String? = null,
+    val thumbnailCaption: String = "",
+    val hashtagsText: String = "",
+    val thumbnailCandidatePaths: List<String> = emptyList(),
+    val thumbnailRawFramePath: String = "",
+    val isGeneratingThumbnail: Boolean = false,
+    val isSavingThumbnail: Boolean = false,
+    val savedThumbnailUri: String? = null
 )
 
 data class VideoMeta(

@@ -112,6 +112,7 @@ object GlVideoRenderer {
         qualityOption: VideoQualityOption,
         outMp4File: File,
         compactedPlan: CompactedTimelinePlan? = null,
+        preCompactedAudio: Boolean = false,
         onStageProgress: (RenderStage, Float, String) -> Unit
     ) = withContext(Dispatchers.IO) {
         val cacheDir = outMp4File.parentFile ?: context.cacheDir
@@ -120,8 +121,12 @@ object GlVideoRenderer {
         val (outW, outH) = resolveOutputDimensions(videoMeta, aspectRatioOption, qualityOption)
 
         val plan = compactedPlan ?: DialogueTimelineCompactor.buildSnappyPlan(videoMeta.durationMs, subtitleCues)
-        val activeCues = if (plan.isCompacted) plan.remappedCues else subtitleCues
-        val compactedPcm = DialogueTimelineCompactor.compactPcm(timelinePcm, AUDIO_SAMPLE_RATE, plan)
+        val activeCues = if (preCompactedAudio || !plan.isCompacted) subtitleCues else plan.remappedCues
+        val compactedPcm = if (preCompactedAudio) {
+            timelinePcm
+        } else {
+            DialogueTimelineCompactor.compactPcm(timelinePcm, AUDIO_SAMPLE_RATE, plan)
+        }
 
         val audioDurationMs = (compactedPcm.size.toLong() * 1000L) / AUDIO_SAMPLE_RATE.toLong()
         val maxCueEndMs = activeCues.maxOfOrNull { it.endTimeMs } ?: 0L

@@ -1761,8 +1761,101 @@ class StudioViewModel(
 
     // --- Promo Clip & Script-to-Burmese-Voiceover (Nara Mini v1) ---
 
+    fun updatePromoTopic(text: String) {
+        _uiState.update { it.copy(promoClipState = it.promoClipState.copy(topicPrompt = text)) }
+    }
+
     fun updatePromoScript(text: String) {
-        _uiState.update { it.copy(promoClipState = it.promoClipState.copy(scriptText = text)) }
+        _uiState.update {
+            it.copy(
+                promoClipState = it.promoClipState.copy(
+                    scriptText = text,
+                    voiceWavPath = null,
+                    voiceDurationMs = 0L
+                )
+            )
+        }
+    }
+
+    fun generateAiPromoScript() {
+        val topic = _uiState.value.promoClipState.topicPrompt.trim()
+            .ifBlank { _uiState.value.promoClipState.scriptText.trim() }
+        if (topic.isEmpty()) {
+            _uiState.update { it.copy(userNotice = "AI Script ရေးပေးရန် အကြောင်းအရာအချို့ အရင် ရိုက်ထည့်ပေးပါ") }
+            return
+        }
+        if (_uiState.value.promoClipState.isGeneratingScript) return
+
+        val settings = apiSettings.value
+        val creds = settingsRepo.resolveBackendCredentials(settings)
+        if (creds.geminiKey.isBlank() && creds.groqPrimaryKey.isBlank()) {
+            _uiState.update { it.copy(userNotice = "Settings ထဲတွင် ကိုယ်ပိုင် Gemini သို့မဟုတ် Groq API Key အရင်ထည့်ပေးပါ") }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    promoClipState = it.promoClipState.copy(
+                        isGeneratingScript = true,
+                        scriptStatusText = "AI မှ TikTok Trend Script ရေးသားနေသည်..."
+                    )
+                )
+            }
+            val result = runCatching {
+                var pack: RecapApiClient.PromoScriptPack? = null
+                var lastErr: Exception? = null
+                val tryGeminiFirst = settings.llmEngine == com.example.model.LlmEngine.GEMINI_FREE && creds.geminiKey.isNotBlank()
+                if (tryGeminiFirst) {
+                    try {
+                        pack = apiClient.generateViralPromoScriptWithGemini(topic, creds.geminiKey)
+                    } catch (e: Exception) {
+                        lastErr = e
+                    }
+                    if (pack == null && creds.groqPrimaryKey.isNotBlank()) {
+                        pack = apiClient.generateViralPromoScriptWithGroq(topic, creds.groqPrimaryKey)
+                    }
+                } else {
+                    if (creds.groqPrimaryKey.isNotBlank()) {
+                        try {
+                            pack = apiClient.generateViralPromoScriptWithGroq(topic, creds.groqPrimaryKey)
+                        } catch (e: Exception) {
+                            lastErr = e
+                        }
+                    }
+                    if (pack == null && creds.geminiKey.isNotBlank()) {
+                        pack = apiClient.generateViralPromoScriptWithGemini(topic, creds.geminiKey)
+                    }
+                }
+                pack ?: throw (lastErr ?: IllegalStateException("AI Script ရေးသား၍ မရပါ။"))
+            }
+            result.onSuccess { pack ->
+                _uiState.update {
+                    it.copy(
+                        promoClipState = it.promoClipState.copy(
+                            isGeneratingScript = false,
+                            scriptText = pack.script,
+                            thumbnailCaption = pack.thumbnailCaption,
+                            hashtagsText = pack.hashtags.joinToString(" "),
+                            voiceWavPath = null,
+                            voiceDurationMs = 0L,
+                            scriptStatusText = "TikTok Trend Script အဆင်သင့်ဖြစ်ပါပြီ (စိတ်ကြိုက်ပြင်နိုင်)"
+                        ),
+                        userNotice = "AI TikTok Script ရေးသားပြီးပါပြီ"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        promoClipState = it.promoClipState.copy(
+                            isGeneratingScript = false,
+                            scriptStatusText = "AI Script မအောင်မြင်ပါ - ${err.message ?: "Error"}"
+                        ),
+                        userNotice = "AI Script မအောင်မြင်ပါ"
+                    )
+                }
+            }
+        }
     }
 
     fun fillDefaultTikTokPromoScript() {
@@ -1772,7 +1865,18 @@ class StudioViewModel(
             appendLine("မြန်မာလို သဘာဝကျကျ ဘာသာပြန်ပေးမယ်၊ မြန်မာအသံ ထည့်ပေးမယ်၊ မူရင်း Dialogue ဖျောက်ပြီး BGM နဲ့ SFX တွေပါ ပြန်ထည့်ပေးတယ်။")
             append("စမ်းသုံးချင်ရင် Comment မှာ Free လို့ ရေးခဲ့နော်!")
         }
-        _uiState.update { it.copy(promoClipState = it.promoClipState.copy(scriptText = sample)) }
+        _uiState.update {
+            it.copy(
+                promoClipState = it.promoClipState.copy(
+                    topicPrompt = "Paid App မဝယ်နိုင်သူများအတွက် NT Recap ကို Free သုံးနိုင်ကြောင်း ကြော်ညာ",
+                    scriptText = sample,
+                    thumbnailCaption = "Paid App မလိုဘဲ Free သုံးလို့ရပြီ!",
+                    hashtagsText = "#Foryou #fyp #NTRecap #FreeAppMyanmar #MovieRecapMyanmar #MyanmarTikTok #ContentCreatorMyanmar",
+                    voiceWavPath = null,
+                    voiceDurationMs = 0L
+                )
+            )
+        }
     }
 
     fun setPromoTransitionEffect(effect: com.example.model.ClipTransitionEffect) {
@@ -1972,13 +2076,250 @@ class StudioViewModel(
         }
     }
 
+    fun setPromoSourceMode(mode: com.example.model.PromoSourceMode) {
+        _uiState.update {
+            it.copy(
+                promoClipState = it.promoClipState.copy(
+                    sourceMode = mode,
+                    outputClipMp4Path = null,
+                    savedClipGalleryUri = null
+                )
+            )
+        }
+    }
+
+    fun setPromoSyncMode(mode: com.example.model.RecordingSyncMode) {
+        _uiState.update {
+            it.copy(
+                promoClipState = it.promoClipState.copy(
+                    recordingSyncMode = mode,
+                    outputClipMp4Path = null,
+                    savedClipGalleryUri = null
+                )
+            )
+        }
+    }
+
+    fun onPromoRecordingPicked(uri: Uri) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                VideoProcessor.inspectVideo(context, uri)
+            }.onSuccess { meta ->
+                _uiState.update { state ->
+                    state.copy(
+                        promoClipState = state.promoClipState.copy(
+                            sourceMode = com.example.model.PromoSourceMode.RECORDING_VIDEO,
+                            recordingVideoMeta = meta,
+                            outputClipMp4Path = null,
+                            savedClipGalleryUri = null,
+                            clipRenderStatus = "Recording Video အဆင်သင့်ဖြစ်ပါပြီ (${formatMs(meta.durationMs)} • ${meta.effectiveWidth}×${meta.effectiveHeight})"
+                        )
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(userNotice = "Recording Video ဖတ်၍ မရပါ - ${err.message}")
+                }
+            }
+        }
+    }
+
+    fun clearPromoRecording() {
+        _uiState.update {
+            it.copy(
+                promoClipState = it.promoClipState.copy(
+                    recordingVideoMeta = null,
+                    outputClipMp4Path = null,
+                    savedClipGalleryUri = null,
+                    clipRenderStatus = ""
+                )
+            )
+        }
+    }
+
+    private suspend fun synthesizePromoVoiceInternal(script: String): Pair<String, Long> {
+        val settings = apiSettings.value
+        val creds = settingsRepo.resolveBackendCredentials(settings)
+        val workDir = File(context.cacheDir, "promo_tts_${System.currentTimeMillis()}").apply { mkdirs() }
+        val chunks = com.example.media.PromoClipRenderer.splitScriptForTts(script, maxCharsPerChunk = 135)
+        if (chunks.isEmpty()) throw IllegalStateException("Script စာသား ဗလာဖြစ်နေပါသည်။")
+        val sampleRate = 44100
+        val pauseSamples = (sampleRate * 0.22).toInt()
+        val collectedPcm = mutableListOf<ShortArray>()
+        try {
+            chunks.forEachIndexed { idx, line ->
+                _uiState.update {
+                    it.copy(
+                        promoClipState = it.promoClipState.copy(
+                            voiceStatusText = "အသံထုတ်နေသည် (${idx + 1}/${chunks.size})..."
+                        )
+                    )
+                }
+                val chunkFile = File(workDir, "chunk_$idx.wav")
+                voiceoverRouter.synthesizeSegment(
+                    text = line,
+                    settings = settings,
+                    huggingFaceToken = creds.huggingFaceToken,
+                    baseUrlOverride = creds.naraBaseUrlOverride,
+                    outputAudioFile = chunkFile
+                )
+                val pcm = VideoProcessor.decodeWavFileToMonoPcm(chunkFile, targetSampleRate = sampleRate)
+                    ?: VideoProcessor.decodeAudioTrackToMonoPcm(null, null, chunkFile.absolutePath, sampleRate)
+                if (pcm != null && pcm.isNotEmpty()) {
+                    collectedPcm.add(VideoProcessor.normalizeLoudness(pcm))
+                }
+            }
+            if (collectedPcm.isEmpty()) throw IllegalStateException("အသံဖိုင် ထုတ်လုပ်၍ မရပါ။")
+            val totalLen = collectedPcm.sumOf { it.size } + (collectedPcm.size - 1).coerceAtLeast(0) * pauseSamples
+            val merged = ShortArray(totalLen)
+            var cursor = 0
+            collectedPcm.forEachIndexed { idx, part ->
+                System.arraycopy(part, 0, merged, cursor, part.size)
+                cursor += part.size
+                if (idx < collectedPcm.lastIndex) cursor += pauseSamples
+            }
+            val outDir = File(context.cacheDir, "promo_outputs").apply { mkdirs() }
+            val outWav = File(outDir, "NT_Promo_Voice_${System.currentTimeMillis()}.wav")
+            VideoProcessor.writeMonoPcmToWav(outWav, merged, sampleRate = sampleRate)
+            val durationMs = (merged.size.toLong() * 1000L) / sampleRate.toLong()
+            return outWav.absolutePath to durationMs
+        } finally {
+            runCatching { workDir.deleteRecursively() }
+        }
+    }
+
     fun renderPromoClipVideo() {
         val promo = _uiState.value.promoClipState
+        if (promo.isRenderingClip) return
+
+        if (promo.sourceMode == com.example.model.PromoSourceMode.RECORDING_VIDEO) {
+            val recMeta = promo.recordingVideoMeta
+            if (recMeta == null) {
+                _uiState.update { it.copy(userNotice = "Screen Recording Video အရင် Upload တင်ပေးပါ") }
+                return
+            }
+            viewModelScope.launch {
+                _uiState.update {
+                    it.copy(
+                        promoClipState = it.promoClipState.copy(
+                            isRenderingClip = true,
+                            clipRenderProgress = 0.04f,
+                            clipRenderStatus = "မြန်မာအသံနှင့် Recording Video အချိန်ကိုက် ပြင်ဆင်နေသည်...",
+                            outputClipMp4Path = null,
+                            savedClipGalleryUri = null,
+                            thumbnailCandidatePaths = emptyList(),
+                            thumbnailRawFramePath = "",
+                            savedThumbnailUri = null
+                        )
+                    )
+                }
+                val outDir = File(context.cacheDir, "promo_outputs").apply { mkdirs() }
+                val outMp4 = File(outDir, "NT_Promo_Synced_${System.currentTimeMillis()}.mp4")
+                val overlaySnap = _uiState.value.overlayConfig
+                val result = runCatching {
+                    // Auto-synthesize Burmese voiceover if script exists & WAV not yet ready
+                    var activeWavPath = promo.voiceWavPath?.takeIf { File(it).exists() }
+                    if (activeWavPath == null && promo.scriptText.isNotBlank()) {
+                        _uiState.update {
+                            it.copy(promoClipState = it.promoClipState.copy(clipRenderStatus = "Nara Mini v1 မြန်မာအသံ အလိုအလျောက် ထုတ်နေသည်..."))
+                        }
+                        val (genPath, genDur) = synthesizePromoVoiceInternal(promo.scriptText)
+                        activeWavPath = genPath
+                        _uiState.update {
+                            it.copy(
+                                promoClipState = it.promoClipState.copy(
+                                    voiceWavPath = genPath,
+                                    voiceDurationMs = genDur,
+                                    voiceStatusText = "မြန်မာအသံ အဆင်သင့်ဖြစ်ပါပြီ"
+                                )
+                            )
+                        }
+                    }
+
+                    val sampleRate = 44100
+                    val voicePcm = activeWavPath
+                        ?.let { VideoProcessor.decodeWavFileToMonoPcm(File(it), targetSampleRate = sampleRate) }
+                    val voiceDurationMs = if (voicePcm != null && voicePcm.isNotEmpty()) {
+                        (voicePcm.size.toLong() * 1000L) / sampleRate.toLong()
+                    } else 0L
+
+                    val chunks = com.example.media.PromoClipRenderer.splitScriptForTts(promo.scriptText, 72)
+                    val syncPlan = com.example.media.PromoClipRenderer.buildRecordingSyncPlan(
+                        videoDurationMs = recMeta.durationMs,
+                        voiceDurationMs = voiceDurationMs,
+                        scriptChunks = chunks,
+                        syncMode = promo.recordingSyncMode
+                    )
+                    val finalPcm = if (voicePcm != null && voicePcm.isNotEmpty()) {
+                        voicePcm
+                    } else {
+                        val silenceLen = ((syncPlan.totalOutputDurationMs * sampleRate) / 1000L).toInt().coerceAtLeast(sampleRate)
+                        ShortArray(silenceLen)
+                    }
+                    val cues = if (promo.burnScriptCaptions) syncPlan.remappedCues else emptyList()
+                    val syncSummary = com.example.media.PromoClipRenderer.describeRecordingSyncPlan(syncPlan, recMeta.durationMs)
+
+                    GlVideoRenderer.renderFullLengthRecapMp4(
+                        context = context,
+                        videoMeta = recMeta,
+                        subtitleCues = cues,
+                        timelinePcm = finalPcm,
+                        subtitleConfig = overlaySnap.subtitleConfig.copy(
+                            enabled = promo.burnScriptCaptions && cues.isNotEmpty()
+                        ),
+                        blurConfig = overlaySnap.blurConfig.copy(enabled = false),
+                        watermarkConfig = overlaySnap.watermarkConfig,
+                        aspectRatioOption = promo.aspectRatioOption,
+                        qualityOption = VideoQualityOption.HD_720P,
+                        outMp4File = outMp4,
+                        compactedPlan = syncPlan,
+                        preCompactedAudio = true
+                    ) { _, prog, msg ->
+                        _uiState.update {
+                            it.copy(
+                                promoClipState = it.promoClipState.copy(
+                                    clipRenderProgress = prog.coerceIn(0f, 0.99f),
+                                    clipRenderStatus = "$syncSummary • $msg"
+                                )
+                            )
+                        }
+                    }
+                    syncPlan.totalOutputDurationMs to syncSummary
+                }
+                result.onSuccess { (durationMs, summary) ->
+                    _uiState.update {
+                        it.copy(
+                            promoClipState = it.promoClipState.copy(
+                                isRenderingClip = false,
+                                clipRenderProgress = 1f,
+                                clipRenderStatus = "အချိန်ကိုက် Promo MP4 ပြီးပါပြီ ($summary)",
+                                outputClipMp4Path = outMp4.absolutePath,
+                                outputClipDurationMs = durationMs
+                            ),
+                            userNotice = "အချိန်ကိုက် Promo Video ထုတ်လုပ်ပြီးပါပြီ"
+                        )
+                    }
+                    generatePromoThumbnailAndHashtags(outMp4.absolutePath, durationMs)
+                }.onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            promoClipState = it.promoClipState.copy(
+                                isRenderingClip = false,
+                                clipRenderProgress = 0f,
+                                clipRenderStatus = "MP4 ထုတ်လုပ်မှု မအောင်မြင်ပါ - ${err.message ?: "Error"}"
+                            ),
+                            userNotice = "MP4 ထုတ်လုပ်မှု မအောင်မြင်ပါ"
+                        )
+                    }
+                }
+            }
+            return
+        }
+
         if (promo.screenshotPaths.isEmpty()) {
             _uiState.update { it.copy(userNotice = "Screenshot ပုံ အနည်းဆုံး ၁ ပုံ ရွေးချယ်ပေးပါ") }
             return
         }
-        if (promo.isRenderingClip) return
 
         viewModelScope.launch {
             _uiState.update {
@@ -1988,17 +2329,38 @@ class StudioViewModel(
                         clipRenderProgress = 0.04f,
                         clipRenderStatus = "Clip Video စတင်ပြုလုပ်နေသည်...",
                         outputClipMp4Path = null,
-                        savedClipGalleryUri = null
+                        savedClipGalleryUri = null,
+                        thumbnailCandidatePaths = emptyList(),
+                        thumbnailRawFramePath = "",
+                        savedThumbnailUri = null
                     )
                 )
             }
             val outDir = File(context.cacheDir, "promo_outputs").apply { mkdirs() }
             val outMp4 = File(outDir, "NT_Promo_Clip_${System.currentTimeMillis()}.mp4")
             val result = runCatching {
+                // Auto-synthesize Burmese voiceover if script exists & WAV not yet ready
+                var activeWavPath = promo.voiceWavPath?.takeIf { File(it).exists() }
+                if (activeWavPath == null && promo.scriptText.isNotBlank()) {
+                    _uiState.update {
+                        it.copy(promoClipState = it.promoClipState.copy(clipRenderStatus = "Nara Mini v1 မြန်မာအသံ အလိုအလျောက် ထုတ်နေသည်..."))
+                    }
+                    val (genPath, genDur) = synthesizePromoVoiceInternal(promo.scriptText)
+                    activeWavPath = genPath
+                    _uiState.update {
+                        it.copy(
+                            promoClipState = it.promoClipState.copy(
+                                voiceWavPath = genPath,
+                                voiceDurationMs = genDur,
+                                voiceStatusText = "မြန်မာအသံ အဆင်သင့်ဖြစ်ပါပြီ"
+                            )
+                        )
+                    }
+                }
                 com.example.media.PromoClipRenderer.renderPromoClipMp4(
                     context = context,
                     screenshotPaths = promo.screenshotPaths,
-                    voiceWavPath = promo.voiceWavPath,
+                    voiceWavPath = activeWavPath,
                     scriptText = promo.scriptText,
                     transitionEffect = promo.transitionEffect,
                     aspectRatioOption = promo.aspectRatioOption,
@@ -2028,6 +2390,7 @@ class StudioViewModel(
                         userNotice = "Promo Clip MP4 ထုတ်လုပ်ပြီးပါပြီ"
                     )
                 }
+                generatePromoThumbnailAndHashtags(outMp4.absolutePath, durationMs)
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(
@@ -2037,6 +2400,141 @@ class StudioViewModel(
                             clipRenderStatus = "MP4 ထုတ်လုပ်မှု မအောင်မြင်ပါ - ${err.message ?: "Error"}"
                         ),
                         userNotice = "MP4 ထုတ်လုပ်မှု မအောင်မြင်ပါ"
+                    )
+                }
+            }
+        }
+    }
+
+    fun generatePromoThumbnailAndHashtags(
+        mp4Path: String? = _uiState.value.promoClipState.outputClipMp4Path,
+        durationMs: Long = _uiState.value.promoClipState.outputClipDurationMs
+    ) {
+        if (mp4Path.isNullOrBlank() || !File(mp4Path).exists()) return
+        if (_uiState.value.promoClipState.isGeneratingThumbnail) return
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(promoClipState = it.promoClipState.copy(isGeneratingThumbnail = true, savedThumbnailUri = null))
+            }
+            val currentPromo = _uiState.value.promoClipState
+            val safeDur = durationMs.coerceAtLeast(2_000L)
+            val topicHint = currentPromo.topicPrompt.ifBlank { currentPromo.scriptText }.trim()
+
+            // Fill caption & hashtags automatically via AI if missing
+            var caption = currentPromo.thumbnailCaption.trim()
+            var hashtagsText = currentPromo.hashtagsText.trim()
+            if ((caption.isBlank() || hashtagsText.isBlank()) && topicHint.isNotBlank()) {
+                val settings = apiSettings.value
+                val creds = settingsRepo.resolveBackendCredentials(settings)
+                val aiPack = runCatching {
+                    when {
+                        creds.geminiKey.isNotBlank() -> apiClient.generateViralPromoScriptWithGemini(topicHint, creds.geminiKey)
+                        creds.groqPrimaryKey.isNotBlank() -> apiClient.generateViralPromoScriptWithGroq(topicHint, creds.groqPrimaryKey)
+                        else -> null
+                    }
+                }.getOrNull()
+                if (caption.isBlank()) {
+                    caption = aiPack?.thumbnailCaption ?: topicHint.take(28).ifBlank { "ဒီ App ကို Free သုံးလို့ရပြီ!" }
+                }
+                if (hashtagsText.isBlank()) {
+                    val tags = aiPack?.hashtags ?: com.example.media.ThumbnailGenerator.normalizeHashtags(
+                        listOf("#Foryou", "#fyp", "#NTRecap", "#MyanmarTikTok", "#FreeAppMyanmar", "#ContentCreatorMyanmar")
+                    )
+                    hashtagsText = tags.joinToString(" ")
+                }
+            }
+
+            // Extract 4 crisp 9:16 TikTok cover candidates spread across the rendered MP4
+            val stamps = listOf(0.10, 0.35, 0.62, 0.85).map { (safeDur * it).toLong().coerceIn(0L, safeDur) }
+            val thumbDir = File(context.cacheDir, "promo_thumbs").apply { mkdirs() }
+            val candidates = mutableListOf<String>()
+            val batchId = System.currentTimeMillis()
+            stamps.forEachIndexed { idx, ts ->
+                val outFile = File(thumbDir, "promo_thumb_${batchId}_$idx.jpg")
+                runCatching {
+                    com.example.media.ThumbnailGenerator.extractBestRawFrame(
+                        context = context,
+                        preferredMp4Path = mp4Path,
+                        fallbackVideoUri = null,
+                        timestampMs = ts,
+                        outFile = outFile
+                    )
+                    if (outFile.exists() && outFile.length() > 500L) candidates.add(outFile.absolutePath)
+                }
+            }
+
+            _uiState.update {
+                it.copy(
+                    promoClipState = it.promoClipState.copy(
+                        isGeneratingThumbnail = false,
+                        thumbnailCaption = caption,
+                        hashtagsText = hashtagsText,
+                        thumbnailCandidatePaths = candidates,
+                        thumbnailRawFramePath = candidates.firstOrNull().orEmpty()
+                    )
+                )
+            }
+        }
+    }
+
+    fun selectPromoThumbnailCandidate(path: String) {
+        _uiState.update {
+            it.copy(
+                promoClipState = it.promoClipState.copy(
+                    thumbnailRawFramePath = path,
+                    savedThumbnailUri = null
+                )
+            )
+        }
+    }
+
+    fun updatePromoThumbnailCaption(text: String) {
+        _uiState.update {
+            it.copy(promoClipState = it.promoClipState.copy(thumbnailCaption = text, savedThumbnailUri = null))
+        }
+    }
+
+    fun updatePromoHashtagsText(text: String) {
+        _uiState.update { it.copy(promoClipState = it.promoClipState.copy(hashtagsText = text)) }
+    }
+
+    fun savePromoThumbnailToGallery() {
+        val rawPath = _uiState.value.promoClipState.thumbnailRawFramePath
+        if (rawPath.isBlank() || !File(rawPath).exists()) {
+            _uiState.update { it.copy(userNotice = "Thumbnail ပုံ မရှိသေးပါ") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(promoClipState = it.promoClipState.copy(isSavingThumbnail = true)) }
+            val result = runCatching {
+                val outDir = File(context.cacheDir, "promo_thumbs").apply { mkdirs() }
+                val finalFile = File(outDir, "NT_Promo_Cover_${System.currentTimeMillis()}.jpg")
+                com.example.media.ThumbnailGenerator.renderFinalThumbnailWithCaption(
+                    context = context,
+                    rawBgFile = File(rawPath),
+                    caption = _uiState.value.promoClipState.thumbnailCaption,
+                    fontFamily = _uiState.value.overlayConfig.subtitleConfig.fontFamily,
+                    outFile = finalFile
+                )
+                com.example.media.ThumbnailGenerator.saveThumbnailToGallery(
+                    context = context,
+                    jpegFile = finalFile,
+                    displayName = "NT_Promo_Cover_${System.currentTimeMillis()}.jpg"
+                )
+            }
+            result.onSuccess { uri ->
+                _uiState.update {
+                    it.copy(
+                        promoClipState = it.promoClipState.copy(isSavingThumbnail = false, savedThumbnailUri = uri),
+                        userNotice = "Gallery (Pictures/NT Recap) ထဲသို့ TikTok Thumbnail သိမ်းပြီးပါပြီ"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        promoClipState = it.promoClipState.copy(isSavingThumbnail = false),
+                        userNotice = "Thumbnail သိမ်းဆည်းမှု မအောင်မြင်ပါ - ${err.message}"
                     )
                 }
             }

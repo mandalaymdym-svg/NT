@@ -156,6 +156,151 @@ object PromoClipRenderer {
         }
     }
 
+    /**
+     * Builds a video-only [CompactedTimelinePlan] that trims/re-times an uploaded screen
+     * recording so its visual timeline aligns cleanly with the Burmese voiceover duration.
+     *
+     * Always pass `preCompactedAudio = true` to [GlVideoRenderer.renderFullLengthRecapMp4]
+     * so the Burmese voiceover stays at natural 1.0x speed while only video frames are cut/paced.
+     */
+    fun buildRecordingSyncPlan(
+        videoDurationMs: Long,
+        voiceDurationMs: Long,
+        scriptChunks: List<String>,
+        syncMode: com.example.model.RecordingSyncMode
+    ): CompactedTimelinePlan {
+        val safeVideo = videoDurationMs.coerceAtLeast(1_000L)
+        val safeTarget = if (voiceDurationMs > 300L) voiceDurationMs else safeVideo
+        val captions = buildCaptionCues(scriptChunks, safeTarget)
+        val cueModels = captions.mapIndexed { idx, (range, text) ->
+            com.example.model.SubtitleCue(
+                dialogueId = "promo_$idx",
+                subtitleText = text,
+                displaySubtitleText = text,
+                startTimeMs = range.first,
+                endTimeMs = range.second,
+                voiceAudioPath = ""
+            )
+        }
+
+        // No voiceover yet: keep original recording intact at 1.0x
+        if (voiceDurationMs <= 300L) {
+            return CompactedTimelinePlan(
+                ranges = listOf(KeepTimeRange(0L, safeVideo, 0L)),
+                remappedCues = cueModels,
+                totalOutputDurationMs = safeVideo,
+                skippedDurationMs = 0L,
+                isCompacted = false,
+                playbackSpeedFactor = 1.0f
+            )
+        }
+
+        // Case 1: TRIM_END — preserve natural 1.0x speed, cut cleanly at voiceover end
+        if (syncMode == com.example.model.RecordingSyncMode.TRIM_END) {
+            val keptEnd = min(safeVideo, safeTarget)
+            val skipped = max(0L, safeVideo - keptEnd)
+            val speed = if (safeVideo < safeTarget) {
+                (safeVideo.toFloat() / safeTarget.toFloat()).coerceIn(0.85f, 1.0f)
+            } else 1.0f
+            return CompactedTimelinePlan(
+                ranges = listOf(KeepTimeRange(0L, keptEnd, 0L)),
+                remappedCues = cueModels,
+                totalOutputDurationMs = safeTarget,
+                skippedDurationMs = skipped,
+                isCompacted = skipped > 150L || speed < 0.99f,
+                playbackSpeedFactor = speed
+            )
+        }
+
+        // Case 2: AUTO_FIT — keep the whole demo aligned with the Burmese voiceover
+        if (safeVideo <= safeTarget) {
+            // Video shorter than voiceover: gently slow down (down to 0.85x) & hold last frame
+            val slowFactor = (safeVideo.toFloat() / safeTarget.toFloat()).coerceIn(0.85f, 1.0f)
+            return CompactedTimelinePlan(
+                ranges = listOf(KeepTimeRange(0L, safeVideo, 0L)),
+                remappedCues = cueModels,
+                totalOutputDurationMs = safeTarget,
+                skippedDurationMs = 0L,
+                isCompacted = slowFactor < 0.99f,
+                playbackSpeedFactor = slowFactor
+            )
+        }
+
+        val rawRatio = safeVideo.toFloat() / safeTarget.toFloat()
+        if (rawRatio <= 1.38f) {
+            // Slight difference: smooth subtle speed-up so zero footage is dropped
+            return CompactedTimelinePlan(
+                ranges = listOf(KeepTimeRange(0L, safeVideo, 0L)),
+                remappedCues = cueModels,
+                totalOutputDurationMs = safeTarget,
+                skippedDurationMs = 0L,
+                isCompacted = true,
+                playbackSpeedFactor = rawRatio
+            )
+        }
+
+        // Much longer recording: cut evenly-spaced highlight slices spanning start -> middle -> end
+        // weighted slightly faster (1.18x) so maximum demo action fits comfortably inside voiceover.
+        val mildSpeed = 1.18f
+        val desiredKeptSourceMs = (safeTarget * mildSpeed).roundToInt().toLong().coerceIn(500L, safeVideo)
+        val sliceCount = max(2, scriptChunks.size.coerceIn(3, 6))
+        val sliceDurationMs = max(250L, desiredKeptSourceMs / sliceCount)
+        val maxStartOffset = max(0L, safeVideo - sliceDurationMs)
+
+        val ranges = mutableListOf<KeepTimeRange>()
+        var outCursor = 0L
+        for (i in 0 until sliceCount) {
+            val frac = if (sliceCount == 1) 0.0 else i.toDouble() / (sliceCount - 1).toDouble()
+            val idealStart = (maxStartOffset * frac).roundToInt().toLong()
+            val srcStart = idealStart.coerceIn(0L, safeVideo)
+            val srcEnd = min(safeVideo, srcStart + sliceDurationMs)
+            // Ensure slices never overlap backwards
+            val prevEnd = ranges.lastOrNull()?.sourceEndMs ?: 0L
+            val safeStart = max(srcStart, prevEnd)
+            val safeEnd = min(safeVideo, max(safeStart + 100L, srcEnd))
+            if (safeEnd > safeStart) {
+                val r = KeepTimeRange(sourceStartMs = safeStart, sourceEndMs = safeEnd, outputStartMs = outCursor)
+                ranges.add(r)
+                outCursor += r.durationMs
+            }
+        }
+
+        if (ranges.isEmpty()) {
+            return CompactedTimelinePlan(
+                ranges = listOf(KeepTimeRange(0L, min(safeVideo, safeTarget), 0L)),
+                remappedCues = cueModels,
+                totalOutputDurationMs = safeTarget,
+                skippedDurationMs = max(0L, safeVideo - safeTarget),
+                isCompacted = true,
+                playbackSpeedFactor = 1.0f
+            )
+        }
+
+        val finalSpeed = (outCursor.toFloat() / safeTarget.toFloat()).coerceIn(0.85f, 1.38f)
+        val skipped = max(0L, safeVideo - outCursor)
+        return CompactedTimelinePlan(
+            ranges = ranges,
+            remappedCues = cueModels,
+            totalOutputDurationMs = safeTarget,
+            skippedDurationMs = skipped,
+            isCompacted = true,
+            playbackSpeedFactor = finalSpeed
+        )
+    }
+
+    fun describeRecordingSyncPlan(plan: CompactedTimelinePlan, sourceDurationMs: Long): String {
+        val srcSec = String.format(java.util.Locale.US, "%.1fs", sourceDurationMs / 1000.0)
+        val outSec = String.format(java.util.Locale.US, "%.1fs", plan.totalOutputDurationMs / 1000.0)
+        return buildString {
+            append("$srcSec → $outSec")
+            if (plan.ranges.size > 1) append(" • ${plan.ranges.size} Highlight Cuts")
+            else if (plan.skippedDurationMs > 300L) append(" • ${String.format(java.util.Locale.US, "%.1fs", plan.skippedDurationMs / 1000.0)} ဖြတ်")
+            if (plan.playbackSpeedFactor > 1.03f || plan.playbackSpeedFactor < 0.97f) {
+                append(" • ${String.format(java.util.Locale.US, "%.2fx", plan.playbackSpeedFactor)}")
+            }
+        }
+    }
+
     suspend fun renderPromoClipMp4(
         context: Context,
         screenshotPaths: List<String>,

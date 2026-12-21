@@ -133,6 +133,10 @@ fun StudioHomeScreen(
     onPromoFillFreeScript: () -> Unit = {},
     onPromoGenerateVoice: () -> Unit = {},
     onPromoSaveVoiceWav: () -> Unit = {},
+    onPromoSelectSourceMode: (com.example.model.PromoSourceMode) -> Unit = {},
+    onPromoRecordingPicked: (Uri) -> Unit = {},
+    onPromoClearRecording: () -> Unit = {},
+    onPromoSelectSyncMode: (com.example.model.RecordingSyncMode) -> Unit = {},
     onPromoScreenshotsPicked: (List<Uri>) -> Unit = {},
     onPromoRemoveScreenshot: (Int) -> Unit = {},
     onPromoMoveScreenshot: (Int, Int) -> Unit = { _, _ -> },
@@ -140,7 +144,14 @@ fun StudioHomeScreen(
     onPromoSelectAspectRatio: (VideoAspectRatioOption) -> Unit = {},
     onPromoToggleCaptions: (Boolean) -> Unit = {},
     onPromoRenderClip: () -> Unit = {},
-    onPromoSaveClip: () -> Unit = {}
+    onPromoSaveClip: () -> Unit = {},
+    onPromoTopicChange: (String) -> Unit = {},
+    onPromoGenerateScript: () -> Unit = {},
+    onPromoSelectThumbnailCandidate: (String) -> Unit = {},
+    onPromoThumbnailCaptionChange: (String) -> Unit = {},
+    onPromoHashtagsChange: (String) -> Unit = {},
+    onPromoRegenerateThumbnail: () -> Unit = {},
+    onPromoSaveThumbnail: () -> Unit = {}
 ) {
     val videoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -396,6 +407,10 @@ fun StudioHomeScreen(
                                 onFillFreeScript = onPromoFillFreeScript,
                                 onGenerateVoice = onPromoGenerateVoice,
                                 onSaveVoiceWav = onPromoSaveVoiceWav,
+                                onSelectSourceMode = onPromoSelectSourceMode,
+                                onRecordingPicked = onPromoRecordingPicked,
+                                onClearRecording = onPromoClearRecording,
+                                onSelectSyncMode = onPromoSelectSyncMode,
                                 onScreenshotsPicked = onPromoScreenshotsPicked,
                                 onRemoveScreenshot = onPromoRemoveScreenshot,
                                 onMoveScreenshot = onPromoMoveScreenshot,
@@ -403,7 +418,14 @@ fun StudioHomeScreen(
                                 onSelectAspectRatio = onPromoSelectAspectRatio,
                                 onToggleCaptions = onPromoToggleCaptions,
                                 onRenderClipVideo = onPromoRenderClip,
-                                onSaveClipToGallery = onPromoSaveClip
+                                onSaveClipToGallery = onPromoSaveClip,
+                                onTopicChange = onPromoTopicChange,
+                                onGenerateScript = onPromoGenerateScript,
+                                onSelectThumbnailCandidate = onPromoSelectThumbnailCandidate,
+                                onThumbnailCaptionChange = onPromoThumbnailCaptionChange,
+                                onHashtagsChange = onPromoHashtagsChange,
+                                onRegenerateThumbnail = onPromoRegenerateThumbnail,
+                                onSaveThumbnail = onPromoSaveThumbnail
                             )
                             null -> Unit
                         }
