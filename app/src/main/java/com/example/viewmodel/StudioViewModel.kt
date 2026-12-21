@@ -8,7 +8,6 @@ import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.example.audio.DialogueSelector
 import com.example.audio.LanguageAndVoiceRouter
-import com.example.audio.SpeakerGenderDetector
 import com.example.audio.VoiceoverRouter
 import com.example.data.RecapJobEntity
 import com.example.data.RecapJobRepository
@@ -1022,31 +1021,17 @@ class StudioViewModel(
                     voicedSegments.addAll(translatedSegments)
                 } else {
                     val voicePreset = settings.naraVoicePreset
-                    val assignment = SpeakerGenderDetector.assignCharacterVoices(
-                        segments = translatedSegments,
-                        sourceWavFile = wavFile.takeIf { it.exists() },
-                        fallbackPreset = voicePreset,
-                        enabled = settings.autoCharacterVoices
+                    markStep(
+                        currentStep,
+                        PipelineStepStatus.IN_PROGRESS,
+                        "Nara Mini v1 (${voicePreset.displayName}) ဖြင့် အမြန်ဆုံး အပြိုင်အသံထုတ်လုပ်နေသည်..."
                     )
-                    val routedSegments = assignment.segments
-                    val usedVoiceNames = routedSegments
-                        .map { NaraVoicePreset.fromVoiceId(it.voiceIdUsed).displayName }
-                        .distinct()
-                        .joinToString(" • ")
-                        .ifBlank { voicePreset.displayName }
-
-                    val stepVoiceLabel = if (settings.autoCharacterVoices && assignment.speakerVoiceMap.size > 1) {
-                        "Nara Mini v1 ဇာတ်ကောင်အလိုက် အသံခွဲ ($usedVoiceNames) ဖြင့် အသံထုတ်လုပ်နေသည်..."
-                    } else {
-                        "Nara Mini v1 ($usedVoiceNames) ဖြင့် အမြန်ဆုံး အပြိုင်အသံထုတ်လုပ်နေသည်..."
-                    }
-                    markStep(currentStep, PipelineStepStatus.IN_PROGRESS, stepVoiceLabel)
                     // Wait only briefly for warm-up if still running, otherwise start synthesizing immediately
                     if (warmUpJob.isActive) {
                         runCatching { withTimeout(1_500L) { warmUpJob.join() } }
                     }
                     val synthesized = synthesizeSegmentsConcurrently(
-                        segments = routedSegments,
+                        segments = translatedSegments,
                         totalDurationMs = meta.durationMs,
                         workDir = workDir,
                         voiceoverRouter = voiceoverRouter,
@@ -1074,17 +1059,17 @@ class StudioViewModel(
                             val stepFrac = completedCount.toFloat() / totalCount.toFloat()
                             updateProgress(
                                 0.58f + stepFrac * 0.22f,
-                                "Nara Mini v1 ($usedVoiceNames) $completedCount/$totalCount (${measuredMs}ms)..."
+                                "Nara Mini v1 Voiceover $completedCount/$totalCount (${measuredMs}ms)..."
                             )
                         }
                     )
                     voicedSegments.addAll(synthesized)
                     jobEntity = jobEntity.copy(
                         segmentsJson = RecapJobRepository.encodeSegments(voicedSegments),
-                        voiceoverSummary = "Nara Mini v1 ($usedVoiceNames)"
+                        voiceoverSummary = "Nara Mini v1 (${voicePreset.displayName})"
                     )
                     persistProgress(currentStep, 0.80f, "Nara Mini v1 အသံဖိုင်များ ပြီးစီးပါပြီ", completed = true)
-                    markStep(currentStep, PipelineStepStatus.COMPLETED, "Nara Mini v1 ($usedVoiceNames) • ${voicedSegments.size} ခု ထုတ်လုပ်ပြီး")
+                    markStep(currentStep, PipelineStepStatus.COMPLETED, "Nara Mini v1 မြန်မာအသံ ${voicedSegments.size} ခု ထုတ်လုပ်ပြီးပါပြီ")
                 }
 
                 // 6. စာတန်းထိုး ပြင်ဆင်ခြင်း (Subtitle & Dialogue Timeline Sync Validation)
@@ -1810,12 +1795,7 @@ internal suspend fun synthesizeSegmentsConcurrently(
                 }
 
                 var providerUsed = seg.providerUsed.ifBlank { "Nara Mini v1 ($NARA_MINI_MODEL_ID)" }
-                val segPreset = if (settings.autoCharacterVoices && seg.voiceIdUsed.isNotBlank()) {
-                    NaraVoicePreset.fromVoiceId(seg.voiceIdUsed)
-                } else {
-                    settings.naraVoicePreset
-                }
-                var voiceIdUsed = segPreset.voiceId
+                var voiceIdUsed = seg.voiceIdUsed.ifBlank { settings.naraVoicePreset.voiceId }
                 var detectedLanguage = seg.detectedLanguage
                 var measuredMs = existingMs
 
@@ -1825,8 +1805,7 @@ internal suspend fun synthesizeSegmentsConcurrently(
                         settings = settings,
                         huggingFaceToken = huggingFaceToken,
                         baseUrlOverride = baseUrlOverride,
-                        outputAudioFile = audioOut,
-                        voicePresetOverride = segPreset
+                        outputAudioFile = audioOut
                     )
                     providerUsed = outcome.providerUsed
                     voiceIdUsed = outcome.voiceIdUsed
@@ -1857,8 +1836,7 @@ internal suspend fun synthesizeSegmentsConcurrently(
                             settings = settings,
                             huggingFaceToken = huggingFaceToken,
                             baseUrlOverride = baseUrlOverride,
-                            outputAudioFile = audioOut,
-                            voicePresetOverride = segPreset
+                            outputAudioFile = audioOut
                         )
                         providerUsed = retryOutcome.providerUsed
                         voiceIdUsed = retryOutcome.voiceIdUsed

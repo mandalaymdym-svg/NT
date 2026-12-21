@@ -172,7 +172,6 @@ class RecapJobRepository(
                     put("detectedLanguage", s.detectedLanguage.name)
                     put("providerUsed", s.providerUsed)
                     put("voiceIdUsed", s.voiceIdUsed)
-                    put("speakerGender", s.speakerGender?.name ?: "")
                     val wordsArr = JSONArray()
                     s.words.forEach { w ->
                         wordsArr.put(JSONObject().apply {
@@ -230,10 +229,7 @@ class RecapJobRepository(
                                 detectedLanguage = o.optString("detectedLanguage", "MYANMAR")
                                     .let { name -> runCatching { DetectedLanguage.valueOf(name) }.getOrDefault(DetectedLanguage.MYANMAR) },
                                 providerUsed = o.optString("providerUsed", ""),
-                                voiceIdUsed = o.optString("voiceIdUsed", ""),
-                                speakerGender = o.optString("speakerGender", "")
-                                    .takeIf { it.isNotBlank() }
-                                    ?.let { runCatching { com.example.model.VoiceGender.valueOf(it) }.getOrNull() }
+                                voiceIdUsed = o.optString("voiceIdUsed", "")
                             )
                         )
                     }

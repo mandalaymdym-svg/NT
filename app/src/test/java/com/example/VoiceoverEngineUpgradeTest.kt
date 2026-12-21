@@ -1127,56 +1127,37 @@ class VoiceoverEngineUpgradeTest {
     }
 
     @Test
-    fun `speaker gender detector assigns distinct male and female Nara voices from real pitch`() = runTest {
-        val sr = 16_000
-        val totalSamples = sr * 8 // 8 seconds: 4 speakers x 2s each
-        val freqs = listOf(120.0, 220.0, 135.0, 245.0) // M1, F1, M2, F2
-        val pcm = ShortArray(totalSamples) { idx ->
-            val segIdx = (idx / (sr * 2)).coerceIn(0, 3)
-            val freq = freqs[segIdx]
-            (kotlin.math.sin(2.0 * Math.PI * freq * idx / sr) * 12_000.0).toInt().toShort()
-        }
-        val wavFile = kotlin.io.path.createTempFile("speaker_pitch_test_", ".wav").toFile()
-        try {
-            com.example.media.VideoProcessor.writeMonoPcmToWav(wavFile, pcm, sr)
-            val segments = listOf(
-                TranscriptSegment(0, 0L, 2_000L, "Hello", speakerLabel = "A"),
-                TranscriptSegment(1, 2_000L, 4_000L, "Hi there", speakerLabel = "B"),
-                TranscriptSegment(2, 4_000L, 6_000L, "Who are you?", speakerLabel = "C"),
-                TranscriptSegment(3, 6_000L, 8_000L, "Let's go!", speakerLabel = "D")
+    fun `gemini model ranking prioritizes 3_5 flash lite and translation detector catches untranslated lines`() {
+        val ranked = RecapApiClient.rankGeminiModels(
+            listOf(
+                "models/text-embedding-004",
+                "models/gemini-2.0-flash",
+                "models/gemini-2.5-flash-lite",
+                "models/gemini-2.5-flash-tts",
+                "models/gemini-3.5-flash-lite",
+                "models/gemini-3.5-flash",
+                "models/gemini-2.5-pro",
+                "models/imagen-3.0-generate-002"
             )
-            val result = com.example.audio.SpeakerGenderDetector.assignCharacterVoices(
-                segments = segments,
-                sourceWavFile = wavFile,
-                fallbackPreset = com.example.model.NaraVoicePreset.SHOON,
-                enabled = true
-            )
-            assertEquals(2, result.detectedMaleCount)
-            assertEquals(2, result.detectedFemaleCount)
-            assertEquals("ko-banyar", result.segments[0].voiceIdUsed)
-            assertEquals("shoon", result.segments[1].voiceIdUsed)
-            assertEquals("htet-myat", result.segments[2].voiceIdUsed)
-            assertEquals("thazin", result.segments[3].voiceIdUsed)
+        )
+        assertEquals("gemini-3.5-flash-lite", ranked.first())
+        assertEquals("gemini-3.5-flash", ranked[1])
+        assertFalse(ranked.any { it.contains("embedding") || it.contains("tts") || it.contains("imagen") })
 
-            // When disabled, every segment uses the user's selected fallback voice
-            val fixed = com.example.audio.SpeakerGenderDetector.assignCharacterVoices(
-                segments = segments,
-                sourceWavFile = wavFile,
-                fallbackPreset = com.example.model.NaraVoicePreset.KO_BANYAR,
-                enabled = false
-            )
-            assertTrue(fixed.segments.all { it.voiceIdUsed == "ko-banyar" })
-
-            // Verify autoCharacterVoices persists in SettingsRepository
-            val context = ApplicationProvider.getApplicationContext<Context>()
-            val repo = SettingsRepository(context)
-            repo.saveApiSettings(repo.apiSettingsFlow.first().copy(autoCharacterVoices = false))
-            assertFalse(repo.apiSettingsFlow.first().autoCharacterVoices)
-            repo.saveApiSettings(repo.apiSettingsFlow.first().copy(autoCharacterVoices = true))
-            assertTrue(repo.apiSettingsFlow.first().autoCharacterVoices)
-        } finally {
-            wavFile.delete()
-        }
+        val originals = listOf(
+            TranscriptSegment(0, 0L, 2_000L, "Where are you going?"),
+            TranscriptSegment(1, 2_000L, 4_000L, "Don't leave me!"),
+            TranscriptSegment(2, 4_000L, 6_000L, "123!")
+        )
+        val translated = listOf(
+            originals[0].copy(burmeseText = "ဘယ်သွားမလို့လဲ?"),
+            originals[1].copy(burmeseText = "Don't leave me!"),
+            originals[2].copy(burmeseText = "123!")
+        )
+        val missed = RecapApiClient.findUntranslatedSegments(originals, translated)
+        assertEquals(listOf(1), missed.map { it.index })
+        assertTrue(RecapApiClient.containsMyanmarScript("ဘယ်သွားမလို့လဲ?"))
+        assertFalse(RecapApiClient.containsMyanmarScript("Don't leave me!"))
     }
 }
 

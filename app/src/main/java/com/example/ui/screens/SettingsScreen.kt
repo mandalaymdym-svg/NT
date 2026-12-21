@@ -288,33 +288,6 @@ fun SettingsScreen(
                         }
                     }
 
-                    HorizontalDivider(color = OutlineCyanSubtle)
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                            Text(
-                                text = strings.autoVoiceTitle,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = TextWhite,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = strings.autoVoiceSubtitle,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = SoftBlueText
-                            )
-                        }
-                        Switch(
-                            checked = draft.autoCharacterVoices,
-                            onCheckedChange = { draft = draft.copy(autoCharacterVoices = it) },
-                            modifier = Modifier.testTag("auto_character_voices_switch")
-                        )
-                    }
-
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)

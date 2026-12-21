@@ -84,7 +84,6 @@ class SettingsRepository(
     private val keyWatermarkLogoGrid = scopedStringKey("watermark_logo_grid")
     private val keyOriginalAudioMix = scopedFloatKey("original_audio_mix")
     private val keyAppLanguage = scopedStringKey("app_language")
-    private val keyAutoCharacterVoices = scopedBoolKey("auto_character_voices")
 
     // Per-device + per-UID user credentials ONLY — zero developer or shared API keys are ever read or embedded.
     val apiSettingsFlow: Flow<ApiSettings> = context.studioDataStore.data.map { prefs ->
@@ -132,8 +131,7 @@ class SettingsRepository(
             subtitleVerticalPosition = (prefs[keySubtitleVerticalPos] ?: 0.80f).coerceIn(0.08f, 0.92f),
             videoAspectRatio = aspect,
             videoQuality = quality,
-            appLanguage = AppLanguage.fromCode(prefs[keyAppLanguage]),
-            autoCharacterVoices = prefs[keyAutoCharacterVoices] ?: true
+            appLanguage = AppLanguage.fromCode(prefs[keyAppLanguage])
         )
     }
 
@@ -196,7 +194,6 @@ class SettingsRepository(
             prefs[keyVideoAspectRatio] = settings.videoAspectRatio.name
             prefs[keyVideoQuality] = settings.videoQuality.name
             prefs[keyAppLanguage] = settings.appLanguage.code
-            prefs[keyAutoCharacterVoices] = settings.autoCharacterVoices
         }
     }
 

@@ -9,7 +9,12 @@ import com.example.model.TranscriptSegment
 import com.example.model.VoiceGender
 import com.example.model.WordTimestamp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
@@ -46,13 +51,97 @@ class RecapApiClient(
 
     private val lastHealthyNaraSpace = AtomicReference<String?>(null)
     private val naraSpaceCooldownUntilMs = ConcurrentHashMap<String, Long>()
+    private val lastWorkingGeminiModel = ConcurrentHashMap<String, String>()
 
     companion object {
         const val NARA_PRIMARY_SPACE_URL = "https://ethanaung1-nara-tts.hf.space"
         const val NARA_MIRROR_SPACE_URL = "https://hugging-apps-nara-mini-v1-tts.hf.space"
         private const val NARA_SPACE_COOLDOWN_MS = 60_000L
+        private const val TRANSLATION_CHUNK_SIZE = 12
+        private const val TRANSLATION_MAX_CONCURRENCY = 3
+
+        val DEFAULT_GEMINI_MODELS = listOf(
+            "gemini-3.5-flash-lite",
+            "gemini-3.5-flash",
+            "gemini-2.5-flash",
+            "gemini-2.0-flash"
+        )
 
         private val BLOCKED_LOCAL_HOSTS = setOf("localhost", "127.0.0.1", "0.0.0.0", "::1", "10.0.2.2")
+
+        internal fun containsMyanmarScript(text: String): Boolean {
+            return text.any { ch ->
+                ch in '\u1000'..'\u109F' || ch in '\uAA60'..'\uAA7F' || ch in '\uA9E0'..'\uA9FF'
+            }
+        }
+
+        internal fun needsBurmeseTranslation(originalText: String): Boolean {
+            return originalText.any { ch -> ch.isLetter() } && !containsMyanmarScript(originalText)
+        }
+
+        internal fun findUntranslatedSegments(
+            originalSegments: List<TranscriptSegment>,
+            translatedSegments: List<TranscriptSegment>
+        ): List<TranscriptSegment> {
+            val byIndex = translatedSegments.associateBy { it.index }
+            return originalSegments.filter { orig ->
+                if (!needsBurmeseTranslation(orig.originalText)) return@filter false
+                val translated = byIndex[orig.index]?.burmeseText.orEmpty().trim()
+                translated.isEmpty() || !containsMyanmarScript(translated)
+            }
+        }
+
+        /**
+         * Filters out non-text/image/audio/embedding Gemini models and sorts newest Flash models first,
+         * preferring stable flash-lite / flash variants ahead of preview/pro models.
+         */
+        internal fun rankGeminiModels(rawModelIds: List<String>): List<String> {
+            val blockedTokens = listOf(
+                "embedding", "imagen", "veo", "tts", "live", "audio",
+                "robotics", "computer-use", "whisper", "aqa", "learnlm",
+                "gemma-", "thinking-exp", "image"
+            )
+            return rawModelIds
+                .map { it.removePrefix("models/").trim() }
+                .filter { id ->
+                    if (id.isBlank()) return@filter false
+                    val lower = id.lowercase(Locale.US)
+                    blockedTokens.none { lower.contains(it) }
+                }
+                .distinct()
+                .sortedWith(
+                    compareByDescending<String> { id ->
+                        val lower = id.lowercase(Locale.US)
+                        if (lower.contains("flash")) 1 else 0
+                    }.thenByDescending { id ->
+                        // Parse major.minor version (e.g. 3.5, 3.0, 2.5, 2.0)
+                        val m = Regex("""gemini-(\d+)(?:\.(\d+))?""").find(id.lowercase(Locale.US))
+                        val major = m?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+                        val minor = m?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0
+                        major * 100 + minor
+                    }.thenByDescending { id ->
+                        val lower = id.lowercase(Locale.US)
+                        when {
+                            lower.endsWith("flash-lite") -> 4
+                            lower.endsWith("flash") -> 3
+                            lower.contains("flash-lite") -> 2
+                            lower.contains("flash") -> 1
+                            else -> 0
+                        }
+                    }.thenBy { id ->
+                        val lower = id.lowercase(Locale.US)
+                        if (lower.contains("preview") || lower.contains("exp")) 1 else 0
+                    }
+                )
+        }
+
+        private fun hashKeyScope(apiKey: String): String {
+            return runCatching {
+                val digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(apiKey.trim().toByteArray(Charsets.UTF_8))
+                digest.take(8).joinToString("") { "%02x".format(it) }
+            }.getOrDefault("default")
+        }
 
         fun validateHttpsUrl(rawUrl: String): String {
             val trimmed = rawUrl.trim().trimEnd('/')
@@ -106,6 +195,11 @@ class RecapApiClient(
               * For idioms, slang, or sarcasm, translate the TRUE intended meaning into natural everyday Burmese (never literal gibberish).
               * Keep character emotion (anger, sadness, fear, humor, affection) faithful to the original line.
             - Use natural spoken endings (တယ်၊ ဘူး၊ ပြီ၊ မယ်၊ ပါ၊ နော်၊ လေ၊ ပေါ့၊ လား၊ လဲ၊ ကွာ၊ ဗျာ၊ ရှင့်) ONLY when they fit the character naturally.
+            - MANDATORY: Translate EVERY single segment into Myanmar Unicode script. NEVER leave English/foreign dialogue untranslated.
+            - Quick style examples:
+              * "Where are you going?" -> "ဘယ်သွားမလို့လဲ?"
+              * "Don't leave me alone!" -> "ငါ့ကို တစ်ယောက်တည်း ထားမသွားပါနဲ့!"
+              * "I didn't know he lied to us." -> "သူ ငါတို့ကို လိမ်ခဲ့မှန်း ငါမသိခဲ့ဘူး။"
             - NEVER invent narration, speaker names, Speaker A/B labels, headings, markdown, or explanations.
             - Output valid JSON with pure Myanmar Unicode spoken dialogue ONLY.
         """.trimIndent()
@@ -393,10 +487,10 @@ class RecapApiClient(
         val base64Audio = android.util.Base64.encodeToString(audioFile.readBytes(), android.util.Base64.NO_WRAP)
         val instruction = """
             Transcribe all spoken movie dialogue in this audio with accurate millisecond timestamps.
-            Identify distinct speakers as "A", "B", "C", etc. and classify each speaker's voice gender as "MALE", "FEMALE", or "UNKNOWN".
+            Identify distinct speakers as "A", "B", "C", etc. if audible.
             Skip silence, background music, and sound effects.
             Return strictly valid JSON ONLY:
-            { "segments": [ { "start_ms": 0, "end_ms": 2500, "speaker": "A", "gender": "MALE", "text": "..." } ] }
+            { "segments": [ { "start_ms": 0, "end_ms": 2500, "speaker": "A", "text": "..." } ] }
         """.trimIndent()
 
         val payload = JSONObject().apply {
@@ -416,10 +510,19 @@ class RecapApiClient(
             })
         }
 
-        val models = listOf("gemini-2.5-flash", "gemini-2.0-flash")
+        val keyHash = hashKeyScope(key)
+        val queue = ArrayDeque<String>()
+        lastWorkingGeminiModel[keyHash]?.let { queue.addLast(it) }
+        DEFAULT_GEMINI_MODELS.forEach { if (!queue.contains(it)) queue.addLast(it) }
+
         var lastError: Exception? = null
+        var discoveredAccountModels = false
+        val triedModels = mutableSetOf<String>()
         var rawText = ""
-        for (modelId in models) {
+        while (queue.isNotEmpty()) {
+            val modelId = queue.removeFirst().removePrefix("models/").trim()
+            if (!triedModels.add(modelId)) continue
+
             val req = Request.Builder()
                 .url(validateHttpsUrl("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent"))
                 .header("x-goog-api-key", key)
@@ -445,10 +548,22 @@ class RecapApiClient(
                 }
             }
             if (attempt.isSuccess && attempt.getOrThrow().isNotBlank()) {
+                lastWorkingGeminiModel[keyHash] = modelId
                 rawText = attempt.getOrThrow()
                 break
             } else {
-                lastError = attempt.exceptionOrNull() as? Exception
+                val err = attempt.exceptionOrNull() as? Exception
+                lastError = err
+                val msg = err?.message.orEmpty()
+                if (msg.contains("(401)") || msg.contains("(403)") || msg.contains("API key not valid", ignoreCase = true)) {
+                    throw err!!
+                }
+                if (!discoveredAccountModels && (msg.contains("(404)") || msg.contains("no longer available", ignoreCase = true) || msg.contains("not found", ignoreCase = true) || msg.contains("(429)"))) {
+                    discoveredAccountModels = true
+                    fetchAvailableGeminiFlashModels(key).forEach { avail ->
+                        if (!triedModels.contains(avail) && !queue.contains(avail)) queue.addLast(avail)
+                    }
+                }
             }
         }
         if (rawText.isBlank()) throw lastError ?: IllegalStateException("Gemini Audio မှ စာသား မရရှိပါ။")
@@ -463,19 +578,13 @@ class RecapApiClient(
                 val startMs = obj.optLong("start_ms", 0L).coerceAtLeast(0L)
                 val endMs = obj.optLong("end_ms", startMs + 1500L)
                 val speaker = obj.optString("speaker", "").trim().takeIf { it.isNotBlank() }
-                val gender = when (obj.optString("gender", "").trim().uppercase()) {
-                    "MALE", "M" -> VoiceGender.MALE
-                    "FEMALE", "F" -> VoiceGender.FEMALE
-                    else -> null
-                }
                 add(
                     TranscriptSegment(
                         index = size,
                         startMs = startMs,
                         endMs = maxOf(endMs, startMs + 400L),
                         originalText = text,
-                        speakerLabel = speaker,
-                        speakerGender = gender
+                        speakerLabel = speaker
                     )
                 )
             }
@@ -650,14 +759,14 @@ class RecapApiClient(
         apiKey: String
     ): List<TranscriptSegment> = withContext(Dispatchers.IO) {
         val key = apiKey.trim()
-        val prompt = buildTranslationPrompt(segments, durationMs)
-        val rawContent = executeGroqWithModelFallback(
-            apiKey = key,
-            systemPrompt = EVERYDAY_SPOKEN_BURMESE_SYSTEM_PROMPT,
-            userPrompt = prompt,
-            useJsonMode = true
-        )
-        parseTranslatedSegments(rawContent, segments)
+        translateSegmentsChunked(segments, durationMs) { prompt ->
+            executeGroqWithModelFallback(
+                apiKey = key,
+                systemPrompt = EVERYDAY_SPOKEN_BURMESE_SYSTEM_PROMPT,
+                userPrompt = prompt,
+                useJsonMode = true
+            )
+        }
     }
 
     suspend fun condenseBurmeseSegmentForWindow(
@@ -691,9 +800,9 @@ class RecapApiClient(
     }
 
     // -------------------------------------------------------------------------
-    // 3B. Natural Everyday Spoken Myanmar Unicode Localization (Gemini Free Tier)
+    // 3B. Natural Everyday Spoken Myanmar Unicode Localization (Gemini)
     //     Uses Google AI Studio REST API with user-provided x-goog-api-key header.
-    //     Zero billing required (stays strictly within free-tier quota limits).
+    //     Chunked parallel execution + automatic retry for any missed lines.
     // -------------------------------------------------------------------------
     suspend fun translateDialogueWithGemini(
         segments: List<TranscriptSegment>,
@@ -701,12 +810,68 @@ class RecapApiClient(
         apiKey: String
     ): List<TranscriptSegment> = withContext(Dispatchers.IO) {
         val key = apiKey.trim()
-        val rawContent = executeGeminiWithModelFallback(
-            apiKey = key,
-            systemPrompt = EVERYDAY_SPOKEN_BURMESE_SYSTEM_PROMPT,
-            userPrompt = buildTranslationPrompt(segments, durationMs)
-        )
-        parseTranslatedSegments(rawContent, segments)
+        translateSegmentsChunked(segments, durationMs) { prompt ->
+            executeGeminiWithModelFallback(
+                apiKey = key,
+                systemPrompt = EVERYDAY_SPOKEN_BURMESE_SYSTEM_PROMPT,
+                userPrompt = prompt
+            )
+        }
+    }
+
+    private suspend fun translateSegmentsChunked(
+        segments: List<TranscriptSegment>,
+        durationMs: Long,
+        invokeModel: suspend (userPrompt: String) -> String
+    ): List<TranscriptSegment> = coroutineScope {
+        if (segments.isEmpty()) return@coroutineScope emptyList()
+        val chunks = segments.chunked(TRANSLATION_CHUNK_SIZE)
+        val semaphore = Semaphore(TRANSLATION_MAX_CONCURRENCY)
+
+        // Pass 1: translate compact chunks concurrently for faster throughput & fewer skipped lines.
+        val translatedMap = ConcurrentHashMap<Int, String>()
+        chunks.map { chunk ->
+            async {
+                semaphore.withPermit {
+                    val raw = invokeModel(buildTranslationPrompt(chunk, durationMs))
+                    val parsed = parseTranslatedMap(raw, chunk)
+                    parsed.forEach { (idx, text) ->
+                        if (text.isNotBlank()) translatedMap[idx] = text
+                    }
+                }
+            }
+        }.awaitAll()
+
+        var merged = segments.map { seg ->
+            val mm = translatedMap[seg.index].orEmpty()
+            if (mm.isNotBlank()) seg.copy(burmeseText = mm) else seg
+        }
+
+        // Pass 2: strictly retry any missing or non-Burmese dialogue lines so nothing stays untranslated.
+        val missed = findUntranslatedSegments(segments, merged)
+        if (missed.isNotEmpty()) {
+            missed.chunked(8).map { retryChunk ->
+                async {
+                    semaphore.withPermit {
+                        runCatching {
+                            val retryPrompt = buildTranslationPrompt(retryChunk, durationMs) +
+                                "\n\nCRITICAL RETRY: Every segment above MUST be translated into pure Myanmar Unicode script (မြန်မာစာ). Do NOT return English."
+                            val raw = invokeModel(retryPrompt)
+                            val parsed = parseTranslatedMap(raw, retryChunk)
+                            parsed.forEach { (idx, text) ->
+                                if (containsMyanmarScript(text)) translatedMap[idx] = text
+                            }
+                        }
+                    }
+                }
+            }.awaitAll()
+            merged = segments.map { seg ->
+                val mm = translatedMap[seg.index].orEmpty()
+                if (mm.isNotBlank()) seg.copy(burmeseText = mm) else seg.copy(burmeseText = seg.originalText)
+            }
+        }
+
+        merged.filter { it.burmeseText.isNotBlank() }
     }
 
     suspend fun condenseBurmeseSegmentForWindowWithGemini(
@@ -862,30 +1027,49 @@ class RecapApiClient(
         if (apiKey.isBlank()) {
             throw IllegalStateException("Gemini ကိုယ်ပိုင် API Key မထည့်ရသေးပါ။ Settings တွင် ထည့်သွင်းပါ။")
         }
-        val candidateModels = linkedSetOf(
-            "gemini-2.5-flash",
-            "gemini-2.0-flash",
-            "gemini-2.5-flash-lite"
-        )
+        val keyHash = hashKeyScope(apiKey)
+        val queue = ArrayDeque<String>()
+        lastWorkingGeminiModel[keyHash]?.let { queue.addLast(it) }
+        DEFAULT_GEMINI_MODELS.forEach { if (!queue.contains(it)) queue.addLast(it) }
+
         var lastError: Exception? = null
         var discoveredAccountModels = false
         val triedModels = mutableSetOf<String>()
-        val queue = ArrayDeque(candidateModels)
 
         while (queue.isNotEmpty()) {
-            val modelId = queue.removeFirst()
+            val modelId = queue.removeFirst().removePrefix("models/").trim()
             if (!triedModels.add(modelId)) continue
 
-            val result = tryGeminiGenerateContent(apiKey, modelId, systemPrompt, userPrompt, useJsonMime = true)
-            if (result.isSuccess) return result.getOrThrow()
+            val result = tryGeminiGenerateContent(
+                apiKey = apiKey,
+                modelId = modelId,
+                systemPrompt = systemPrompt,
+                userPrompt = userPrompt,
+                useJsonMime = true,
+                disableThinking = shouldDisableThinking(modelId)
+            )
+            if (result.isSuccess) {
+                lastWorkingGeminiModel[keyHash] = modelId
+                return result.getOrThrow()
+            }
 
             val err = result.exceptionOrNull()!!
             lastError = err as? Exception ?: IllegalStateException(err.message)
             val msg = err.message.orEmpty()
 
             if (msg.contains("(400)") && !msg.contains("model", ignoreCase = true) && !msg.contains("API key", ignoreCase = true)) {
-                val retryPlain = tryGeminiGenerateContent(apiKey, modelId, systemPrompt, userPrompt, useJsonMime = false)
-                if (retryPlain.isSuccess) return retryPlain.getOrThrow()
+                val retryPlain = tryGeminiGenerateContent(
+                    apiKey = apiKey,
+                    modelId = modelId,
+                    systemPrompt = systemPrompt,
+                    userPrompt = userPrompt,
+                    useJsonMime = false,
+                    disableThinking = false
+                )
+                if (retryPlain.isSuccess) {
+                    lastWorkingGeminiModel[keyHash] = modelId
+                    return retryPlain.getOrThrow()
+                }
             }
 
             if (msg.contains("(401)") || msg.contains("(403)") || msg.contains("API key not valid", ignoreCase = true)) {
@@ -893,24 +1077,36 @@ class RecapApiClient(
             }
 
             if (msg.contains("(429)")) {
-                // Free-tier rate limits can apply per-model; try another free Flash model before giving up.
+                // Rate limits can apply per-model; discover and try another Flash model before giving up.
                 if (!discoveredAccountModels) {
                     discoveredAccountModels = true
                     fetchAvailableGeminiFlashModels(apiKey).forEach { avail ->
-                        if (!triedModels.contains(avail)) queue.addLast(avail)
+                        if (!triedModels.contains(avail) && !queue.contains(avail)) queue.addLast(avail)
                     }
                 }
                 continue
             }
 
-            if (!discoveredAccountModels && (msg.contains("(404)") || msg.contains("not found", ignoreCase = true) || msg.contains("not supported", ignoreCase = true))) {
+            val isDeprecatedOrMissing = msg.contains("(404)") ||
+                msg.contains("not found", ignoreCase = true) ||
+                msg.contains("not supported", ignoreCase = true) ||
+                msg.contains("no longer available", ignoreCase = true)
+            if (isDeprecatedOrMissing && lastWorkingGeminiModel[keyHash] == modelId) {
+                lastWorkingGeminiModel.remove(keyHash)
+            }
+            if (!discoveredAccountModels && isDeprecatedOrMissing) {
                 discoveredAccountModels = true
                 fetchAvailableGeminiFlashModels(apiKey).forEach { avail ->
-                    if (!triedModels.contains(avail)) queue.addLast(avail)
+                    if (!triedModels.contains(avail) && !queue.contains(avail)) queue.addLast(avail)
                 }
             }
         }
         throw lastError ?: IllegalStateException("Gemini ဘာသာပြန်ဆိုမှု မအောင်မြင်ပါ။")
+    }
+
+    private fun shouldDisableThinking(modelId: String): Boolean {
+        val lower = modelId.lowercase(Locale.US)
+        return lower.contains("2.5-flash") || lower.contains("3.5-flash") || lower.contains("3.0-flash")
     }
 
     private fun tryGeminiGenerateContent(
@@ -918,7 +1114,8 @@ class RecapApiClient(
         modelId: String,
         systemPrompt: String,
         userPrompt: String,
-        useJsonMime: Boolean
+        useJsonMime: Boolean,
+        disableThinking: Boolean
     ): Result<String> {
         val cleanModel = modelId.removePrefix("models/").trim()
         val payload = JSONObject().apply {
@@ -931,8 +1128,7 @@ class RecapApiClient(
             }))
             put("generationConfig", JSONObject().apply {
                 put("temperature", 0.15)
-                if (cleanModel.contains("2.5-flash")) {
-                    // Disable slow thinking tokens for much faster Burmese translation & JSON responses
+                if (disableThinking) {
                     put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
                 }
                 if (useJsonMime) {
@@ -983,12 +1179,10 @@ class RecapApiClient(
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return emptyList()
                 val arr = JSONObject(resp.body?.string().orEmpty()).optJSONArray("models") ?: return emptyList()
-                val flashModels = mutableListOf<String>()
-                val otherModels = mutableListOf<String>()
+                val rawIds = mutableListOf<String>()
                 for (i in 0 until arr.length()) {
                     val m = arr.optJSONObject(i) ?: continue
                     val id = m.optString("name", "").removePrefix("models/").trim()
-                    val lower = id.lowercase(Locale.US)
                     val methods = m.optJSONArray("supportedGenerationMethods") ?: continue
                     var supportsGen = false
                     for (j in 0 until methods.length()) {
@@ -997,11 +1191,9 @@ class RecapApiClient(
                             break
                         }
                     }
-                    if (!supportsGen || id.isBlank()) continue
-                    if (lower.contains("embedding") || lower.contains("imagen") || lower.contains("veo") || lower.contains("tts")) continue
-                    if (lower.contains("flash")) flashModels.add(id) else otherModels.add(id)
+                    if (supportsGen && id.isNotBlank()) rawIds.add(id)
                 }
-                flashModels + otherModels
+                rankGeminiModels(rawIds)
             }
         }.getOrDefault(emptyList())
     }
@@ -1183,28 +1375,45 @@ class RecapApiClient(
             .trim()
     }
 
+    private fun parseTranslatedMap(
+        rawJson: String,
+        chunkSegments: List<TranscriptSegment>
+    ): Map<Int, String> {
+        val cleaned = extractJsonObjectText(rawJson)
+        val json = runCatching { JSONObject(cleaned) }.getOrNull() ?: return emptyMap()
+        val segArr = json.optJSONArray("segments") ?: return emptyMap()
+
+        val translatedMap = mutableMapOf<Int, String>()
+        for (i in 0 until segArr.length()) {
+            val item = segArr.optJSONObject(i) ?: continue
+            val mm = sanitizeBurmeseOutput(item.optString("burmese", ""))
+            if (mm.isBlank()) continue
+            val idx = if (item.has("index")) item.optInt("index", -1) else -1
+            when {
+                idx >= 0 -> translatedMap[idx] = mm
+                i < chunkSegments.size -> translatedMap[chunkSegments[i].index] = mm
+            }
+        }
+        // Fallback positional match if array length equals chunk size and any indices drifted.
+        if (translatedMap.size < chunkSegments.size && segArr.length() == chunkSegments.size) {
+            for (i in 0 until segArr.length()) {
+                val targetIdx = chunkSegments[i].index
+                if (!translatedMap.containsKey(targetIdx)) {
+                    val mm = sanitizeBurmeseOutput(segArr.optJSONObject(i)?.optString("burmese", "").orEmpty())
+                    if (mm.isNotBlank()) translatedMap[targetIdx] = mm
+                }
+            }
+        }
+        return translatedMap
+    }
+
     private fun parseTranslatedSegments(
         rawJson: String,
         originalSegments: List<TranscriptSegment>
     ): List<TranscriptSegment> {
-        val cleaned = extractJsonObjectText(rawJson)
-        val json = JSONObject(cleaned)
-
-        val translatedMap = mutableMapOf<Int, String>()
-        val segArr = json.optJSONArray("segments") ?: JSONArray()
-        for (i in 0 until segArr.length()) {
-            val item = segArr.getJSONObject(i)
-            val idx = item.optInt("index", i)
-            val mm = sanitizeBurmeseOutput(item.optString("burmese", ""))
-            translatedMap[idx] = mm
-        }
-
+        val translatedMap = parseTranslatedMap(rawJson, originalSegments)
         return originalSegments.mapNotNull { seg ->
-            val translated = if (translatedMap.containsKey(seg.index)) {
-                translatedMap[seg.index].orEmpty()
-            } else {
-                seg.originalText
-            }
+            val translated = translatedMap[seg.index].orEmpty().ifBlank { seg.originalText }
             if (translated.isBlank()) null else seg.copy(burmeseText = translated)
         }
     }

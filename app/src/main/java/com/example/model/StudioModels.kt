@@ -165,8 +165,7 @@ data class ApiSettings(
     val subtitleVerticalPosition: Float = 0.80f,
     val videoAspectRatio: VideoAspectRatioOption = VideoAspectRatioOption.ORIGINAL,
     val videoQuality: VideoQualityOption = VideoQualityOption.FHD_1080P,
-    val appLanguage: AppLanguage = AppLanguage.MYANMAR,
-    val autoCharacterVoices: Boolean = true
+    val appLanguage: AppLanguage = AppLanguage.MYANMAR
 ) {
     fun activeGroqKey(): String = groqKey1.trim().ifBlank { groqKey2.trim() }
 
@@ -354,8 +353,7 @@ data class TranscriptSegment(
     val words: List<WordTimestamp> = emptyList(),
     val detectedLanguage: DetectedLanguage = DetectedLanguage.MYANMAR,
     val providerUsed: String = "",
-    val voiceIdUsed: String = "",
-    val speakerGender: VoiceGender? = null
+    val voiceIdUsed: String = ""
 )
 
 data class RecapExportResult(

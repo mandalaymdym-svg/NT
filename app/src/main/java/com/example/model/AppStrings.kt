@@ -84,9 +84,7 @@ data class AppStrings(
     val apiVaultClose: String,
     val saveSettings: String,
     val testConnections: String,
-    val keyPrivacyNote: String,
-    val autoVoiceTitle: String,
-    val autoVoiceSubtitle: String
+    val keyPrivacyNote: String
 ) {
     fun tabLabel(tab: AppTab): String = when (tab) {
         AppTab.HOME -> navHome
@@ -165,9 +163,7 @@ data class AppStrings(
             apiVaultClose = "Key ထည့်ရန် ပိတ်မည်",
             saveSettings = "သိမ်းဆည်းမည်",
             testConnections = "ချိတ်ဆက်မှု စစ်ဆေးမည်",
-            keyPrivacyNote = "API Key များကို မိမိဖုန်းထဲတွင်သာ AES-256 ဖြင့် လုံခြုံစွာ သိမ်းဆည်းပါသည်။ မည်သူမဆို မိမိကိုယ်ပိုင် API Key ထည့်သွင်းပြီး အသုံးပြုနိုင်ပါသည်။",
-            autoVoiceTitle = "ဇာတ်ကောင်အလိုက် အသံခွဲ (ကျား/မ Auto)",
-            autoVoiceSubtitle = "ယောက်ျား/မိန်းမ အသံကို အလိုအလျောက်ခွဲပြီး Nara အသံပြောင်းသွင်းပေးသည်"
+            keyPrivacyNote = "API Key များကို မိမိဖုန်းထဲတွင်သာ AES-256 ဖြင့် လုံခြုံစွာ သိမ်းဆည်းပါသည်။ မည်သူမဆို မိမိကိုယ်ပိုင် API Key ထည့်သွင်းပြီး အသုံးပြုနိုင်ပါသည်။"
         )
 
         val English = AppStrings(
@@ -238,9 +234,7 @@ data class AppStrings(
             apiVaultClose = "Hide API Key Inputs",
             saveSettings = "Save Settings",
             testConnections = "Test Connections",
-            keyPrivacyNote = "Your API keys are encrypted with AES-256 and stored privately on your device only. Anyone can bring their own keys to use the app.",
-            autoVoiceTitle = "Auto Character Voices (M/F)",
-            autoVoiceSubtitle = "Detects male/female dialogue and switches Nara voices automatically"
+            keyPrivacyNote = "Your API keys are encrypted with AES-256 and stored privately on your device only. Anyone can bring their own keys to use the app."
         )
 
         fun of(lang: AppLanguage): AppStrings = when (lang) {
