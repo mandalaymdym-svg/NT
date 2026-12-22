@@ -69,15 +69,23 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           VERSION_CODE: ${{ github.run_number }}
           VERSION_NAME: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('1.0.{0}', github.run_number) }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           set -o pipefail
           if [ ! -f .env.example ]; then
             touch .env.example
             echo "Created empty .env.example because it was missing from the repository."
           fi
+          if [ ! -f app/google-services.json ]; then
+            if [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
+              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+              echo "Restored app/google-services.json from GitHub Secret."
+            else
+              echo "::warning::app/google-services.json is missing. Add it to the repository or set the GOOGLE_SERVICES_JSON GitHub Secret so Google Sign-In and Firebase work in the built APK."
+            fi
+          fi
           for obsolete_file in \
             app/src/main/java/com/example/auth/AuthManager.kt \
-            app/src/main/java/com/example/ui/screens/AuthScreen.kt \
             app/src/main/java/com/example/data/FirestoreUserRepository.kt; do
             if [ -f "$obsolete_file" ]; then
               rm -f "$obsolete_file"
