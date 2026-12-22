@@ -26,15 +26,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NetworkCheck
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Subtitles
@@ -72,13 +77,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.model.APP_VERSION_LABEL
 import com.example.model.AppLanguage
 import com.example.model.AppStrings
@@ -105,6 +115,11 @@ import com.example.ui.theme.SoftBlueText
 import com.example.ui.theme.TextWhite
 import java.util.Locale
 
+enum class SettingsTab(val tag: String) {
+    USER("settings_tab_user"),
+    API_KEY("settings_tab_api_key")
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
@@ -116,14 +131,33 @@ fun SettingsScreen(
     onDeleteApiKey: (ApiKeyField) -> Unit = {},
     onTestSingleProvider: (ApiKeyField, String) -> Unit = { _, _ -> },
     onLanguageChange: (AppLanguage) -> Unit = {},
-    onBack: (() -> Unit)? = null
+    onBack: (() -> Unit)? = null,
+    userId: String? = null,
+    userDisplayName: String? = null,
+    userEmail: String? = null,
+    userPhotoUrl: String? = null,
+    isSavingProfile: Boolean = false,
+    profileStatusMessage: String? = null,
+    onSaveProfileName: ((String) -> Unit)? = null,
+    onSignOut: (() -> Unit)? = null,
+    initialTab: SettingsTab = SettingsTab.USER
 ) {
     var draft by remember(currentSettings) { mutableStateOf(currentSettings) }
     var showVaultInputs by remember { mutableStateOf(false) }
+    var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
+    var nameDraft by remember(userDisplayName) { mutableStateOf(userDisplayName.orEmpty()) }
+    var copiedUserId by remember { mutableStateOf(false) }
     val strings = AppStrings.of(currentSettings.appLanguage)
+    val clipboard = LocalClipboardManager.current
 
     LaunchedEffect(currentSettings) {
         draft = currentSettings
+    }
+
+    LaunchedEffect(userDisplayName) {
+        if (!userDisplayName.isNullOrBlank()) {
+            nameDraft = userDisplayName
+        }
     }
 
     val missingProviders = remember(draft.assemblyKey, draft.groqKey1, draft.groqKey2, draft.geminiKey) {
@@ -189,28 +223,30 @@ fun SettingsScreen(
             }
         },
         bottomBar = {
-            Surface(
-                color = DarkBlueSurface,
-                shadowElevation = 6.dp,
-                border = BorderStroke(0.5.dp, OutlineCyanGlow)
-            ) {
-                Button(
-                    onClick = { onSaveSettings(draft) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                        .height(48.dp)
-                        .testTag("save_settings_button"),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue)
+            if (selectedTab == SettingsTab.API_KEY) {
+                Surface(
+                    color = DarkBlueSurface,
+                    shadowElevation = 6.dp,
+                    border = BorderStroke(0.5.dp, OutlineCyanGlow)
                 ) {
-                    Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = strings.saveSettings,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Button(
+                        onClick = { onSaveSettings(draft) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .height(48.dp)
+                            .testTag("save_settings_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue)
+                    ) {
+                        Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = strings.saveSettings,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }
@@ -224,6 +260,339 @@ fun SettingsScreen(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // Top 2-card switcher: User | API Key
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SettingsTabCard(
+                    title = if (strings.isEnglish) "User" else "User အကောင့်",
+                    subtitle = if (strings.isEnglish) "Profile & ID" else "Profile / ID",
+                    icon = Icons.Rounded.Person,
+                    selected = selectedTab == SettingsTab.USER,
+                    tag = SettingsTab.USER.tag,
+                    onClick = { selectedTab = SettingsTab.USER },
+                    modifier = Modifier.weight(1f)
+                )
+                SettingsTabCard(
+                    title = "API Key",
+                    subtitle = if (strings.isEnglish) "Keys & Output" else "Key / Video",
+                    icon = Icons.Rounded.Key,
+                    selected = selectedTab == SettingsTab.API_KEY,
+                    tag = SettingsTab.API_KEY.tag,
+                    onClick = { selectedTab = SettingsTab.API_KEY },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            if (selectedTab == SettingsTab.USER) {
+                // User Profile Hero Card
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = DarkBlueCard),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, OutlineCyanGlow),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_account_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            if (!userPhotoUrl.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = userPhotoUrl,
+                                    contentDescription = "Google Account",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(60.dp)
+                                        .clip(CircleShape)
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(60.dp)
+                                        .clip(CircleShape)
+                                        .background(ElectricBlue.copy(alpha = 0.2f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AccountCircle,
+                                        contentDescription = "Google Account",
+                                        tint = NeonCyan,
+                                        modifier = Modifier.size(40.dp)
+                                    )
+                                }
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = userDisplayName?.takeIf { it.isNotBlank() } ?: "Google User",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = TextWhite,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = userEmail?.takeIf { it.isNotBlank() } ?: "-",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SoftBlueText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Surface(
+                                    color = EmeraldSuccess.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(6.dp),
+                                    border = BorderStroke(0.6.dp, EmeraldSuccess.copy(alpha = 0.55f))
+                                ) {
+                                    Text(
+                                        text = if (strings.isEnglish) "Google Connected" else "Google အကောင့်ချိတ်ဆက်ပြီး",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = EmeraldSuccess,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = OutlineCyanSubtle)
+
+                        // User ID row with Copy button
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "User ID",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SoftBlueText
+                                )
+                                Text(
+                                    text = userId?.takeIf { it.isNotBlank() } ?: "-",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = TextWhite,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("settings_user_id_text")
+                                )
+                            }
+                            if (!userId.isNullOrBlank()) {
+                                OutlinedButton(
+                                    onClick = {
+                                        clipboard.setText(AnnotatedString(userId))
+                                        copiedUserId = true
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, OutlineCyanGlow),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("copy_user_id_button")
+                                ) {
+                                    Icon(
+                                        imageVector = if (copiedUserId) Icons.Rounded.CheckCircle else Icons.Rounded.ContentCopy,
+                                        contentDescription = "Copy User ID",
+                                        tint = if (copiedUserId) EmeraldSuccess else NeonCyan,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = if (copiedUserId) {
+                                            if (strings.isEnglish) "Copied" else "ကူးပြီး"
+                                        } else {
+                                            if (strings.isEnglish) "Copy" else "ကူးယူ"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (copiedUserId) EmeraldSuccess else NeonCyan
+                                    )
+                                }
+                            }
+                        }
+
+                        // Gmail row
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Email / Gmail",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SoftBlueText
+                            )
+                            Text(
+                                text = userEmail?.takeIf { it.isNotBlank() } ?: "-",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextWhite,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                // Edit Profile Card
+                if (onSaveProfileName != null) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, OutlineCyanGlow),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.Rounded.Edit, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
+                                Text(
+                                    text = if (strings.isEnglish) "Edit Profile" else "Profile ပြင်ဆင်ရန်",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = TextWhite,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            OutlinedTextField(
+                                value = nameDraft,
+                                onValueChange = { if (it.length <= 100) nameDraft = it },
+                                label = {
+                                    Text(if (strings.isEnglish) "Display Name" else "အသုံးပြုသူ အမည်")
+                                },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("profile_name_input"),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = NeonCyan,
+                                    unfocusedBorderColor = OutlineCyanGlow,
+                                    focusedTextColor = TextWhite,
+                                    unfocusedTextColor = TextWhite,
+                                    focusedLabelColor = NeonCyan,
+                                    unfocusedLabelColor = SoftBlueText
+                                )
+                            )
+
+                            if (!profileStatusMessage.isNullOrBlank()) {
+                                Text(
+                                    text = profileStatusMessage,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = EmeraldSuccess
+                                )
+                            }
+
+                            Button(
+                                onClick = { onSaveProfileName(nameDraft) },
+                                enabled = !isSavingProfile && nameDraft.trim().isNotEmpty(),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("save_profile_name_button")
+                            ) {
+                                if (isSavingProfile) {
+                                    CircularProgressIndicator(
+                                        color = TextWhite,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                } else {
+                                    Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                }
+                                Text(
+                                    text = if (strings.isEnglish) "Save Profile" else "Profile သိမ်းမည်",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Language quick toggle inside User tab
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, OutlineCyanGlow)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = strings.languageLabel,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextWhite,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            AppLanguage.entries.forEach { lang ->
+                                FilterChip(
+                                    selected = currentSettings.appLanguage == lang,
+                                    onClick = {
+                                        draft = draft.copy(appLanguage = lang)
+                                        onLanguageChange(lang)
+                                    },
+                                    label = { Text(lang.label, style = MaterialTheme.typography.labelSmall) },
+                                    modifier = Modifier.testTag("user_app_language_${lang.name}"),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = ElectricBlueContainer,
+                                        selectedLabelColor = NeonCyan
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (onSignOut != null) {
+                    OutlinedButton(
+                        onClick = onSignOut,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, ErrorCrimson.copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("sign_out_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Logout,
+                            contentDescription = "Sign Out",
+                            tint = ErrorCrimson,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (strings.isEnglish) "Sign Out" else "အကောင့်မှ ထွက်မည် (Sign Out)",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = ErrorCrimson,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            } else {
+
             // 0. App Language Selector (Myanmar / English)
             Card(
                 colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
@@ -279,7 +648,7 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
                         Text(
-                            text = "Nara Mini v1 မြန်မာအသံ",
+                            text = "မြန်မာအသံ ရွေးချယ်ရန်",
                             style = MaterialTheme.typography.titleSmall,
                             color = TextWhite,
                             fontWeight = FontWeight.Bold
@@ -649,12 +1018,6 @@ fun SettingsScreen(
                             connected = diagnosticState.groqConnected ?: if (draft.activeGroqKey().isNotBlank()) true else null,
                             tag = "groq_status"
                         )
-                        ProviderStatusRow(
-                            name = "Nara Mini v1 (TTS)",
-                            status = diagnosticState.naraStatus.ifBlank { "Key မလို" },
-                            connected = diagnosticState.naraConnected ?: true,
-                            tag = "nara_tts_status"
-                        )
                     }
 
                     HorizontalDivider(color = OutlineCyanSubtle)
@@ -826,7 +1189,76 @@ fun SettingsScreen(
                 }
             }
 
+            }
+
             Spacer(Modifier.height(6.dp))
+        }
+    }
+}
+
+@Composable
+private fun SettingsTabCard(
+    title: String,
+    subtitle: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    tag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) ElectricBlueContainer else DarkBlueSurface,
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) NeonCyan else OutlineCyanGlow
+        ),
+        modifier = modifier
+            .height(64.dp)
+            .testTag(tag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (selected) ElectricBlue.copy(alpha = 0.25f) else DarkBlueCard),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = if (selected) NeonCyan else SoftBlueText,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (selected) NeonCyan else TextWhite,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SoftBlueText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

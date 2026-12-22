@@ -22,11 +22,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.MovieCreation
 import androidx.compose.material.icons.rounded.PlayLesson
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -78,7 +78,6 @@ fun HomeScreen(
     onLanguageChange: (AppLanguage) -> Unit = {}
 ) {
     val strings = AppStrings.of(apiSettings.appLanguage)
-    val hasBackupStt = apiSettings.activeGroqKey().isNotBlank() || apiSettings.geminiKey.isNotBlank()
 
     Column(
         modifier = Modifier
@@ -286,52 +285,87 @@ fun HomeScreen(
             }
         }
 
-        // System & Backend Status Summary
+        // Compact API Key Readiness Card (NO TTS engine shown here)
+        val keysReady = apiSettings.missingRequiredProviders().isEmpty()
+        val hasBackupStt = apiSettings.activeGroqKey().isNotBlank() || apiSettings.geminiKey.isNotBlank()
         Card(
             colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
             shape = RoundedCornerShape(16.dp),
-            border = BorderStroke(1.dp, OutlineCyanGlow),
-            modifier = Modifier.fillMaxWidth()
+            border = BorderStroke(
+                1.dp,
+                if (keysReady) EmeraldSuccess.copy(alpha = 0.55f) else AmberWarning.copy(alpha = 0.65f)
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("home_api_key_status_card")
         ) {
             Column(
                 modifier = Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Icon(Icons.Rounded.Info, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
-                    Text(
-                        text = strings.statusTitle,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = TextWhite,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = if (keysReady) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = if (keysReady) EmeraldSuccess else AmberWarning,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = if (keysReady) {
+                                if (strings.isEnglish) "API Keys are ready" else "API Key များ အဆင်သင့်ဖြစ်နေပါပြီ"
+                            } else {
+                                if (strings.isEnglish) "API Key setup required" else "API Key ထည့်ဖို့ လိုအပ်နေပါသည်"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = if (keysReady) EmeraldSuccess else AmberWarning,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (!keysReady) {
+                        OutlinedButton(
+                            onClick = onOpenSettingsClick,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.7f)),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("home_open_api_settings_button")
+                        ) {
+                            Text(
+                                text = if (strings.isEnglish) "Add Key" else "Key ထည့်မည်",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AmberWarning,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
                 }
-                StatusLine(
-                    label = "Gemini (Primary • LLM & STT)",
+
+                HomeKeyStatusRow(
+                    label = "Gemini",
                     ready = apiSettings.geminiKey.isNotBlank(),
                     readyText = strings.keyReady,
                     missingText = strings.keyMissing
                 )
-                StatusLine(
-                    label = "Groq (Backup • LLM & Whisper)",
+                HomeKeyStatusRow(
+                    label = "Groq",
                     ready = apiSettings.activeGroqKey().isNotBlank(),
                     readyText = strings.keyReady,
                     missingText = if (apiSettings.geminiKey.isNotBlank()) strings.keyOptionalBackup else strings.keyMissing
                 )
-                StatusLine(
-                    label = "AssemblyAI (STT Primary)",
+                HomeKeyStatusRow(
+                    label = "AssemblyAI",
                     ready = apiSettings.assemblyKey.isNotBlank(),
                     readyText = strings.keyReady,
                     missingText = if (hasBackupStt) strings.keyOptionalBackup else strings.keyMissing
-                )
-                StatusLine(
-                    label = "Nara Mini v1 (Voiceover)",
-                    ready = true,
-                    readyText = strings.naraReadyText,
-                    missingText = ""
                 )
             }
         }
@@ -485,7 +519,7 @@ private fun HowToStepRow(
 }
 
 @Composable
-private fun StatusLine(
+private fun HomeKeyStatusRow(
     label: String,
     ready: Boolean,
     readyText: String,

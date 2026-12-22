@@ -100,7 +100,6 @@ class VoiceoverUiRobolectricTest {
                     onUpdateBlur = {},
                     onUpdateVideoOutput = { _, _ -> },
                     onUpdateWatermark = {},
-                    onUpdateOriginalAudioMix = {},
                     onOpenSettings = {},
                     onResumeActiveJob = {},
                     onStartPipeline = {}
@@ -118,6 +117,8 @@ class VoiceoverUiRobolectricTest {
         composeTestRule.onNodeWithTag("tile_watermark").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("tile_logo").assertDoesNotExist()
         composeTestRule.onNodeWithTag("tile_promo_clip").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("bgm_sfx_toggle").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("studio_save_preset_btn").assertDoesNotExist()
         composeTestRule.onNodeWithText("Burmese Dialogue Segment").assertDoesNotExist()
         composeTestRule.onNodeWithTag("sticky_live_preview").assertIsDisplayed()
 
@@ -143,7 +144,6 @@ class VoiceoverUiRobolectricTest {
                     onUpdateBlur = {},
                     onUpdateVideoOutput = { _, _ -> },
                     onUpdateWatermark = { transform -> updatedWatermark = transform(StudioOverlayConfig().watermarkConfig) },
-                    onUpdateOriginalAudioMix = {},
                     onOpenSettings = {},
                     onResumeActiveJob = {},
                     onStartPipeline = {}
@@ -170,13 +170,30 @@ class VoiceoverUiRobolectricTest {
                     currentSettings = ApiSettings(),
                     diagnosticState = ProviderDiagnosticState(),
                     onSaveSettings = { savedSettings = it },
-                    onTestConnections = { tested = true }
+                    onTestConnections = { tested = true },
+                    userId = "uid_test_123",
+                    userDisplayName = "NT Creator",
+                    userEmail = "creator@example.com",
+                    onSaveProfileName = {},
+                    onSignOut = {}
                 )
             }
         }
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithTag("nara_tts_status").performScrollTo().assertIsDisplayed()
+        // Default opens on User tab showing User ID & profile editor
+        composeTestRule.onNodeWithTag("settings_tab_user").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_tab_api_key").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_user_id_text").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("profile_name_input").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("sign_out_button").performScrollTo().assertIsDisplayed()
+
+        // Switch to API Key tab for existing settings & API key vault
+        composeTestRule.onNodeWithTag("settings_tab_api_key").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("nara_tts_status").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Nara Mini v1", substring = true).assertDoesNotExist()
         composeTestRule.onNodeWithTag("toggle_secure_vault_button").performScrollTo().performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("hf_token_input").performScrollTo().assertIsDisplayed()
@@ -430,6 +447,8 @@ class VoiceoverUiRobolectricTest {
             }
         }
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_tab_api_key").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("missing_providers_banner").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("api_usage_transparency_card").performScrollTo().assertIsDisplayed()
@@ -467,6 +486,8 @@ class VoiceoverUiRobolectricTest {
                 )
             }
         }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_tab_api_key").performScrollTo().performClick()
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("providers_ready_banner").performScrollTo().assertIsDisplayed()

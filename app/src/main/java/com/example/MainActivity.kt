@@ -27,11 +27,16 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -42,11 +47,16 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.auth.attemptAutoSignIn
+import com.example.auth.authStateFlow
+import com.example.auth.signOut
+import com.example.data.UserProfileRepository
 import com.example.model.AppStrings
 import com.example.model.AppTab
 import com.example.model.ROUTE_SCRIPT_PROCESSING
 import com.example.model.ROUTE_SCRIPT_RESULT
 import com.example.model.ROUTE_SETTINGS
+import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.ProcessExportScreen
 import com.example.ui.screens.ProjectsScreen
@@ -62,6 +72,9 @@ import com.example.ui.theme.NTRecapTheme
 import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.SoftBlueText
 import com.example.viewmodel.StudioViewModel
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -73,15 +86,60 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             NTRecapTheme {
-                StudioShell()
+                AppRoot()
             }
         }
     }
 }
 
 @Composable
-private fun StudioShell() {
+private fun AppRoot() {
+    val auth = remember { Firebase.auth }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    var autoSignInChecked by remember { mutableStateOf(auth.currentUser != null) }
+
+    LaunchedEffect(Unit) {
+        if (!autoSignInChecked) {
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = { autoSignInChecked = true },
+                onUnauthenticated = { autoSignInChecked = true },
+                scope = scope
+            )
+        }
+    }
+
+    val user = currentUser
+    if (user == null) {
+        AuthScreen(
+            onAuthSuccess = { /* AuthStateListener updates currentUser reactively */ }
+        )
+    } else {
+        LaunchedEffect(user.uid) {
+            UserProfileRepository(context.applicationContext).upsertUserProfile(user)
+        }
+        key(user.uid) {
+            StudioShell(
+                currentUser = user,
+                onSignOut = {
+                    signOut(credentialManager = credentialManager, scope = scope)
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun StudioShell(
+    currentUser: FirebaseUser,
+    onSignOut: () -> Unit
+) {
     val studioViewModel: StudioViewModel = viewModel(
+        key = currentUser.uid,
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) {
@@ -89,7 +147,7 @@ private fun StudioShell() {
                 }
                 StudioViewModel(
                     appContext = app.applicationContext,
-                    currentUserId = "default_local"
+                    currentUserId = currentUser.uid
                 )
             }
         }
@@ -230,7 +288,6 @@ private fun StudioShell() {
                     onUpdateWatermark = studioViewModel::updateWatermarkConfig,
                     onLogoPicked = studioViewModel::setWatermarkLogo,
                     onClearLogo = studioViewModel::clearWatermarkLogo,
-                    onUpdateOriginalAudioMix = studioViewModel::updateOriginalAudioMix,
                     onOpenSettings = { openSettings() },
                     onResumeActiveJob = { navigateToTab(AppTab.PROCESSING) },
                     onStartPipeline = {
@@ -247,10 +304,7 @@ private fun StudioShell() {
                             navigateToTab(AppTab.PROCESSING)
                         }
                     },
-                    onSelectTone = studioViewModel::updateContentTone,
-                    onSaveStylePreset = studioViewModel::saveStylePreset,
-                    onApplyStylePreset = studioViewModel::applyStylePreset,
-                    onDeleteStylePreset = studioViewModel::deleteStylePreset
+                    onSelectTone = studioViewModel::updateContentTone
                 )
             }
 
@@ -379,6 +433,12 @@ private fun StudioShell() {
             }
 
             composable(ROUTE_SETTINGS) {
+                val settingsContext = LocalContext.current
+                val profileRepo = remember(settingsContext) { UserProfileRepository(settingsContext.applicationContext) }
+                var displayNameOverride by remember(currentUser.uid) { mutableStateOf(currentUser.displayName.orEmpty()) }
+                var isSavingProfile by remember { mutableStateOf(false) }
+                var profileStatusMessage by remember { mutableStateOf<String?>(null) }
+
                 SettingsScreen(
                     currentSettings = apiSettings,
                     diagnosticState = diagnosticState,
@@ -390,7 +450,31 @@ private fun StudioShell() {
                     onDeleteApiKey = studioViewModel::deleteApiKey,
                     onTestSingleProvider = studioViewModel::testSingleProviderConnection,
                     onLanguageChange = studioViewModel::updateAppLanguage,
-                    onBack = { navController.popBackStack() }
+                    onBack = { navController.popBackStack() },
+                    userId = com.example.auth.formatShortUserId(currentUser.uid),
+                    userDisplayName = displayNameOverride.ifBlank { currentUser.displayName },
+                    userEmail = currentUser.email,
+                    userPhotoUrl = currentUser.photoUrl?.toString(),
+                    isSavingProfile = isSavingProfile,
+                    profileStatusMessage = profileStatusMessage,
+                    onSaveProfileName = { newName ->
+                        scope.launch {
+                            isSavingProfile = true
+                            profileStatusMessage = null
+                            val res = profileRepo.updateDisplayName(newName)
+                            isSavingProfile = false
+                            res.fold(
+                                onSuccess = { savedName ->
+                                    displayNameOverride = savedName
+                                    profileStatusMessage = "Profile အမည်ကို သိမ်းဆည်းပြီးပါပြီ"
+                                },
+                                onFailure = { err ->
+                                    snackbarHostState.showSnackbar(err.message ?: "Profile ပြင်ဆင်၍ မရပါ")
+                                }
+                            )
+                        }
+                    },
+                    onSignOut = onSignOut
                 )
             }
         }

@@ -16,8 +16,8 @@ val NeonCyan = Color(0xFF0077B6)             // High-contrast ocean cyan-blue ac
 val NeonCyanContainer = Color(0xFFE0F2FE)    // Soft sky-blue badge container
 
 val TextWhite = Color(0xFF0F172A)            // Primary deep slate ink on white surfaces
-val SoftBlueText = Color(0xFF475569)         // Secondary slate text
-val MutedBlueText = Color(0xFF64748B)        // Tertiary muted slate text
+val SoftBlueText = Color(0xFF194B94)         // Rich deep sapphire blue (mostly blue, touch of dark)
+val MutedBlueText = Color(0xFF2B62B0)        // Medium-deep royal blue tertiary text
 
 val OutlineCyanGlow = Color(0xFFCBD5E1)      // Crisp light border
 val OutlineCyanSubtle = Color(0xFFE2E8F0)    // Hairline divider border

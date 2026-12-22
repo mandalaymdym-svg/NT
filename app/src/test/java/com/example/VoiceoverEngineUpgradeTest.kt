@@ -440,7 +440,8 @@ class VoiceoverEngineUpgradeTest {
         assertTrue(groqStatus.contains("ချိတ်ဆက်ပြီး"))
         assertTrue(asmStatus.contains("ချိတ်ဆက်ပြီး"))
         assertTrue(naraStatus.contains("ချိတ်ဆက်ပြီး"))
-        assertTrue(naraStatus.contains(NARA_MINI_MODEL_ID))
+        assertTrue(naraStatus.contains("အသင့်ဖြစ်ပါပြီ"))
+        assertTrue(!naraStatus.contains(NARA_MINI_MODEL_ID))
         assertEquals(DetectedLanguage.MYANMAR, LanguageAndVoiceRouter.detectLanguage("သဘာဝကျသော မြန်မာစကား"))
     }
 
@@ -1472,6 +1473,18 @@ class VoiceoverEngineUpgradeTest {
         assertEquals(400, mixed.size)
         assertTrue(mixed[50] > mixed[350])
         assertTrue(mixed[350] > 0)
+    }
+
+    @Test
+    fun `formatShortUserId returns deterministic 8-digit numeric id`() {
+        val idA1 = com.example.auth.formatShortUserId("firebase_uid_alpha_12345")
+        val idA2 = com.example.auth.formatShortUserId("firebase_uid_alpha_12345")
+        val idB = com.example.auth.formatShortUserId("firebase_uid_beta_98765")
+        assertEquals(8, idA1.length)
+        assertTrue(idA1.all { it.isDigit() })
+        assertEquals(idA1, idA2)
+        assertTrue(idA1 != idB)
+        assertEquals("-", com.example.auth.formatShortUserId("   "))
     }
 }
 

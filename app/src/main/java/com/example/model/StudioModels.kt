@@ -244,8 +244,8 @@ data class StudioOverlayConfig(
     val subtitleConfig: SubtitleConfig = SubtitleConfig(),
     val blurConfig: BlurOverlayConfig = BlurOverlayConfig(),
     val watermarkConfig: WatermarkConfig = WatermarkConfig(),
-    // Dialogue-removed original BGM & SFX mix level (0% = voiceover only, 35% default = balanced BGM/SFX bed)
-    val originalAudioMixLevel: Float = 0.35f,
+    // Original video audio is completely muted (0% = Burmese voiceover only)
+    val originalAudioMixLevel: Float = 0.0f,
     val voiceVolumeLevel: Float = 1.0f,
     val aspectRatioOption: VideoAspectRatioOption = VideoAspectRatioOption.ORIGINAL,
     val qualityOption: VideoQualityOption = VideoQualityOption.FHD_1080P
@@ -517,7 +517,7 @@ enum class RecordingSyncMode(val label: String, val shortLabel: String) {
 
 enum class ScriptPipelineStepType(val label: String, val subtitle: String) {
     PREPARE_SOURCE("Source စစ်ဆေးခြင်း", "Recording Video သို့မဟုတ် Screenshot ပုံများနှင့် Script စစ်ဆေးနေသည်"),
-    VOICEOVER("မြန်မာအသံ ပြင်ဆင်ခြင်း", "Nara Mini v1 မြန်မာအသံ ဖန်တီး/စစ်ဆေးနေသည်"),
+    VOICEOVER("မြန်မာအသံ ပြင်ဆင်ခြင်း", "မြန်မာအသံ ဖန်တီး/စစ်ဆေးနေသည်"),
     TIMING_SYNC("အချိန်ကိုက် ညှိနှိုင်းခြင်း", "Source ကြာချိန်နှင့် စာတန်း Timing ချိန်ညှိနေသည်"),
     RENDER_VIDEO("Clip Video (MP4) ထုတ်လုပ်ခြင်း", "အသံ၊ စာတန်းနှင့် Effect များ ပေါင်းစပ် Encoding ပြုလုပ်နေသည်"),
     GENERATE_ASSETS("Thumbnail & Hashtags", "9:16 Cover ပုံ 4 ပုံ၊ ခေါင်းစဉ်နှင့် Hashtags ပြင်ဆင်နေသည်")
@@ -612,7 +612,7 @@ enum class PipelineStepType(val label: String, val subtitle: String) {
     TRANSCRIBE("အသံမှ စာသားပြောင်းခြင်း", "အသံထုတ်ယူပြီး AssemblyAI / Groq / Gemini ဖြင့် Timestamp ဖမ်းယူနေသည်"),
     SELECT_DIALOGUE("Dialogue ရွေးချယ်ခြင်း", "ဇာတ်ကောင်စကားပြောများကိုသာ စစ်ထုတ်ရွေးချယ်နေသည်"),
     TRANSLATE("မြန်မာဘာသာ ပြောင်းလဲခြင်း", "Gemini / Groq ဖြင့် နေ့စဉ်သုံး မြန်မာ Unicode စကားပြော ပြောင်းနေသည်"),
-    VOICEOVER("မြန်မာအသံ ထုတ်လုပ်ခြင်း", "Nara Mini v1 ($NARA_MINI_MODEL_ID) ဖြင့် မြန်မာအသံ ဖန်တီးနေသည်"),
+    VOICEOVER("မြန်မာအသံ ထုတ်လုပ်ခြင်း", "မြန်မာအသံ ဖန်တီးနေသည်"),
     SYNC_TIMELINE("စာတန်းထိုး ပြင်ဆင်ခြင်း", "တကယ့် Audio Duration ဖြင့် Timeline နှင့် Timing တိုက်စစ်နေသည်"),
     PREPARE_RENDER("ဗီဒီယို Render အတွက် ပြင်ဆင်ခြင်း", "Dialogue ဖျောက်ပြီး BGM/SFX + မြန်မာအသံ Pipeline ပြင်ဆင်နေသည်")
 }

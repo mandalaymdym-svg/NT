@@ -144,8 +144,7 @@ class StudioViewModel(
         viewModelScope.launch {
             val savedWatermark = settingsRepo.savedWatermarkConfigFlow.first()
             val currentCfg = settingsRepo.apiSettingsFlow.first()
-            val savedAudioMix = (settingsRepo.savedAudioMixFlow.first()
-                ?: com.example.audio.DialogueRemover.DEFAULT_BGM_MIX_LEVEL).coerceIn(0f, 1.0f)
+            val savedAudioMix = 0f
             val savedDraft = runCatching { settingsRepo.scriptDraftFlow.first() }.getOrNull()
 
             _uiState.update { state ->
@@ -238,7 +237,7 @@ class StudioViewModel(
                 codecSummary = if (hasExportedVideo) {
                     "H.264 / AAC MP4"
                 } else {
-                    "Nara Mini v1 WAV Audio Pipeline (Original Audio Removed)"
+                    "မြန်မာအသံ WAV Audio Pipeline (မူရင်းအသံ ဖယ်ရှားထားသည်)"
                 },
                 aspectRatioOption = aspect,
                 qualityOption = quality,
@@ -566,13 +565,12 @@ class StudioViewModel(
         }
     }
 
-    fun updateOriginalAudioMix(level: Float) {
-        val clamped = level.coerceIn(0f, 1.0f)
+    fun updateOriginalAudioMix(@Suppress("UNUSED_PARAMETER") level: Float) {
         _uiState.update { state ->
-            state.copy(overlayConfig = state.overlayConfig.copy(originalAudioMixLevel = clamped))
+            state.copy(overlayConfig = state.overlayConfig.copy(originalAudioMixLevel = 0f))
         }
         viewModelScope.launch {
-            settingsRepo.saveOriginalAudioMix(clamped)
+            settingsRepo.saveOriginalAudioMix(0f)
         }
     }
 
@@ -733,7 +731,7 @@ class StudioViewModel(
                     }
                 }
                 ApiKeyField.HUGGING_FACE -> {
-                    _diagnosticState.update { it.copy(isTesting = true, naraStatus = "Nara Mini v1 စစ်ဆေးနေသည်...") }
+                    _diagnosticState.update { it.copy(isTesting = true, naraStatus = "မြန်မာအသံ စနစ် စစ်ဆေးနေသည်...") }
                     val res = runCatching {
                         apiClient.testNaraMiniConnection(
                             huggingFaceToken = trimmed,
@@ -746,7 +744,7 @@ class StudioViewModel(
                             naraConnected = res.isSuccess,
                             naraStatus = res.fold(
                                 onSuccess = { s -> s },
-                                onFailure = { e -> RecapApiClient.redactSecrets(e.message, trimmed).ifBlank { "Nara Mini v1 မရနိုင်ပါ" } }
+                                onFailure = { e -> RecapApiClient.redactSecrets(e.message, trimmed).ifBlank { "မြန်မာအသံ စနစ် မရနိုင်ပါ" } }
                             )
                         )
                     }
@@ -764,7 +762,7 @@ class StudioViewModel(
                     groqStatus = if (creds.groqPrimaryKey.isNotBlank()) "စစ်ဆေးနေသည်..." else "Key မထည့်ရသေးပါ",
                     geminiStatus = if (creds.geminiKey.isNotBlank()) "စစ်ဆေးနေသည်..." else "Key မထည့်ရသေးပါ",
                     assemblyStatus = if (creds.assemblyAiKey.isNotBlank()) "စစ်ဆေးနေသည်..." else "Key မထည့်ရသေးပါ",
-                    naraStatus = "Nara Mini v1 ချိတ်ဆက်မှု စစ်ဆေးနေသည်..."
+                    naraStatus = "မြန်မာအသံ စနစ် စစ်ဆေးနေသည်..."
                 )
             }
 
@@ -812,7 +810,7 @@ class StudioViewModel(
                     naraConnected = naraRes.isSuccess,
                     naraStatus = naraRes.fold(
                         onSuccess = { s -> s },
-                        onFailure = { e -> RecapApiClient.redactSecrets(e.message, creds.huggingFaceToken).ifBlank { "Nara Mini v1 မရနိုင်ပါ" } }
+                        onFailure = { e -> RecapApiClient.redactSecrets(e.message, creds.huggingFaceToken).ifBlank { "မြန်မာအသံ စနစ် မရနိုင်ပါ" } }
                     )
                 )
             }
@@ -1096,7 +1094,7 @@ class StudioViewModel(
                     markStep(
                         currentStep,
                         PipelineStepStatus.IN_PROGRESS,
-                        "Nara Mini v1 (${voicePreset.displayName}) ဖြင့် အမြန်ဆုံး အပြိုင်အသံထုတ်လုပ်နေသည်..."
+                        "မြန်မာအသံ (${voicePreset.displayName}) ထုတ်လုပ်နေသည်..."
                     )
                     // Wait only briefly for warm-up if still running, otherwise start synthesizing immediately
                     if (warmUpJob.isActive) {
@@ -1131,17 +1129,17 @@ class StudioViewModel(
                             val stepFrac = completedCount.toFloat() / totalCount.toFloat()
                             updateProgress(
                                 0.58f + stepFrac * 0.22f,
-                                "Nara Mini v1 Voiceover $completedCount/$totalCount (${measuredMs}ms)..."
+                                "မြန်မာအသံ ထုတ်လုပ်နေသည် $completedCount/$totalCount (${measuredMs}ms)..."
                             )
                         }
                     )
                     voicedSegments.addAll(synthesized)
                     jobEntity = jobEntity.copy(
                         segmentsJson = RecapJobRepository.encodeSegments(voicedSegments),
-                        voiceoverSummary = "Nara Mini v1 (${voicePreset.displayName})"
+                        voiceoverSummary = "မြန်မာအသံ (${voicePreset.displayName})"
                     )
-                    persistProgress(currentStep, 0.80f, "Nara Mini v1 အသံဖိုင်များ ပြီးစီးပါပြီ", completed = true)
-                    markStep(currentStep, PipelineStepStatus.COMPLETED, "Nara Mini v1 မြန်မာအသံ ${voicedSegments.size} ခု ထုတ်လုပ်ပြီးပါပြီ")
+                    persistProgress(currentStep, 0.80f, "မြန်မာအသံဖိုင်များ ပြီးစီးပါပြီ", completed = true)
+                    markStep(currentStep, PipelineStepStatus.COMPLETED, "မြန်မာအသံ ${voicedSegments.size} ခု ထုတ်လုပ်ပြီးပါပြီ")
                 }
 
                 // 6. စာတန်းထိုး ပြင်ဆင်ခြင်း (Subtitle & Dialogue Timeline Sync Validation)
@@ -1154,7 +1152,7 @@ class StudioViewModel(
                     durationMs = meta.durationMs,
                     segments = voicedSegments,
                     voiceVolumeLevel = settings.voiceVolume,
-                    originalBgMixLevel = overlaySnap.originalAudioMixLevel
+                    originalBgMixLevel = 0f
                 )
                 val conflictCount = timelineResult.syncedSegments.count { it.hasTimingConflict }
                 val encodedTimelineJson = RecapJobRepository.encodeSegments(timelineResult.syncedSegments)
@@ -1221,7 +1219,7 @@ class StudioViewModel(
                     outputDurationMs = measuredMasterMs.coerceAtLeast(meta.durationMs),
                     isValidated = false,
                     validationSummary = "",
-                    voiceoverSummary = "Nara Mini v1 (${settings.naraVoicePreset.displayName})"
+                    voiceoverSummary = "မြန်မာအသံ (${settings.naraVoicePreset.displayName})"
                 )
                 lastPersistedJob = jobEntity
                 jobRepo.saveJob(jobEntity)
@@ -1398,7 +1396,7 @@ class StudioViewModel(
 
                 // Rebuild audio with latest voice volume and dialogue-removed BGM/SFX mix level.
                 val latestVoiceVolume = apiSettings.value.voiceVolume
-                val latestBgMix = _uiState.value.overlayConfig.originalAudioMixLevel.coerceIn(0f, 1.0f)
+                val latestBgMix = 0f
                 val voicePcm = if (segments.all { seg -> !seg.voiceAudioPath.isNullOrBlank() && File(seg.voiceAudioPath).exists() }) {
                     VideoProcessor.buildSyncedTimelineAudio(
                         context = context,
@@ -1986,14 +1984,14 @@ class StudioViewModel(
     fun applyStylePreset(preset: com.example.model.StylePreset) {
         _uiState.update {
             it.copy(
-                overlayConfig = preset.overlayConfig,
+                overlayConfig = preset.overlayConfig.copy(originalAudioMixLevel = 0f),
                 userNotice = "Style Preset '${preset.name}' အသုံးပြုပြီးပါပြီ"
             )
         }
         viewModelScope.launch {
             runCatching {
                 settingsRepo.saveWatermarkConfig(preset.overlayConfig.watermarkConfig)
-                settingsRepo.saveOriginalAudioMix(preset.overlayConfig.originalAudioMixLevel)
+                settingsRepo.saveOriginalAudioMix(0f)
             }
         }
     }
@@ -2239,7 +2237,7 @@ class StudioViewModel(
                 it.copy(
                     promoClipState = it.promoClipState.copy(
                         isGeneratingVoice = true,
-                        voiceStatusText = "Nara Mini v1 ဖြင့် မြန်မာအသံ စတင်ထုတ်နေသည်...",
+                        voiceStatusText = "မြန်မာအသံ စတင်ထုတ်နေသည်...",
                         savedWavPathLabel = null
                     )
                 )
@@ -2592,7 +2590,7 @@ class StudioViewModel(
                 updateScriptStep(
                     type = com.example.model.ScriptPipelineStepType.VOICEOVER,
                     status = PipelineStepStatus.IN_PROGRESS,
-                    detail = "Nara Mini v1 မြန်မာအသံ စစ်ဆေးနေသည်...",
+                    detail = "မြန်မာအသံ စစ်ဆေးနေသည်...",
                     overallProgress = 0.18f,
                     renderStatus = "မြန်မာအသံ ပြင်ဆင်နေသည်..."
                 )
@@ -2605,9 +2603,9 @@ class StudioViewModel(
                     updateScriptStep(
                         type = com.example.model.ScriptPipelineStepType.VOICEOVER,
                         status = PipelineStepStatus.IN_PROGRESS,
-                        detail = "Nara Mini v1 ဖြင့် မြန်မာအသံ အလိုအလျောက် ထုတ်နေသည်...",
+                        detail = "မြန်မာအသံ အလိုအလျောက် ထုတ်နေသည်...",
                         overallProgress = 0.22f,
-                        renderStatus = "Nara Mini v1 မြန်မာအသံ ထုတ်နေသည်..."
+                        renderStatus = "မြန်မာအသံ ထုတ်နေသည်..."
                     )
                     val (genPath, genDur) = synthesizePromoVoiceInternal(promo.scriptText)
                     activeWavPath = genPath
@@ -3121,7 +3119,7 @@ internal suspend fun synthesizeSegmentsConcurrently(
                     detectedLanguage = outcome.detectedLanguage
                     measuredMs = measureDurationMs(audioOut.absolutePath)
                     if (measuredMs <= 0L) {
-                        throw IllegalStateException("Nara Mini v1 အသံဖိုင် Duration တိုင်းတာ၍ မရပါ (${audioOut.name})။")
+                        throw IllegalStateException("အသံဖိုင် Duration တိုင်းတာ၍ မရပါ (${audioOut.name})။")
                     }
                 }
 
@@ -3156,7 +3154,7 @@ internal suspend fun synthesizeSegmentsConcurrently(
 
                 val hasTimingConflict = measuredMs > maxAllowedWindowMs
                 val conflictMsg = if (hasTimingConflict) {
-                    "Timing Conflict: မူရင်း ${maxAllowedWindowMs}ms အတွင်း Nara Audio ${measuredMs}ms မဆံ့ပါ"
+                    "Timing Conflict: မူရင်း ${maxAllowedWindowMs}ms အတွင်း မြန်မာအသံ ${measuredMs}ms မဆံ့ပါ"
                 } else null
 
                 val completedCount = doneCounter.incrementAndGet()

@@ -52,7 +52,7 @@ object SubtitleCueGenerator {
 
             val audioPath = seg.voiceAudioPath.orEmpty().trim()
             if (requireVoiceAudio && audioPath.isEmpty()) {
-                throw IllegalStateException("Dialogue #${seg.index + 1} အတွက် Nara Mini v1 အသံဖိုင် မတွေ့ရှိပါ။")
+                throw IllegalStateException("Dialogue #${seg.index + 1} အတွက် မြန်မာအသံဖိုင် မတွေ့ရှိပါ။")
             }
 
             val rawStart = if (seg.finalEndMs > seg.finalStartMs) seg.finalStartMs else seg.startMs

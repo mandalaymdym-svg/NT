@@ -313,13 +313,13 @@ class RecapApiClient(
             client.newCall(reqBuilder.build()).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful || !raw.contains("generate")) {
-                    throw IllegalStateException("Nara Mini v1 Endpoint (${resp.code}) မရနိုင်ပါ။")
+                    throw IllegalStateException("မြန်မာအသံ စနစ် (${resp.code}) မရနိုင်ပါ။")
                 }
-                "ချိတ်ဆက်ပြီး • Valid ($NARA_MINI_MODEL_ID)"
+                "ချိတ်ဆက်ပြီး • အသင့်ဖြစ်ပါပြီ"
             }
         } catch (e: Exception) {
             throw IllegalStateException(
-                redactSecrets(e.message, huggingFaceToken).ifBlank { "Nara Mini v1 ချိတ်ဆက်၍ မရပါ။" },
+                redactSecrets(e.message, huggingFaceToken).ifBlank { "မြန်မာအသံ စနစ် ချိတ်ဆက်၍ မရပါ။" },
                 e
             )
         }
@@ -1663,7 +1663,7 @@ class RecapApiClient(
         }
 
         throw VoiceProviderUnavailableException(
-            "Nara Mini v1 ($NARA_MINI_MODEL_ID) မှ အသံထုတ်လုပ်၍ မရပါ - ${redactSecrets(lastError?.message, huggingFaceToken).ifBlank { "Server မအောင်မြင်ပါ" }}",
+            "မြန်မာအသံ ထုတ်လုပ်၍ မရပါ - ${redactSecrets(lastError?.message, huggingFaceToken).ifBlank { "Server မအောင်မြင်ပါ" }}",
             lastError
         )
     }
@@ -1699,10 +1699,10 @@ class RecapApiClient(
         val eventId = client.newCall(postReqBuilder.build()).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
-                throw IllegalStateException("Nara Mini v1 HTTP ${resp.code}: ${extractErrorMsg(raw, huggingFaceToken)}")
+                throw IllegalStateException("မြန်မာအသံ ထုတ်လုပ်မှု HTTP ${resp.code}: ${extractErrorMsg(raw, huggingFaceToken)}")
             }
             JSONObject(raw).optString("event_id", "").ifBlank {
-                throw IllegalStateException("Nara Mini v1 event_id ပြန်မရရှိပါ။")
+                throw IllegalStateException("မြန်မာအသံ တောင်းဆိုမှု ပြန်လည်ရရှိခြင်း မရှိပါ။")
             }
         }
 
@@ -1716,7 +1716,7 @@ class RecapApiClient(
         val sseBody = client.newCall(sseReqBuilder.build()).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
-                throw IllegalStateException("Nara Mini v1 Stream HTTP ${resp.code}: ${extractErrorMsg(raw, huggingFaceToken)}")
+                throw IllegalStateException("မြန်မာအသံ Stream HTTP ${resp.code}: ${extractErrorMsg(raw, huggingFaceToken)}")
             }
             raw
         }
@@ -1728,9 +1728,9 @@ class RecapApiClient(
         }
         return client.newCall(dlReqBuilder.build()).execute().use { resp ->
             if (!resp.isSuccessful) {
-                throw IllegalStateException("Nara Mini v1 Audio Download HTTP ${resp.code}")
+                throw IllegalStateException("မြန်မာအသံ ဒေါင်းလုဒ် HTTP ${resp.code}")
             }
-            resp.body?.bytes() ?: throw IllegalStateException("Nara Mini v1 Audio bytes ဗလာဖြစ်နေပါသည်။")
+            resp.body?.bytes() ?: throw IllegalStateException("မြန်မာအသံ ဖိုင်ဗလာဖြစ်နေပါသည်။")
         }
     }
 
@@ -1755,24 +1755,24 @@ class RecapApiClient(
         }
 
         if (errorData != null) {
-            throw IllegalStateException("Nara Mini v1 Inference အမှား - ${redactSecrets(errorData)}")
+            throw IllegalStateException("မြန်မာအသံ ထုတ်လုပ်မှု အမှား - ${redactSecrets(errorData)}")
         }
         val jsonText = completeDataJson
-            ?: throw IllegalStateException("Nara Mini v1 မှ အပြီးသတ် အသံရလဒ် မရရှိပါ။")
+            ?: throw IllegalStateException("အပြီးသတ် မြန်မာအသံ ရလဒ် မရရှိပါ။")
 
         val arr = JSONArray(jsonText)
         val firstObj = arr.optJSONObject(0)
-            ?: throw IllegalStateException("Nara Mini v1 မှ FileData JSON မမှန်ကန်ပါ။")
+            ?: throw IllegalStateException("မြန်မာအသံ ဒေတာ မမှန်ကန်ပါ။")
         val directUrl = firstObj.optString("url", "").trim()
         if (directUrl.isNotBlank()) return directUrl
         val path = firstObj.optString("path", "").trim()
         if (path.isNotBlank()) return "${baseUrl.trimEnd('/')}/gradio_api/file=$path"
-        throw IllegalStateException("Nara Mini v1 Audio URL မတွေ့ရှိပါ။")
+        throw IllegalStateException("မြန်မာအသံ ဖိုင်လင့်ခ် မတွေ့ရှိပါ။")
     }
 
     internal fun validateNonSilentAudioBytes(bytes: ByteArray) {
         if (bytes.size <= 44) {
-            throw IllegalStateException("Nara Mini v1 မှ ဗလာအသံဖိုင် (${bytes.size} bytes) ပြန်လာပါသည်။")
+            throw IllegalStateException("ဗလာအသံဖိုင် (${bytes.size} bytes) ပြန်လာပါသည်။")
         }
         val isWav = bytes.size >= 44 &&
             bytes[0] == 'R'.code.toByte() &&
@@ -1782,7 +1782,7 @@ class RecapApiClient(
         if (!isWav) {
             // Non-WAV compressed audio must still have meaningful size
             if (bytes.size < 512) {
-                throw IllegalStateException("Nara Mini v1 အသံဖိုင် အရွယ်အစား မလုံလောက်ပါ။")
+                throw IllegalStateException("မြန်မာအသံဖိုင် အရွယ်အစား မလုံလောက်ပါ။")
             }
             return
         }
@@ -1790,7 +1790,7 @@ class RecapApiClient(
         val dataOffset = findWavDataOffset(bytes) ?: 44
         val pcmLen = (bytes.size - dataOffset).coerceAtLeast(0)
         if (pcmLen < 400) {
-            throw IllegalStateException("Nara Mini v1 WAV အသံဒေတာ တိုလွန်းပါသည်။")
+            throw IllegalStateException("မြန်မာအသံ WAV ဒေတာ တိုလွန်းပါသည်။")
         }
         val bb = ByteBuffer.wrap(bytes, dataOffset, pcmLen - (pcmLen % 2)).order(ByteOrder.LITTLE_ENDIAN)
         var peak = 0
@@ -1799,7 +1799,7 @@ class RecapApiClient(
             if (s > peak) peak = s
         }
         if (peak < 50) {
-            throw IllegalStateException("Nara Mini v1 မှ အသံမပါသော Silence Output ထွက်လာပါသည်။")
+            throw IllegalStateException("အသံမပါသော Silence Output ထွက်လာပါသည်။")
         }
     }
 

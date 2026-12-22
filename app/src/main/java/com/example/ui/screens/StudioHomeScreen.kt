@@ -33,7 +33,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.BrandingWatermark
-import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AspectRatio
@@ -42,11 +41,9 @@ import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.MovieCreation
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Subtitles
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -62,16 +59,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -92,7 +83,6 @@ import com.example.model.BlurOverlayConfig
 import com.example.model.ContentTone
 import com.example.model.OverlayGridPosition
 import com.example.model.StudioToolTab
-import com.example.model.StylePreset
 import com.example.model.SubtitleConfig
 import com.example.model.SubtitleFontFamily
 import com.example.model.SubtitleTextAlign
@@ -101,7 +91,6 @@ import com.example.model.VideoQualityOption
 import com.example.model.WatermarkConfig
 import com.example.model.WatermarkFontWeight
 import com.example.ui.components.LivePreviewStage
-import com.example.ui.theme.BorderCyanHighlight
 import com.example.ui.theme.DarkBlueCard
 import com.example.ui.theme.DarkBlueSurface
 import com.example.ui.theme.DeepNavy
@@ -131,20 +120,14 @@ fun StudioHomeScreen(
     onUpdateBlur: ((BlurOverlayConfig) -> BlurOverlayConfig) -> Unit,
     onUpdateVideoOutput: (VideoAspectRatioOption, VideoQualityOption) -> Unit,
     onUpdateWatermark: ((WatermarkConfig) -> WatermarkConfig) -> Unit,
-    onUpdateOriginalAudioMix: (Float) -> Unit,
     onOpenSettings: () -> Unit,
     onResumeActiveJob: () -> Unit,
     onStartPipeline: () -> Unit,
     onLogoPicked: (Uri) -> Unit = {},
     onClearLogo: () -> Unit = {},
-    onSelectTone: (ContentTone) -> Unit = {},
-    onSaveStylePreset: (String) -> Unit = {},
-    onApplyStylePreset: (StylePreset) -> Unit = {},
-    onDeleteStylePreset: (String) -> Unit = {}
+    onSelectTone: (ContentTone) -> Unit = {}
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    var showSavePresetDialog by remember { mutableStateOf(false) }
-    var presetNameInput by remember { mutableStateOf("") }
 
     val videoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -165,48 +148,6 @@ fun StudioHomeScreen(
     }
     val launchLogoPick = {
         logoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-    }
-
-    if (showSavePresetDialog) {
-        AlertDialog(
-            onDismissRequest = { showSavePresetDialog = false },
-            containerColor = DarkBlueSurface,
-            title = { Text("Style Preset သိမ်းဆည်းမည်", color = NeonCyan, fontWeight = FontWeight.Bold) },
-            text = {
-                OutlinedTextField(
-                    value = presetNameInput,
-                    onValueChange = { presetNameInput = it },
-                    label = { Text("Preset နာမည် (ဥပမာ- TikTok Thriller)") },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = NeonCyan,
-                        unfocusedBorderColor = OutlineCyanGlow,
-                        focusedTextColor = TextWhite,
-                        unfocusedTextColor = TextWhite
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (presetNameInput.isNotBlank()) {
-                            onSaveStylePreset(presetNameInput.trim())
-                            presetNameInput = ""
-                            showSavePresetDialog = false
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue)
-                ) {
-                    Text("သိမ်းမည်")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showSavePresetDialog = false }) {
-                    Text("မလုပ်တော့ပါ", color = SoftBlueText)
-                }
-            }
-        )
     }
 
     Scaffold(
@@ -447,110 +388,6 @@ fun StudioHomeScreen(
                     }
                 }
 
-                // Compact Dialogue-Removed BGM & SFX control row (always visible, 48dp accessible controls)
-                val bgMix = uiState.overlayConfig.originalAudioMixLevel.coerceIn(0f, 1f)
-                val bgEnabled = bgMix > 0.01f
-                val bgPercent = (bgMix * 100f).toInt()
-                Surface(
-                    color = DarkBlueSurface,
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(
-                        1.dp,
-                        if (bgEnabled) BorderCyanHighlight else OutlineCyanSubtle
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (bgEnabled) Icons.Rounded.MusicNote else Icons.AutoMirrored.Rounded.VolumeDown,
-                            contentDescription = null,
-                            tint = if (bgEnabled) NeonCyan else MutedBlueText,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = s.bgmSfxLabel,
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = TextWhite,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Surface(
-                                    color = if (bgEnabled) NeonCyanContainer else DarkBlueCard,
-                                    shape = RoundedCornerShape(6.dp)
-                                ) {
-                                    Text(
-                                        text = if (bgEnabled) "$bgPercent%" else "Off",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = if (bgEnabled) NeonCyan else MutedBlueText,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                    )
-                                }
-                            }
-                            Text(
-                                text = if (bgEnabled) s.bgmSfxHintOn else s.bgmSfxHintOff,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                color = SoftBlueText,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (bgEnabled) {
-                            IconButton(
-                                onClick = {
-                                    val next = (bgMix - 0.10f).coerceAtLeast(0f)
-                                    onUpdateOriginalAudioMix(next)
-                                },
-                                modifier = Modifier.testTag("bgm_level_dec_btn")
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Remove,
-                                    contentDescription = "BGM Volume Down",
-                                    tint = TextWhite,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            IconButton(
-                                onClick = {
-                                    val next = (bgMix + 0.10f).coerceAtMost(1.0f)
-                                    onUpdateOriginalAudioMix(next)
-                                },
-                                modifier = Modifier.testTag("bgm_level_inc_btn")
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Add,
-                                    contentDescription = "BGM Volume Up",
-                                    tint = NeonCyan,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                        Switch(
-                            checked = bgEnabled,
-                            onCheckedChange = { enabled ->
-                                onUpdateOriginalAudioMix(
-                                    if (enabled) com.example.audio.DialogueRemover.DEFAULT_BGM_MIX_LEVEL else 0f
-                                )
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = ElectricBlue
-                            ),
-                            modifier = Modifier.testTag("bgm_sfx_toggle")
-                        )
-                    }
-                }
-
                 // Translation Tone Selector (applies to AI Burmese movie dialogue translation)
                 Row(
                     modifier = Modifier
@@ -586,76 +423,6 @@ fun StudioHomeScreen(
                     }
                 }
 
-                // Style Preset Templates bar (Save current style + one-tap apply + delete)
-                Surface(
-                    color = DarkBlueSurface,
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, OutlineCyanSubtle),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedButton(
-                            onClick = { showSavePresetDialog = true },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                            border = BorderStroke(1.dp, NeonCyan),
-                            shape = RoundedCornerShape(9.dp),
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("studio_save_preset_btn")
-                        ) {
-                            Icon(Icons.Rounded.Add, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(3.dp))
-                            Text("Preset သိမ်း", style = MaterialTheme.typography.labelSmall, color = NeonCyan)
-                        }
-                        if (uiState.stylePresets.isEmpty()) {
-                            Text(
-                                text = "Font / Blur / Mark / Ratio များကို Preset သိမ်းထားနိုင်ပါသည်",
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                color = MutedBlueText,
-                                maxLines = 1
-                            )
-                        } else {
-                            uiState.stylePresets.forEach { preset ->
-                                Surface(
-                                    color = DarkBlueCard,
-                                    shape = RoundedCornerShape(9.dp),
-                                    border = BorderStroke(1.dp, OutlineCyanGlow)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.padding(start = 10.dp)
-                                    ) {
-                                        Text(
-                                            text = preset.name,
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                            color = TextWhite,
-                                            maxLines = 1,
-                                            modifier = Modifier
-                                                .clickable { onApplyStylePreset(preset) }
-                                                .padding(vertical = 12.dp, horizontal = 4.dp)
-                                                .testTag("studio_apply_preset_${preset.id}")
-                                        )
-                                        IconButton(
-                                            onClick = { onDeleteStylePreset(preset.id) },
-                                            modifier = Modifier
-                                                .size(48.dp)
-                                                .testTag("studio_delete_preset_${preset.id}")
-                                        ) {
-                                            Icon(Icons.Rounded.Close, contentDescription = "Preset ဖျက်ရန်", tint = SoftBlueText, modifier = Modifier.size(15.dp))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
             }
         }
     }

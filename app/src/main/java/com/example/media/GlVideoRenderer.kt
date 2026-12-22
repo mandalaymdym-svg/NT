@@ -153,7 +153,7 @@ object GlVideoRenderer {
             }
             onStageProgress(RenderStage.STARTING, 0.04f, startMsg)
 
-            onStageProgress(RenderStage.MERGING_VOICEOVER, 0.10f, "Nara Mini v1 Voiceover Audio track ပေါင်းစည်းနေသည်...")
+            onStageProgress(RenderStage.MERGING_VOICEOVER, 0.10f, "မြန်မာအသံ Audio track ပေါင်းစည်းနေသည်...")
             encodePcmToM4a(alignedPcm, tempAudioM4a)
             onStageProgress(RenderStage.VIDEO_PROCESSING, 0.18f, "မူရင်း Video Stream စစ်ဆေးဖတ်ယူနေသည်...")
 
