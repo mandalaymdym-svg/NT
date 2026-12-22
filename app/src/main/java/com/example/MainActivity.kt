@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -49,6 +50,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.authStateFlow
+import com.example.auth.getAppSigningSha1
+import com.example.auth.isFirebaseConfigured
 import com.example.auth.signOut
 import com.example.data.UserProfileRepository
 import com.example.model.AppStrings
@@ -94,8 +97,41 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun AppRoot() {
-    val auth = remember { Firebase.auth }
     val context = LocalContext.current
+    val firebaseReady = remember(context) { isFirebaseConfigured(context) }
+    if (!firebaseReady) {
+        val sha1 = remember(context) { getAppSigningSha1(context) ?: "Unavailable" }
+        androidx.compose.foundation.layout.Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            contentAlignment = androidx.compose.ui.Alignment.Center
+        ) {
+            androidx.compose.material3.Card {
+                androidx.compose.foundation.layout.Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Firebase Config မတွေ့ရှိပါ",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        text = "ဒီ APK ထဲမှာ app/google-services.json အချက်အလက် မပါဝင်သေးပါ။ GitHub Secrets ထဲမှာ GOOGLE_SERVICES_JSON ထည့်ပြီး APK အသစ်ပြန် Build ဆွဲပေးပါ။",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        text = "Package: ${context.packageName}\nSHA-1: $sha1",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SoftBlueText
+                    )
+                }
+            }
+        }
+        return
+    }
+
+    val auth = remember { Firebase.auth }
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
@@ -120,7 +156,9 @@ private fun AppRoot() {
         )
     } else {
         LaunchedEffect(user.uid) {
-            UserProfileRepository(context.applicationContext).upsertUserProfile(user)
+            runCatching {
+                UserProfileRepository(context.applicationContext).upsertUserProfile(user)
+            }
         }
         key(user.uid) {
             StudioShell(
