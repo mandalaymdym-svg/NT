@@ -9,6 +9,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -45,6 +46,7 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -63,9 +65,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -83,8 +89,10 @@ import coil.compose.AsyncImage
 import com.example.model.APP_BRAND_NAME
 import com.example.model.ApiSettings
 import com.example.model.BlurOverlayConfig
+import com.example.model.ContentTone
 import com.example.model.OverlayGridPosition
 import com.example.model.StudioToolTab
+import com.example.model.StylePreset
 import com.example.model.SubtitleConfig
 import com.example.model.SubtitleFontFamily
 import com.example.model.SubtitleTextAlign
@@ -128,8 +136,16 @@ fun StudioHomeScreen(
     onResumeActiveJob: () -> Unit,
     onStartPipeline: () -> Unit,
     onLogoPicked: (Uri) -> Unit = {},
-    onClearLogo: () -> Unit = {}
+    onClearLogo: () -> Unit = {},
+    onSelectTone: (ContentTone) -> Unit = {},
+    onSaveStylePreset: (String) -> Unit = {},
+    onApplyStylePreset: (StylePreset) -> Unit = {},
+    onDeleteStylePreset: (String) -> Unit = {}
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var showSavePresetDialog by remember { mutableStateOf(false) }
+    var presetNameInput by remember { mutableStateOf("") }
+
     val videoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
         onResult = { uri -> uri?.let(onVideoPicked) }
@@ -138,12 +154,59 @@ fun StudioHomeScreen(
         contract = ActivityResultContracts.PickVisualMedia(),
         onResult = { uri -> uri?.let(onLogoPicked) }
     )
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        onStartPipeline()
+    }
 
     val launchVideoPick = {
         videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
     }
     val launchLogoPick = {
         logoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
+
+    if (showSavePresetDialog) {
+        AlertDialog(
+            onDismissRequest = { showSavePresetDialog = false },
+            containerColor = DarkBlueSurface,
+            title = { Text("Style Preset သိမ်းဆည်းမည်", color = NeonCyan, fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = presetNameInput,
+                    onValueChange = { presetNameInput = it },
+                    label = { Text("Preset နာမည် (ဥပမာ- TikTok Thriller)") },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = NeonCyan,
+                        unfocusedBorderColor = OutlineCyanGlow,
+                        focusedTextColor = TextWhite,
+                        unfocusedTextColor = TextWhite
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (presetNameInput.isNotBlank()) {
+                            onSaveStylePreset(presetNameInput.trim())
+                            presetNameInput = ""
+                            showSavePresetDialog = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue)
+                ) {
+                    Text("သိမ်းမည်")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSavePresetDialog = false }) {
+                    Text("မလုပ်တော့ပါ", color = SoftBlueText)
+                }
+            }
+        )
     }
 
     Scaffold(
@@ -231,7 +294,18 @@ fun StudioHomeScreen(
                     }
 
                     Button(
-                        onClick = onStartPipeline,
+                        onClick = {
+                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                                androidx.core.content.ContextCompat.checkSelfPermission(
+                                    context,
+                                    android.Manifest.permission.POST_NOTIFICATIONS
+                                ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                            ) {
+                                notifPermLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                onStartPipeline()
+                            }
+                        },
                         enabled = uiState.videoMeta != null && !uiState.isUploadingVideo,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -474,6 +548,112 @@ fun StudioHomeScreen(
                             ),
                             modifier = Modifier.testTag("bgm_sfx_toggle")
                         )
+                    }
+                }
+
+                // Translation Tone Selector (applies to AI Burmese movie dialogue translation)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "ဘာသာပြန် လေသံ:",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = SoftBlueText
+                    )
+                    ContentTone.entries.forEach { tone ->
+                        FilterChip(
+                            selected = apiSettings.contentTone == tone,
+                            onClick = { onSelectTone(tone) },
+                            label = {
+                                Text(
+                                    text = tone.shortLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    maxLines = 1
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = NeonCyanContainer,
+                                selectedLabelColor = NeonCyan
+                            ),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("studio_tone_${tone.name.lowercase()}")
+                        )
+                    }
+                }
+
+                // Style Preset Templates bar (Save current style + one-tap apply + delete)
+                Surface(
+                    color = DarkBlueSurface,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, OutlineCyanSubtle),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = { showSavePresetDialog = true },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            border = BorderStroke(1.dp, NeonCyan),
+                            shape = RoundedCornerShape(9.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("studio_save_preset_btn")
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(3.dp))
+                            Text("Preset သိမ်း", style = MaterialTheme.typography.labelSmall, color = NeonCyan)
+                        }
+                        if (uiState.stylePresets.isEmpty()) {
+                            Text(
+                                text = "Font / Blur / Mark / Ratio များကို Preset သိမ်းထားနိုင်ပါသည်",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                color = MutedBlueText,
+                                maxLines = 1
+                            )
+                        } else {
+                            uiState.stylePresets.forEach { preset ->
+                                Surface(
+                                    color = DarkBlueCard,
+                                    shape = RoundedCornerShape(9.dp),
+                                    border = BorderStroke(1.dp, OutlineCyanGlow)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(start = 10.dp)
+                                    ) {
+                                        Text(
+                                            text = preset.name,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = TextWhite,
+                                            maxLines = 1,
+                                            modifier = Modifier
+                                                .clickable { onApplyStylePreset(preset) }
+                                                .padding(vertical = 12.dp, horizontal = 4.dp)
+                                                .testTag("studio_apply_preset_${preset.id}")
+                                        )
+                                        IconButton(
+                                            onClick = { onDeleteStylePreset(preset.id) },
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .testTag("studio_delete_preset_${preset.id}")
+                                        ) {
+                                            Icon(Icons.Rounded.Close, contentDescription = "Preset ဖျက်ရန်", tint = SoftBlueText, modifier = Modifier.size(15.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

@@ -207,8 +207,12 @@ private fun StudioShell() {
                     onOpenProjectsClick = { navigateToTab(AppTab.PROJECTS) },
                     onOpenSettingsClick = { openSettings() },
                     onOpenProject = { job ->
-                        studioViewModel.openProject(job)
-                        navigateToTab(AppTab.PROCESSING)
+                        val isScript = studioViewModel.openProject(job)
+                        if (isScript) {
+                            navController.navigate(ROUTE_SCRIPT_RESULT) { launchSingleTop = true }
+                        } else {
+                            navigateToTab(AppTab.PROCESSING)
+                        }
                     },
                     onLanguageChange = studioViewModel::updateAppLanguage
                 )
@@ -242,7 +246,11 @@ private fun StudioShell() {
                             studioViewModel.startRecapPipeline()
                             navigateToTab(AppTab.PROCESSING)
                         }
-                    }
+                    },
+                    onSelectTone = studioViewModel::updateContentTone,
+                    onSaveStylePreset = studioViewModel::saveStylePreset,
+                    onApplyStylePreset = studioViewModel::applyStylePreset,
+                    onDeleteStylePreset = studioViewModel::deleteStylePreset
                 )
             }
 
@@ -259,7 +267,8 @@ private fun StudioShell() {
                     onHashtagsChange = studioViewModel::updateThumbnailHashtagsText,
                     onSelectThumbnailCandidate = studioViewModel::selectThumbnailCandidate,
                     onRegenerateThumbnail = { studioViewModel.generateTikTokThumbnailAndHashtags(forceRegenerate = true) },
-                    onDownloadThumbnail = studioViewModel::downloadThumbnailToGallery
+                    onDownloadThumbnail = studioViewModel::downloadThumbnailToGallery,
+                    onPrepareThumbnailForShare = studioViewModel::prepareCaptionedThumbnailFile
                 )
             }
 
@@ -267,8 +276,12 @@ private fun StudioShell() {
                 ProjectsScreen(
                     projects = allProjects,
                     onOpenProject = { job ->
-                        studioViewModel.openProject(job)
-                        navigateToTab(AppTab.PROCESSING)
+                        val isScript = studioViewModel.openProject(job)
+                        if (isScript) {
+                            navController.navigate(ROUTE_SCRIPT_RESULT) { launchSingleTop = true }
+                        } else {
+                            navigateToTab(AppTab.PROCESSING)
+                        }
                     },
                     onDeleteProject = studioViewModel::deleteProject,
                     onCreateNew = { navigateToTab(AppTab.STUDIO) }
@@ -317,7 +330,15 @@ private fun StudioShell() {
                         } else {
                             navController.navigate(ROUTE_SCRIPT_RESULT) { launchSingleTop = true }
                         }
-                    }
+                    },
+                    onSelectTone = studioViewModel::setPromoTone,
+                    onCustomBgmPicked = studioViewModel::onCustomBgmPicked,
+                    onClearCustomBgm = studioViewModel::clearCustomBgm,
+                    onCustomBgmVolumeChange = studioViewModel::setCustomBgmVolume,
+                    onHookEnabledChange = studioViewModel::setPromoHookEnabled,
+                    onHookTextChange = studioViewModel::setPromoHookText,
+                    onOutroEnabledChange = studioViewModel::setPromoOutroEnabled,
+                    onOutroTextChange = studioViewModel::setPromoOutroText
                 )
             }
 
@@ -352,7 +373,8 @@ private fun StudioShell() {
                     onThumbnailCaptionChange = studioViewModel::updatePromoThumbnailCaption,
                     onHashtagsChange = studioViewModel::updatePromoHashtagsText,
                     onRegenerateThumbnail = { studioViewModel.generatePromoThumbnailAndHashtags() },
-                    onSaveThumbnail = studioViewModel::savePromoThumbnailToGallery
+                    onSaveThumbnail = studioViewModel::savePromoThumbnailToGallery,
+                    onPrepareThumbnailForShare = studioViewModel::prepareCaptionedThumbnailFile
                 )
             }
 

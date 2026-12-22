@@ -59,6 +59,193 @@ object PromoClipRenderer {
     private const val VIDEO_BITRATE = 3_600_000
     private const val DEFAULT_MS_PER_SLIDE = 3_000L
     private const val DEFAULT_TRANSITION_MS = 480L
+    const val HOOK_DURATION_MS = 2_200L
+    const val OUTRO_DURATION_MS = 2_500L
+
+    fun shouldDrawHookOverlay(frameMs: Long, totalDurationMs: Long, hookTitle: String): Boolean {
+        if (hookTitle.isBlank() || totalDurationMs <= 0L) return false
+        val effectiveEnd = min(HOOK_DURATION_MS, totalDurationMs / 2L).coerceAtLeast(600L)
+        return frameMs in 0L..effectiveEnd
+    }
+
+    fun shouldDrawOutroOverlay(frameMs: Long, totalDurationMs: Long, outroCta: String): Boolean {
+        if (outroCta.isBlank() || totalDurationMs < 2_000L) return false
+        val outroLen = min(OUTRO_DURATION_MS, totalDurationMs / 2L).coerceAtLeast(800L)
+        return frameMs >= (totalDurationMs - outroLen) && frameMs <= totalDurationMs
+    }
+
+    fun loopPcmToLength(src: ShortArray, targetLength: Int): ShortArray {
+        if (targetLength <= 0) return ShortArray(0)
+        if (src.isEmpty()) return ShortArray(targetLength)
+        val out = ShortArray(targetLength)
+        var pos = 0
+        while (pos < targetLength) {
+            val copyLen = min(src.size, targetLength - pos)
+            System.arraycopy(src, 0, out, pos, copyLen)
+            pos += copyLen
+        }
+        return out
+    }
+
+    fun mixVoiceWithCustomBgm(
+        voicePcm: ShortArray?,
+        rawBgmPcm: ShortArray?,
+        targetSamples: Int,
+        bgmVolume: Float,
+        sampleRate: Int = AUDIO_SAMPLE_RATE
+    ): ShortArray {
+        val voiceTimeline = IntArray(targetSamples.coerceAtLeast(1))
+        if (voicePcm != null && voicePcm.isNotEmpty()) {
+            val copyLen = min(voicePcm.size, voiceTimeline.size)
+            for (i in 0 until copyLen) {
+                voiceTimeline[i] = voicePcm[i].toInt()
+            }
+        }
+        if (rawBgmPcm == null || rawBgmPcm.isEmpty() || bgmVolume <= 0.005f) {
+            return ShortArray(voiceTimeline.size) { i ->
+                voiceTimeline[i].coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+            }
+        }
+        val loopedBgm = loopPcmToLength(rawBgmPcm, voiceTimeline.size)
+        return com.example.audio.DialogueRemover.mixWithVoiceover(
+            voiceTimeline = voiceTimeline,
+            bgBed = loopedBgm,
+            bgMixLevel = bgmVolume.coerceIn(0f, 1f),
+            sampleRate = sampleRate
+        )
+    }
+
+    fun decodeCustomBgmPcm(context: Context, bgmPath: String?, targetSampleRate: Int = AUDIO_SAMPLE_RATE): ShortArray? {
+        if (bgmPath.isNullOrBlank()) return null
+        val file = File(bgmPath)
+        if (!file.exists() || file.length() <= 0L) return null
+        return runCatching {
+            VideoProcessor.decodeAudioTrackToStereoOrMonoPcm(
+                context = context,
+                uri = null,
+                filePath = file.absolutePath,
+                targetSampleRate = targetSampleRate
+            )?.toMono()
+        }.getOrNull()
+    }
+
+    fun drawHookOverlay(
+        canvas: Canvas,
+        title: String,
+        outW: Int,
+        outH: Int,
+        frameMs: Long,
+        totalDurationMs: Long
+    ) {
+        val text = title.trim()
+        if (text.isEmpty()) return
+        val effectiveEnd = min(HOOK_DURATION_MS, totalDurationMs / 2L).coerceAtLeast(600L).toFloat()
+        val progress = (frameMs.toFloat() / effectiveEnd).coerceIn(0f, 1f)
+        val alpha = when {
+            progress < 0.14f -> progress / 0.14f
+            progress > 0.80f -> (1f - progress) / 0.20f
+            else -> 1f
+        }.coerceIn(0f, 1f)
+        if (alpha <= 0.02f) return
+
+        val alphaInt = (alpha * 255f).roundToInt()
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb((alpha * 215f).roundToInt(), 14, 165, 233)
+        }
+        val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb((alpha * 130f).roundToInt(), 2, 6, 23)
+        }
+        canvas.drawRect(0f, 0f, outW.toFloat(), outH * 0.36f, scrimPaint)
+
+        val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(alphaInt, 255, 255, 255)
+            textSize = (outW * 0.068f).coerceIn(32f, 64f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setShadowLayer(10f, 0f, 4f, Color.argb(alphaInt, 0, 0, 0))
+        }
+        val maxTextW = (outW * 0.82f).toInt().coerceAtLeast(140)
+        val layout = StaticLayout.Builder.obtain(text, 0, text.length, textPaint, maxTextW)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setLineSpacing(6f, 1.15f)
+            .setMaxLines(3)
+            .build()
+        val padH = 34f
+        val padV = 22f
+        val boxW = min(outW * 0.90f, maxTextW + padH * 2f)
+        val boxH = layout.height + padV * 2f
+        val left = (outW - boxW) / 2f
+        val top = outH * 0.14f
+        val scale = if (progress < 0.16f) 0.88f + 0.12f * (progress / 0.16f) else 1f
+        canvas.save()
+        canvas.scale(scale, scale, outW / 2f, top + boxH / 2f)
+        canvas.drawRoundRect(RectF(left, top, left + boxW, top + boxH), 26f, 26f, bgPaint)
+        canvas.translate((outW - maxTextW) / 2f, top + padV)
+        layout.draw(canvas)
+        canvas.restore()
+    }
+
+    fun drawOutroOverlay(
+        canvas: Canvas,
+        ctaText: String,
+        outW: Int,
+        outH: Int,
+        frameMs: Long,
+        totalDurationMs: Long
+    ) {
+        val text = ctaText.trim()
+        if (text.isEmpty()) return
+        val outroLen = min(OUTRO_DURATION_MS, totalDurationMs / 2L).coerceAtLeast(800L).toFloat()
+        val local = ((frameMs - (totalDurationMs - outroLen)).toFloat() / outroLen).coerceIn(0f, 1f)
+        val alpha = if (local < 0.20f) local / 0.20f else 1f
+        val alphaInt = (alpha * 255f).roundToInt()
+
+        val dimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb((alpha * 195f).roundToInt(), 5, 10, 26)
+        }
+        canvas.drawRect(0f, 0f, outW.toFloat(), outH.toFloat(), dimPaint)
+
+        val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb((alpha * 235f).roundToInt(), 6, 182, 212)
+        }
+        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 4f
+            color = Color.argb((alpha * 210f).roundToInt(), 255, 255, 255)
+        }
+        val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(alphaInt, 255, 255, 255)
+            textSize = (outW * 0.058f).coerceIn(28f, 54f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setShadowLayer(8f, 0f, 3f, Color.argb(alphaInt, 0, 0, 0))
+        }
+        val subPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(alphaInt, 224, 242, 254)
+            textSize = (outW * 0.036f).coerceIn(18f, 34f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+        }
+        val maxTextW = (outW * 0.80f).toInt().coerceAtLeast(140)
+        val layout = StaticLayout.Builder.obtain(text, 0, text.length, textPaint, maxTextW)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setLineSpacing(8f, 1.18f)
+            .setMaxLines(4)
+            .build()
+        val hintText = "Like • Follow • Comment"
+        val hintW = subPaint.measureText(hintText)
+        val padH = 38f
+        val padV = 34f
+        val boxW = min(outW * 0.88f, maxTextW + padH * 2f)
+        val boxH = layout.height + padV * 2f + 56f
+        val left = (outW - boxW) / 2f
+        val top = (outH - boxH) / 2f
+        val cardRect = RectF(left, top, left + boxW, top + boxH)
+        canvas.drawRoundRect(cardRect, 30f, 30f, badgePaint)
+        canvas.drawRoundRect(cardRect, 30f, 30f, strokePaint)
+        canvas.save()
+        canvas.translate((outW - maxTextW) / 2f, top + padV)
+        layout.draw(canvas)
+        canvas.restore()
+        canvas.drawText(hintText, (outW - hintW) / 2f, top + boxH - 28f, subPaint)
+    }
 
     data class SlideWindow(
         val index: Int,
@@ -310,6 +497,10 @@ object PromoClipRenderer {
         aspectRatioOption: VideoAspectRatioOption,
         burnCaptions: Boolean,
         outMp4File: File,
+        customBgmPath: String? = null,
+        customBgmVolume: Float = 0.25f,
+        hookTitleText: String = "",
+        outroCtaText: String = "",
         onProgress: (Float, String) -> Unit
     ): Long = withContext(Dispatchers.IO) {
         if (screenshotPaths.isEmpty()) {
@@ -341,10 +532,14 @@ object PromoClipRenderer {
         }
 
         val targetSamples = ((totalDurationMs * AUDIO_SAMPLE_RATE) / 1000L).toInt().coerceAtLeast(AUDIO_SAMPLE_RATE)
-        val finalPcm = ShortArray(targetSamples)
-        if (voicePcm != null && voicePcm.isNotEmpty()) {
-            System.arraycopy(voicePcm, 0, finalPcm, 0, min(voicePcm.size, targetSamples))
-        }
+        val rawBgmPcm = decodeCustomBgmPcm(context, customBgmPath, AUDIO_SAMPLE_RATE)
+        val finalPcm = mixVoiceWithCustomBgm(
+            voicePcm = voicePcm,
+            rawBgmPcm = rawBgmPcm,
+            targetSamples = targetSamples,
+            bgmVolume = customBgmVolume,
+            sampleRate = AUDIO_SAMPLE_RATE
+        )
 
         val schedule = computeSlideSchedule(preparedSlides.size, totalDurationMs)
         val chunks = if (burnCaptions && scriptText.isNotBlank()) splitScriptForTts(scriptText, 72) else emptyList()
@@ -367,7 +562,9 @@ object PromoClipRenderer {
                 outW = outW,
                 outH = outH,
                 totalDurationMs = totalDurationMs,
-                outVideoMp4 = tempVideoMp4
+                outVideoMp4 = tempVideoMp4,
+                hookTitleText = hookTitleText,
+                outroCtaText = outroCtaText
             ) { p ->
                 onProgress(0.20f + p * 0.72f, "Clip Video ပြုလုပ်နေသည် (${(p * 100).toInt()}%)...")
             }
@@ -489,6 +686,8 @@ object PromoClipRenderer {
         outH: Int,
         totalDurationMs: Long,
         outVideoMp4: File,
+        hookTitleText: String = "",
+        outroCtaText: String = "",
         onProgress: (Float) -> Unit
     ) {
         val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, outW, outH).apply {
@@ -611,6 +810,13 @@ object PromoClipRenderer {
                 if (!activeCaption.isNullOrBlank()) {
                     canvas.drawRect(0f, outH * 0.68f, outW.toFloat(), outH.toFloat(), gradientPaint)
                     drawCaptionPill(canvas, activeCaption, outW, outH, textPaint, captionBgPaint)
+                }
+
+                if (shouldDrawHookOverlay(frameMs, totalDurationMs, hookTitleText)) {
+                    drawHookOverlay(canvas, hookTitleText, outW, outH, frameMs, totalDurationMs)
+                }
+                if (shouldDrawOutroOverlay(frameMs, totalDurationMs, outroCtaText)) {
+                    drawOutroOverlay(canvas, outroCtaText, outW, outH, frameMs, totalDurationMs)
                 }
 
                 egl.drawBitmap(frameBitmap)

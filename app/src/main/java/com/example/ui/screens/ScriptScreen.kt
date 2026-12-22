@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import com.example.model.ApiSettings
 import com.example.model.AppStrings
 import com.example.model.ClipTransitionEffect
+import com.example.model.ContentTone
 import com.example.model.PromoClipState
 import com.example.model.PromoSourceMode
 import com.example.model.RecordingSyncMode
@@ -76,7 +77,15 @@ fun ScriptScreen(
     onHashtagsChange: (String) -> Unit,
     onRegenerateThumbnail: () -> Unit,
     onSaveThumbnail: () -> Unit,
-    onViewLastResult: () -> Unit = {}
+    onViewLastResult: () -> Unit = {},
+    onSelectTone: (ContentTone) -> Unit = {},
+    onCustomBgmPicked: (Uri) -> Unit = {},
+    onClearCustomBgm: () -> Unit = {},
+    onCustomBgmVolumeChange: (Float) -> Unit = {},
+    onHookEnabledChange: (Boolean) -> Unit = {},
+    onHookTextChange: (String) -> Unit = {},
+    onOutroEnabledChange: (Boolean) -> Unit = {},
+    onOutroTextChange: (String) -> Unit = {}
 ) {
     val strings = AppStrings.of(apiSettings.appLanguage)
 
@@ -179,7 +188,15 @@ fun ScriptScreen(
                         onHashtagsChange = onHashtagsChange,
                         onRegenerateThumbnail = onRegenerateThumbnail,
                         onSaveThumbnail = onSaveThumbnail,
-                        onViewLastResult = onViewLastResult
+                        onViewLastResult = onViewLastResult,
+                        onSelectTone = onSelectTone,
+                        onCustomBgmPicked = onCustomBgmPicked,
+                        onClearCustomBgm = onClearCustomBgm,
+                        onCustomBgmVolumeChange = onCustomBgmVolumeChange,
+                        onHookEnabledChange = onHookEnabledChange,
+                        onHookTextChange = onHookTextChange,
+                        onOutroEnabledChange = onOutroEnabledChange,
+                        onOutroTextChange = onOutroTextChange
                     )
                 }
             }

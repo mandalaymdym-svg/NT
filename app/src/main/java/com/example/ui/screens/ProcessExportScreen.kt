@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -122,7 +123,8 @@ fun ProcessExportScreen(
     onHashtagsChange: (String) -> Unit = {},
     onSelectThumbnailCandidate: (String) -> Unit = {},
     onRegenerateThumbnail: () -> Unit = {},
-    onDownloadThumbnail: () -> Unit = {}
+    onDownloadThumbnail: () -> Unit = {},
+    onPrepareThumbnailForShare: (String, String, (File?) -> Unit) -> Unit = { _, _, cb -> cb(null) }
 ) {
     val context = LocalContext.current
     val strings = AppStrings.of(appLanguage)
@@ -476,6 +478,108 @@ fun ProcessExportScreen(
                             )
                         }
                     }
+
+                    val mp4File = File(result.outputVideoPath)
+                    val shareCaption = buildString {
+                        if (uiState.thumbnailCaption.isNotBlank()) append(uiState.thumbnailCaption.trim())
+                        if (uiState.thumbnailHashtagsText.isNotBlank()) {
+                            if (isNotEmpty()) append("\n\n")
+                            append(uiState.thumbnailHashtagsText.trim())
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                com.example.util.ShareHelper.shareMediaFile(
+                                    context = context,
+                                    file = mp4File,
+                                    mimeType = "video/mp4",
+                                    caption = shareCaption,
+                                    chooserTitle = "MP4 Share လုပ်ရန်"
+                                )
+                            },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                            border = BorderStroke(1.dp, NeonCyan),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("export_share_mp4_btn")
+                        ) {
+                            Icon(Icons.Rounded.Share, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Share", style = MaterialTheme.typography.labelSmall, color = NeonCyan, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                com.example.util.ShareHelper.shareMediaFile(
+                                    context = context,
+                                    file = mp4File,
+                                    mimeType = "video/mp4",
+                                    caption = shareCaption,
+                                    chooserTitle = "TikTok သို့ Share",
+                                    preferredPackages = listOf(
+                                        com.example.util.ShareHelper.PKG_TIKTOK_GLOBAL,
+                                        com.example.util.ShareHelper.PKG_TIKTOK_ASIA
+                                    )
+                                )
+                            },
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                            border = BorderStroke(1.dp, OutlineCyanGlow),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("export_share_tiktok_btn")
+                        ) {
+                            Text("TikTok", style = MaterialTheme.typography.labelSmall, color = TextWhite, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                com.example.util.ShareHelper.shareMediaFile(
+                                    context = context,
+                                    file = mp4File,
+                                    mimeType = "video/mp4",
+                                    caption = shareCaption,
+                                    chooserTitle = "Facebook သို့ Share",
+                                    preferredPackages = listOf(com.example.util.ShareHelper.PKG_FACEBOOK)
+                                )
+                            },
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                            border = BorderStroke(1.dp, OutlineCyanGlow),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("export_share_facebook_btn")
+                        ) {
+                            Text("FB", style = MaterialTheme.typography.labelSmall, color = TextWhite, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                com.example.util.ShareHelper.shareMediaFile(
+                                    context = context,
+                                    file = mp4File,
+                                    mimeType = "video/mp4",
+                                    caption = shareCaption,
+                                    chooserTitle = "Telegram သို့ Share",
+                                    preferredPackages = listOf(com.example.util.ShareHelper.PKG_TELEGRAM)
+                                )
+                            },
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                            border = BorderStroke(1.dp, OutlineCyanGlow),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("export_share_telegram_btn")
+                        ) {
+                            Text("TG", style = MaterialTheme.typography.labelSmall, color = TextWhite, maxLines = 1)
+                        }
+                    }
                 }
             }
 
@@ -492,7 +596,21 @@ fun ProcessExportScreen(
                 onSelectCandidate = onSelectThumbnailCandidate,
                 onCaptionChange = onThumbnailCaptionChange,
                 onRegenerate = onRegenerateThumbnail,
-                onDownload = onDownloadThumbnail
+                onDownload = onDownloadThumbnail,
+                onShareThumbnail = {
+                    onPrepareThumbnailForShare(uiState.thumbnailRawFramePath, uiState.thumbnailCaption) { outFile ->
+                        val target = outFile ?: uiState.thumbnailRawFramePath.takeIf { it.isNotBlank() }?.let { File(it) }
+                        if (target != null && target.exists()) {
+                            com.example.util.ShareHelper.shareMediaFile(
+                                context = context,
+                                file = target,
+                                mimeType = "image/jpeg",
+                                caption = uiState.thumbnailCaption,
+                                chooserTitle = "Thumbnail Share လုပ်ရန်"
+                            )
+                        }
+                    }
+                }
             )
 
             // 3. AI Story-Matched TikTok Hashtags + Copy All
@@ -533,7 +651,8 @@ private fun TikTokThumbnailCard(
     onSelectCandidate: (String) -> Unit,
     onCaptionChange: (String) -> Unit,
     onRegenerate: () -> Unit,
-    onDownload: () -> Unit
+    onDownload: () -> Unit,
+    onShareThumbnail: () -> Unit = {}
 ) {
     val bgFile = remember(rawBgPath) { rawBgPath.takeIf { it.isNotBlank() }?.let { File(it) } }
     val hasBg = bgFile != null && bgFile.exists()
@@ -790,6 +909,21 @@ private fun TikTokThumbnailCard(
                         fontWeight = FontWeight.Bold
                     )
                 }
+            }
+
+            OutlinedButton(
+                onClick = onShareThumbnail,
+                enabled = hasBg && !isGenerating,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, NeonCyan),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("export_share_thumbnail_btn")
+            ) {
+                Icon(Icons.Rounded.Share, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Share Thumbnail (9:16)", fontWeight = FontWeight.Bold, color = NeonCyan)
             }
         }
     }

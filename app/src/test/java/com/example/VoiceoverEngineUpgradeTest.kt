@@ -1365,5 +1365,113 @@ class VoiceoverEngineUpgradeTest {
         )
         assertTrue(steps.all { it.status == com.example.model.PipelineStepStatus.PENDING })
     }
+
+    @Test
+    fun `content tone directive is injected into promo script prompt`() {
+        val apiClient = RecapApiClient()
+        val thrillerPrompt = apiClient.buildPromoScriptPrompt("Mystery app review", com.example.model.ContentTone.THRILLER)
+        assertTrue(thrillerPrompt.contains("THRILLER"))
+        assertTrue(thrillerPrompt.contains("suspenseful", ignoreCase = true))
+
+        val comedyPrompt = apiClient.buildPromoScriptPrompt("Funny recap", com.example.model.ContentTone.COMEDY)
+        assertTrue(comedyPrompt.contains("COMEDY"))
+        assertTrue(comedyPrompt.contains("humor", ignoreCase = true))
+    }
+
+    @Test
+    fun `style preset list round trips cleanly through JSON`() {
+        val presets = listOf(
+            com.example.model.StylePreset(
+                id = "p1",
+                name = "TikTok Bold",
+                overlayConfig = com.example.model.StudioOverlayConfig(
+                    subtitleConfig = com.example.model.SubtitleConfig(
+                        fontFamily = SubtitleFontFamily.NOTO_SANS_MYANMAR,
+                        fontSizeSp = 28f,
+                        verticalPosition = 0.72f
+                    ),
+                    blurConfig = com.example.model.BlurOverlayConfig(
+                        enabled = true,
+                        frostIntensity = 0.85f
+                    ),
+                    watermarkConfig = com.example.model.WatermarkConfig(
+                        text = "MyChannel",
+                        textGridPosition = com.example.model.OverlayGridPosition.BOTTOM_LEFT
+                    ),
+                    originalAudioMixLevel = 0.45f,
+                    aspectRatioOption = VideoAspectRatioOption.RATIO_9_16,
+                    qualityOption = VideoQualityOption.HD_720P
+                )
+            )
+        )
+        val encoded = com.example.model.StylePreset.encodeList(presets)
+        val decoded = com.example.model.StylePreset.decodeList(encoded)
+        assertEquals(1, decoded.size)
+        assertEquals("p1", decoded[0].id)
+        assertEquals("TikTok Bold", decoded[0].name)
+        assertEquals(SubtitleFontFamily.NOTO_SANS_MYANMAR, decoded[0].overlayConfig.subtitleConfig.fontFamily)
+        assertEquals(28f, decoded[0].overlayConfig.subtitleConfig.fontSizeSp, 0.01f)
+        assertTrue(decoded[0].overlayConfig.blurConfig.enabled)
+        assertEquals("MyChannel", decoded[0].overlayConfig.watermarkConfig.text)
+        assertEquals(VideoAspectRatioOption.RATIO_9_16, decoded[0].overlayConfig.aspectRatioOption)
+        assertEquals(VideoQualityOption.HD_720P, decoded[0].overlayConfig.qualityOption)
+        assertEquals(0.45f, decoded[0].overlayConfig.originalAudioMixLevel, 0.01f)
+    }
+
+    @Test
+    fun `script draft round trips cleanly through JSON`() {
+        val draft = com.example.model.ScriptDraft(
+            topicPrompt = "Free recap app",
+            scriptText = "ဒီ app လေးက တကယ် အသုံးဝင်ပါတယ်။",
+            thumbnailCaption = "အလကား သုံးလို့ရပြီ!",
+            hashtagsText = "#Foryou #fyp #NTRecap",
+            tone = com.example.model.ContentTone.EDUCATIONAL,
+            hookTitleEnabled = true,
+            hookTitleText = "မသိသေးရင် နောင်တရမယ်!",
+            outroCtaEnabled = true,
+            outroCtaText = "Follow လုပ်ခဲ့ပါ!",
+            customBgmPath = "/tmp/bgm.mp3",
+            customBgmName = "suspense.mp3",
+            customBgmVolume = 0.30f,
+            aspectRatioOption = VideoAspectRatioOption.RATIO_9_16,
+            transitionEffect = com.example.model.ClipTransitionEffect.ZOOM_PULSE
+        )
+        val decoded = com.example.model.ScriptDraft.decode(draft.encode())
+        assertEquals(draft, decoded)
+    }
+
+    @Test
+    fun `hook and outro overlay timing windows stay accurate across video durations`() {
+        val total = 10_000L
+        assertTrue(com.example.media.PromoClipRenderer.shouldDrawHookOverlay(0L, total, "Hook!"))
+        assertTrue(com.example.media.PromoClipRenderer.shouldDrawHookOverlay(2_000L, total, "Hook!"))
+        assertFalse(com.example.media.PromoClipRenderer.shouldDrawHookOverlay(3_500L, total, "Hook!"))
+        assertFalse(com.example.media.PromoClipRenderer.shouldDrawHookOverlay(0L, total, ""))
+
+        assertFalse(com.example.media.PromoClipRenderer.shouldDrawOutroOverlay(5_000L, total, "Follow!"))
+        assertTrue(com.example.media.PromoClipRenderer.shouldDrawOutroOverlay(8_500L, total, "Follow!"))
+        assertTrue(com.example.media.PromoClipRenderer.shouldDrawOutroOverlay(10_000L, total, "Follow!"))
+        assertFalse(com.example.media.PromoClipRenderer.shouldDrawOutroOverlay(9_000L, total, "  "))
+    }
+
+    @Test
+    fun `custom bgm looping and ducking mix preserves voiceover and fills target length`() {
+        val voice = ShortArray(400) { i -> (if (i < 200) 12_000 else 0).toShort() }
+        val shortBgm = ShortArray(100) { 6_000.toShort() }
+        val looped = com.example.media.PromoClipRenderer.loopPcmToLength(shortBgm, 400)
+        assertEquals(400, looped.size)
+        assertEquals(6_000.toShort(), looped[350])
+
+        val mixed = com.example.media.PromoClipRenderer.mixVoiceWithCustomBgm(
+            voicePcm = voice,
+            rawBgmPcm = shortBgm,
+            targetSamples = 400,
+            bgmVolume = 0.25f,
+            sampleRate = 44100
+        )
+        assertEquals(400, mixed.size)
+        assertTrue(mixed[50] > mixed[350])
+        assertTrue(mixed[350] > 0)
+    }
 }
 

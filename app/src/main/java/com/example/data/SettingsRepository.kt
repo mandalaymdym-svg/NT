@@ -84,6 +84,9 @@ class SettingsRepository(
     private val keyWatermarkLogoGrid = scopedStringKey("watermark_logo_grid")
     private val keyOriginalAudioMix = scopedFloatKey("original_audio_mix")
     private val keyAppLanguage = scopedStringKey("app_language")
+    private val keyContentTone = scopedStringKey("content_tone")
+    private val keyStylePresetsJson = scopedStringKey("style_presets_json")
+    private val keyScriptDraftJson = scopedStringKey("script_draft_json")
 
     // Per-device + per-UID user credentials ONLY — zero developer or shared API keys are ever read or embedded.
     val apiSettingsFlow: Flow<ApiSettings> = context.studioDataStore.data.map { prefs ->
@@ -131,8 +134,17 @@ class SettingsRepository(
             subtitleVerticalPosition = (prefs[keySubtitleVerticalPos] ?: 0.80f).coerceIn(0.08f, 0.92f),
             videoAspectRatio = aspect,
             videoQuality = quality,
-            appLanguage = AppLanguage.fromCode(prefs[keyAppLanguage])
+            appLanguage = AppLanguage.fromCode(prefs[keyAppLanguage]),
+            contentTone = com.example.model.ContentTone.fromName(prefs[keyContentTone])
         )
+    }
+
+    val stylePresetsFlow: Flow<List<com.example.model.StylePreset>> = context.studioDataStore.data.map { prefs ->
+        com.example.model.StylePreset.decodeList(prefs[keyStylePresetsJson])
+    }
+
+    val scriptDraftFlow: Flow<com.example.model.ScriptDraft?> = context.studioDataStore.data.map { prefs ->
+        com.example.model.ScriptDraft.decode(prefs[keyScriptDraftJson])
     }
 
     val savedWatermarkFlow: Flow<String?> = context.studioDataStore.data.map { it[keyWatermarkName] }
@@ -194,12 +206,37 @@ class SettingsRepository(
             prefs[keyVideoAspectRatio] = settings.videoAspectRatio.name
             prefs[keyVideoQuality] = settings.videoQuality.name
             prefs[keyAppLanguage] = settings.appLanguage.code
+            prefs[keyContentTone] = settings.contentTone.name
         }
     }
 
     suspend fun saveAppLanguage(language: AppLanguage) {
         context.studioDataStore.edit { prefs ->
             prefs[keyAppLanguage] = language.code
+        }
+    }
+
+    suspend fun saveContentTone(tone: com.example.model.ContentTone) {
+        context.studioDataStore.edit { prefs ->
+            prefs[keyContentTone] = tone.name
+        }
+    }
+
+    suspend fun saveStylePresets(presets: List<com.example.model.StylePreset>) {
+        context.studioDataStore.edit { prefs ->
+            prefs[keyStylePresetsJson] = com.example.model.StylePreset.encodeList(presets)
+        }
+    }
+
+    suspend fun saveScriptDraft(draft: com.example.model.ScriptDraft) {
+        context.studioDataStore.edit { prefs ->
+            prefs[keyScriptDraftJson] = draft.encode()
+        }
+    }
+
+    suspend fun clearScriptDraft() {
+        context.studioDataStore.edit { prefs ->
+            prefs.remove(keyScriptDraftJson)
         }
     }
 

@@ -92,6 +92,7 @@ data class StudioUiState(
     val isSavingThumbnail: Boolean = false,
     val savedThumbnailUri: String? = null,
     val promoClipState: com.example.model.PromoClipState = com.example.model.PromoClipState(),
+    val stylePresets: List<com.example.model.StylePreset> = emptyList(),
     val userNotice: String? = null
 )
 
@@ -121,6 +122,7 @@ class StudioViewModel(
     private var pipelineJob: Job? = null
     private var renderJob: Job? = null
     private var thumbnailJob: Job? = null
+    private var draftSaveJob: Job? = null
     private var lastPersistedJob: RecapJobEntity? = null
 
     init {
@@ -135,12 +137,39 @@ class StudioViewModel(
             }
         }
         viewModelScope.launch {
+            settingsRepo.stylePresetsFlow.collect { presets ->
+                _uiState.update { it.copy(stylePresets = presets) }
+            }
+        }
+        viewModelScope.launch {
             val savedWatermark = settingsRepo.savedWatermarkConfigFlow.first()
             val currentCfg = settingsRepo.apiSettingsFlow.first()
             val savedAudioMix = (settingsRepo.savedAudioMixFlow.first()
                 ?: com.example.audio.DialogueRemover.DEFAULT_BGM_MIX_LEVEL).coerceIn(0f, 1.0f)
+            val savedDraft = runCatching { settingsRepo.scriptDraftFlow.first() }.getOrNull()
 
             _uiState.update { state ->
+                val restoredPromo = if (savedDraft != null) {
+                    val validBgmPath = savedDraft.customBgmPath?.takeIf { File(it).exists() }
+                    state.promoClipState.copy(
+                        topicPrompt = savedDraft.topicPrompt,
+                        scriptText = savedDraft.scriptText,
+                        thumbnailCaption = savedDraft.thumbnailCaption,
+                        hashtagsText = savedDraft.hashtagsText,
+                        contentTone = savedDraft.tone,
+                        hookTitleEnabled = savedDraft.hookTitleEnabled,
+                        hookTitleText = savedDraft.hookTitleText,
+                        outroCtaEnabled = savedDraft.outroCtaEnabled,
+                        outroCtaText = savedDraft.outroCtaText,
+                        customBgmPath = validBgmPath,
+                        customBgmName = if (validBgmPath != null) savedDraft.customBgmName else "",
+                        customBgmVolume = savedDraft.customBgmVolume,
+                        aspectRatioOption = savedDraft.aspectRatioOption,
+                        transitionEffect = savedDraft.transitionEffect
+                    )
+                } else {
+                    state.promoClipState.copy(contentTone = currentCfg.contentTone)
+                }
                 state.copy(
                     overlayConfig = state.overlayConfig.copy(
                         subtitleConfig = state.overlayConfig.subtitleConfig.copy(
@@ -154,13 +183,14 @@ class StudioViewModel(
                         voiceVolumeLevel = currentCfg.voiceVolume,
                         aspectRatioOption = currentCfg.videoAspectRatio,
                         qualityOption = currentCfg.videoQuality
-                    )
+                    ),
+                    promoClipState = restoredPromo
                 )
             }
 
             runCatching { jobRepo.cleanupOldJobs(168L) }
             val latestJob = runCatching { jobRepo.getLatestJob() }.getOrNull()
-            if (latestJob != null) {
+            if (latestJob != null && !latestJob.jobId.startsWith("script_")) {
                 lastPersistedJob = latestJob
                 restoreJobIntoUi(latestJob)
             }
@@ -252,7 +282,42 @@ class StudioViewModel(
         }
     }
 
-    fun openProject(job: RecapJobEntity) {
+    fun openProject(job: RecapJobEntity): Boolean {
+        if (job.jobId.startsWith("script_")) {
+            val metaJson = runCatching { org.json.JSONObject(job.validationSummary) }.getOrNull()
+            val candPaths = buildList {
+                val arr = metaJson?.optJSONArray("candidates")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val p = arr.optString(i, "")
+                        if (p.isNotBlank() && File(p).exists()) add(p)
+                    }
+                }
+            }
+            val rawFrame = metaJson?.optString("rawFrame", "")
+                ?.takeIf { it.isNotBlank() && File(it).exists() }
+                ?: candPaths.firstOrNull().orEmpty()
+            val aspect = runCatching { VideoAspectRatioOption.valueOf(job.aspectRatioName) }
+                .getOrDefault(VideoAspectRatioOption.RATIO_9_16)
+            _uiState.update { state ->
+                state.copy(
+                    promoClipState = state.promoClipState.copy(
+                        outputClipMp4Path = job.outputVideoPath,
+                        outputClipDurationMs = job.outputDurationMs,
+                        thumbnailCaption = metaJson?.optString("caption", "") ?: "",
+                        hashtagsText = metaJson?.optString("hashtags", "") ?: "",
+                        thumbnailCandidatePaths = candPaths,
+                        thumbnailRawFramePath = rawFrame,
+                        aspectRatioOption = aspect,
+                        isRenderingClip = false,
+                        scriptPipelineError = null,
+                        clipRenderProgress = 1f,
+                        clipRenderStatus = "သိမ်းဆည်းထားသော Script Video ပြန်ဖွင့်ပြီးပါပြီ"
+                    )
+                )
+            }
+            return true
+        }
         lastPersistedJob = job
         val restoredMeta = runCatching {
             VideoMeta(
@@ -272,6 +337,7 @@ class StudioViewModel(
         if (job.isValidated && !job.outputVideoPath.isNullOrBlank() && File(job.outputVideoPath).exists()) {
             generateTikTokThumbnailAndHashtags(forceRegenerate = false)
         }
+        return false
     }
 
     fun deleteProject(jobId: String) {
@@ -996,9 +1062,9 @@ class StudioViewModel(
                     updateProgress(0.50f, "နေ့စဉ်သုံး မြန်မာစကားပြောသို့ ပြောင်းလဲနေသည်...")
                     translatedSegments = runTranslationWithFallback(creds, settings.llmEngine) { isGemini, key ->
                         if (isGemini) {
-                            apiClient.translateDialogueWithGemini(selectedDialogue, meta.durationMs, key)
+                            apiClient.translateDialogueWithGemini(selectedDialogue, meta.durationMs, key, settings.contentTone)
                         } else {
-                            apiClient.translateDialogueWithGroq(selectedDialogue, meta.durationMs, key)
+                            apiClient.translateDialogueWithGroq(selectedDialogue, meta.durationMs, key, settings.contentTone)
                         }
                     }
                     val normalized = LanguageAndVoiceRouter.normalizeSegments(
@@ -1359,6 +1425,13 @@ class StudioViewModel(
                 val timelinePlan = DialogueTimelineCompactor.buildSnappyPlan(meta.durationMs, subtitleCues)
                 val renderCues = if (timelinePlan.isCompacted) timelinePlan.remappedCues else subtitleCues
 
+                com.example.service.RenderForegroundService.startOrUpdate(
+                    context = context,
+                    title = "NT Recap Render",
+                    detail = "ဗီဒီယို Render စတင်နေသည်...",
+                    progressFraction = 0.04f,
+                    force = true
+                )
                 withTimeout(15 * 60 * 1000L) {
                     GlVideoRenderer.renderFullLengthRecapMp4(
                         context = context,
@@ -1373,6 +1446,12 @@ class StudioViewModel(
                         outMp4File = outMp4File,
                         compactedPlan = timelinePlan
                     ) { stage, prog, msg ->
+                        com.example.service.RenderForegroundService.startOrUpdate(
+                            context = context,
+                            title = "NT Recap Render",
+                            detail = msg,
+                            progressFraction = prog
+                        )
                         _uiState.update {
                             it.copy(
                                 renderStage = stage,
@@ -1484,9 +1563,15 @@ class StudioViewModel(
                         userNotice = "Final MP4 ထုတ်လုပ်ပြီး Preview ကြည့်ရှုနိုင်ပါပြီ$skipNote"
                     )
                 }
+                com.example.service.RenderForegroundService.stop(
+                    context = context,
+                    completionTitle = "NT Recap MP4 ပြီးပါပြီ!",
+                    completionDetail = "${verified.width}×${verified.height} • Preview ကြည့်ရှုနိုင်ပါပြီ"
+                )
                 // Automatically generate AI TikTok 9:16 Thumbnail (best scene + top-center caption) & Hashtags!
                 generateTikTokThumbnailAndHashtags(forceRegenerate = true)
             } catch (te: TimeoutCancellationException) {
+                com.example.service.RenderForegroundService.stop(context)
                 runCatching { if (outMp4File.exists()) outMp4File.delete() }
                 val msg = "ဗီဒီယို Render အချိန် ကျော်လွန်သွားပါသည် (Render Timeout)။ ထပ်မံကြိုးစားပါ။"
                 _uiState.update {
@@ -1498,9 +1583,11 @@ class StudioViewModel(
                     )
                 }
             } catch (ce: CancellationException) {
+                com.example.service.RenderForegroundService.stop(context)
                 runCatching { if (outMp4File.exists()) outMp4File.delete() }
                 throw ce
             } catch (e: Exception) {
+                com.example.service.RenderForegroundService.stop(context)
                 runCatching { if (outMp4File.exists()) outMp4File.delete() }
                 val msg = e.message ?: "ဗီဒီယို Render လုပ်ဆောင်ရာတွင် အမှားဖြစ်ပွားပါသည်။"
                 _uiState.update {
@@ -1761,8 +1848,191 @@ class StudioViewModel(
 
     // --- Promo Clip & Script-to-Burmese-Voiceover (Nara Mini v1) ---
 
+    private fun scheduleScriptDraftSave() {
+        draftSaveJob?.cancel()
+        draftSaveJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(450L)
+            val p = _uiState.value.promoClipState
+            runCatching {
+                settingsRepo.saveScriptDraft(
+                    com.example.model.ScriptDraft(
+                        topicPrompt = p.topicPrompt,
+                        scriptText = p.scriptText,
+                        thumbnailCaption = p.thumbnailCaption,
+                        hashtagsText = p.hashtagsText,
+                        tone = p.contentTone,
+                        hookTitleEnabled = p.hookTitleEnabled,
+                        hookTitleText = p.hookTitleText,
+                        outroCtaEnabled = p.outroCtaEnabled,
+                        outroCtaText = p.outroCtaText,
+                        customBgmPath = p.customBgmPath,
+                        customBgmName = p.customBgmName,
+                        customBgmVolume = p.customBgmVolume,
+                        aspectRatioOption = p.aspectRatioOption,
+                        transitionEffect = p.transitionEffect
+                    )
+                )
+            }
+        }
+    }
+
+    fun updateContentTone(tone: com.example.model.ContentTone) {
+        _apiSettings.update { it.copy(contentTone = tone) }
+        viewModelScope.launch {
+            runCatching { settingsRepo.saveContentTone(tone) }
+        }
+    }
+
+    fun setPromoTone(tone: com.example.model.ContentTone) {
+        _uiState.update { it.copy(promoClipState = it.promoClipState.copy(contentTone = tone)) }
+        scheduleScriptDraftSave()
+    }
+
+    fun setPromoHookEnabled(enabled: Boolean) {
+        _uiState.update {
+            val cur = it.promoClipState
+            val defaultHook = if (enabled && cur.hookTitleText.isBlank()) {
+                cur.thumbnailCaption.ifBlank { "ဒီအချက်ကို သိထားပြီးပြီလား?" }
+            } else cur.hookTitleText
+            it.copy(promoClipState = cur.copy(hookTitleEnabled = enabled, hookTitleText = defaultHook))
+        }
+        scheduleScriptDraftSave()
+    }
+
+    fun setPromoHookText(text: String) {
+        _uiState.update { it.copy(promoClipState = it.promoClipState.copy(hookTitleText = text)) }
+        scheduleScriptDraftSave()
+    }
+
+    fun setPromoOutroEnabled(enabled: Boolean) {
+        _uiState.update {
+            val cur = it.promoClipState
+            val defaultOutro = if (enabled && cur.outroCtaText.isBlank()) {
+                "ကြိုက်နှစ်သက်ရင် Follow & Comment လုပ်ခဲ့ပါ!"
+            } else cur.outroCtaText
+            it.copy(promoClipState = cur.copy(outroCtaEnabled = enabled, outroCtaText = defaultOutro))
+        }
+        scheduleScriptDraftSave()
+    }
+
+    fun setPromoOutroText(text: String) {
+        _uiState.update { it.copy(promoClipState = it.promoClipState.copy(outroCtaText = text)) }
+        scheduleScriptDraftSave()
+    }
+
+    fun onCustomBgmPicked(uri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                val bgmDir = File(context.cacheDir, "custom_bgm").apply { mkdirs() }
+                var displayName = "Custom BGM"
+                context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) displayName = cursor.getString(idx).orEmpty().ifBlank { displayName }
+                    }
+                }
+                val ext = displayName.substringAfterLast('.', "mp3").take(6).ifBlank { "mp3" }
+                val dest = File(bgmDir, "bgm_${System.currentTimeMillis()}.$ext")
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    dest.outputStream().use { output -> input.copyTo(output) }
+                } ?: throw IllegalStateException("BGM အသံဖိုင် ဖတ်၍ မရပါ။")
+                dest to displayName
+            }.onSuccess { (file, name) ->
+                _uiState.update {
+                    it.copy(
+                        promoClipState = it.promoClipState.copy(
+                            customBgmPath = file.absolutePath,
+                            customBgmName = name
+                        ),
+                        userNotice = "BGM သီချင်း ရွေးချယ်ပြီးပါပြီ: $name"
+                    )
+                }
+                scheduleScriptDraftSave()
+            }.onFailure { err ->
+                _uiState.update { it.copy(userNotice = "BGM ဖိုင် မအောင်မြင်ပါ - ${err.message}") }
+            }
+        }
+    }
+
+    fun clearCustomBgm() {
+        _uiState.value.promoClipState.customBgmPath?.let { path ->
+            runCatching { File(path).delete() }
+        }
+        _uiState.update {
+            it.copy(promoClipState = it.promoClipState.copy(customBgmPath = null, customBgmName = ""))
+        }
+        scheduleScriptDraftSave()
+    }
+
+    fun setCustomBgmVolume(volume: Float) {
+        _uiState.update {
+            it.copy(promoClipState = it.promoClipState.copy(customBgmVolume = volume.coerceIn(0f, 1f)))
+        }
+        scheduleScriptDraftSave()
+    }
+
+    fun saveStylePreset(name: String) {
+        val cleanName = name.trim().ifBlank { return }
+        val newPreset = com.example.model.StylePreset(
+            id = "preset_${System.currentTimeMillis()}",
+            name = cleanName.take(24),
+            overlayConfig = _uiState.value.overlayConfig
+        )
+        val updated = (_uiState.value.stylePresets + newPreset).takeLast(12)
+        _uiState.update { it.copy(stylePresets = updated, userNotice = "Style Preset '$cleanName' သိမ်းဆည်းပြီးပါပြီ") }
+        viewModelScope.launch { runCatching { settingsRepo.saveStylePresets(updated) } }
+    }
+
+    fun applyStylePreset(preset: com.example.model.StylePreset) {
+        _uiState.update {
+            it.copy(
+                overlayConfig = preset.overlayConfig,
+                userNotice = "Style Preset '${preset.name}' အသုံးပြုပြီးပါပြီ"
+            )
+        }
+        viewModelScope.launch {
+            runCatching {
+                settingsRepo.saveWatermarkConfig(preset.overlayConfig.watermarkConfig)
+                settingsRepo.saveOriginalAudioMix(preset.overlayConfig.originalAudioMixLevel)
+            }
+        }
+    }
+
+    fun deleteStylePreset(id: String) {
+        val updated = _uiState.value.stylePresets.filterNot { it.id == id }
+        _uiState.update { it.copy(stylePresets = updated, userNotice = "Style Preset ဖျက်လိုက်ပါပြီ") }
+        viewModelScope.launch { runCatching { settingsRepo.saveStylePresets(updated) } }
+    }
+
+    fun prepareCaptionedThumbnailFile(
+        rawFramePath: String,
+        caption: String,
+        onReady: (File?) -> Unit
+    ) {
+        if (rawFramePath.isBlank() || !File(rawFramePath).exists()) {
+            onReady(null)
+            return
+        }
+        viewModelScope.launch {
+            val file = runCatching {
+                val outDir = File(context.cacheDir, "shared_thumbs").apply { mkdirs() }
+                val outFile = File(outDir, "NT_Share_Thumb_${System.currentTimeMillis()}.jpg")
+                com.example.media.ThumbnailGenerator.renderFinalThumbnailWithCaption(
+                    context = context,
+                    rawBgFile = File(rawFramePath),
+                    caption = caption,
+                    fontFamily = _uiState.value.overlayConfig.subtitleConfig.fontFamily,
+                    outFile = outFile
+                )
+                outFile
+            }.getOrNull()
+            onReady(file)
+        }
+    }
+
     fun updatePromoTopic(text: String) {
         _uiState.update { it.copy(promoClipState = it.promoClipState.copy(topicPrompt = text)) }
+        scheduleScriptDraftSave()
     }
 
     fun updatePromoScript(text: String) {
@@ -1775,6 +2045,7 @@ class StudioViewModel(
                 )
             )
         }
+        scheduleScriptDraftSave()
     }
 
     fun generateAiPromoScript() {
@@ -1805,26 +2076,27 @@ class StudioViewModel(
             val result = runCatching {
                 var pack: RecapApiClient.PromoScriptPack? = null
                 var lastErr: Exception? = null
+                val activeTone = _uiState.value.promoClipState.contentTone
                 val tryGeminiFirst = settings.llmEngine == com.example.model.LlmEngine.GEMINI_FREE && creds.geminiKey.isNotBlank()
                 if (tryGeminiFirst) {
                     try {
-                        pack = apiClient.generateViralPromoScriptWithGemini(topic, creds.geminiKey)
+                        pack = apiClient.generateViralPromoScriptWithGemini(topic, creds.geminiKey, activeTone)
                     } catch (e: Exception) {
                         lastErr = e
                     }
                     if (pack == null && creds.groqPrimaryKey.isNotBlank()) {
-                        pack = apiClient.generateViralPromoScriptWithGroq(topic, creds.groqPrimaryKey)
+                        pack = apiClient.generateViralPromoScriptWithGroq(topic, creds.groqPrimaryKey, activeTone)
                     }
                 } else {
                     if (creds.groqPrimaryKey.isNotBlank()) {
                         try {
-                            pack = apiClient.generateViralPromoScriptWithGroq(topic, creds.groqPrimaryKey)
+                            pack = apiClient.generateViralPromoScriptWithGroq(topic, creds.groqPrimaryKey, activeTone)
                         } catch (e: Exception) {
                             lastErr = e
                         }
                     }
                     if (pack == null && creds.geminiKey.isNotBlank()) {
-                        pack = apiClient.generateViralPromoScriptWithGemini(topic, creds.geminiKey)
+                        pack = apiClient.generateViralPromoScriptWithGemini(topic, creds.geminiKey, activeTone)
                     }
                 }
                 pack ?: throw (lastErr ?: IllegalStateException("AI Script ရေးသား၍ မရပါ။"))
@@ -2281,7 +2553,16 @@ class StudioViewModel(
         }
 
         viewModelScope.launch {
+            com.example.service.RenderForegroundService.startOrUpdate(
+                context = context,
+                title = "Script Video Render",
+                detail = "Clip Video ပြင်ဆင်နေသည်...",
+                progressFraction = 0.04f,
+                force = true
+            )
             val result = runCatching {
+                val activeHookText = if (promo.hookTitleEnabled) promo.hookTitleText.trim() else ""
+                val activeOutroText = if (promo.outroCtaEnabled) promo.outroCtaText.trim() else ""
                 // Step 1: Prepare & verify source
                 updateScriptStep(
                     type = com.example.model.ScriptPipelineStepType.PREPARE_SOURCE,
@@ -2314,6 +2595,9 @@ class StudioViewModel(
                     detail = "Nara Mini v1 မြန်မာအသံ စစ်ဆေးနေသည်...",
                     overallProgress = 0.18f,
                     renderStatus = "မြန်မာအသံ ပြင်ဆင်နေသည်..."
+                )
+                com.example.service.RenderForegroundService.startOrUpdate(
+                    context, "Script Video Render", "မြန်မာအသံ ပြင်ဆင်နေသည်...", 0.18f
                 )
                 var activeWavPath = promo.voiceWavPath?.takeIf { File(it).exists() }
                 var activeVoiceDurMs = promo.voiceDurationMs
@@ -2377,12 +2661,15 @@ class StudioViewModel(
                         scriptChunks = chunks,
                         syncMode = promo.recordingSyncMode
                     )
-                    val finalPcm = if (voicePcm != null && voicePcm.isNotEmpty()) {
-                        voicePcm
-                    } else {
-                        val silenceLen = ((syncPlan.totalOutputDurationMs * sampleRate) / 1000L).toInt().coerceAtLeast(sampleRate)
-                        ShortArray(silenceLen)
-                    }
+                    val targetSamples = ((syncPlan.totalOutputDurationMs * sampleRate) / 1000L).toInt().coerceAtLeast(sampleRate)
+                    val customBgmPcm = com.example.media.PromoClipRenderer.decodeCustomBgmPcm(context, promo.customBgmPath, sampleRate)
+                    val finalPcm = com.example.media.PromoClipRenderer.mixVoiceWithCustomBgm(
+                        voicePcm = voicePcm,
+                        rawBgmPcm = customBgmPcm,
+                        targetSamples = targetSamples,
+                        bgmVolume = promo.customBgmVolume,
+                        sampleRate = sampleRate
+                    )
                     val cues = if (promo.burnScriptCaptions) syncPlan.remappedCues else emptyList()
                     val syncSummary = com.example.media.PromoClipRenderer.describeRecordingSyncPlan(syncPlan, recMeta.durationMs)
                     updateScriptStep(
@@ -2416,9 +2703,14 @@ class StudioViewModel(
                         qualityOption = VideoQualityOption.HD_720P,
                         outMp4File = outMp4,
                         compactedPlan = syncPlan,
-                        preCompactedAudio = true
+                        preCompactedAudio = true,
+                        hookTitleText = activeHookText,
+                        outroCtaText = activeOutroText
                     ) { _, prog, msg ->
                         val mappedProg = 0.46f + (prog.coerceIn(0f, 1f) * 0.38f)
+                        com.example.service.RenderForegroundService.startOrUpdate(
+                            context, "Script Video Render", msg, mappedProg
+                        )
                         updateScriptStep(
                             type = com.example.model.ScriptPipelineStepType.RENDER_VIDEO,
                             status = PipelineStepStatus.IN_PROGRESS,
@@ -2464,9 +2756,16 @@ class StudioViewModel(
                         transitionEffect = promo.transitionEffect,
                         aspectRatioOption = promo.aspectRatioOption,
                         burnCaptions = promo.burnScriptCaptions,
-                        outMp4File = outMp4
+                        outMp4File = outMp4,
+                        customBgmPath = promo.customBgmPath,
+                        customBgmVolume = promo.customBgmVolume,
+                        hookTitleText = activeHookText,
+                        outroCtaText = activeOutroText
                     ) { prog, msg ->
                         val mappedProg = 0.46f + (prog.coerceIn(0f, 1f) * 0.38f)
+                        com.example.service.RenderForegroundService.startOrUpdate(
+                            context, "Script Video Render", msg, mappedProg
+                        )
                         updateScriptStep(
                             type = com.example.model.ScriptPipelineStepType.RENDER_VIDEO,
                             status = PipelineStepStatus.IN_PROGRESS,
@@ -2514,10 +2813,57 @@ class StudioViewModel(
                     renderStatus = finalRenderSummary
                 )
 
+                // Save completed Script Video into Projects history (Room)
+                val latestPromo = _uiState.value.promoClipState
+                val mp4FileObj = File(finalMp4Path)
+                val metaJson = org.json.JSONObject().apply {
+                    put("caption", latestPromo.thumbnailCaption)
+                    put("hashtags", latestPromo.hashtagsText)
+                    put("rawFrame", latestPromo.thumbnailRawFramePath)
+                    put("candidates", org.json.JSONArray(latestPromo.thumbnailCandidatePaths))
+                }.toString()
+                val titleSlug = latestPromo.thumbnailCaption.ifBlank { latestPromo.topicPrompt }
+                    .trim().take(28).ifBlank { "Script Clip" }
+                val (outW, outH) = com.example.media.PromoClipRenderer.resolveClipDimensions(promo.aspectRatioOption)
+                runCatching {
+                    jobRepo.saveJob(
+                        RecapJobEntity(
+                            jobId = "script_${System.currentTimeMillis()}",
+                            projectTitle = "[Script] $titleSlug",
+                            videoUriString = Uri.fromFile(mp4FileObj).toString(),
+                            videoDisplayName = mp4FileObj.name,
+                            videoDurationMs = finalDurationMs,
+                            videoWidth = outW,
+                            videoHeight = outH,
+                            videoRotation = 0,
+                            currentStageOrdinal = PipelineStepType.entries.lastIndex,
+                            completedStagesMask = (1 shl PipelineStepType.entries.size) - 1,
+                            progressFraction = 1.0f,
+                            statusHeadline = "Script Video ပြီးစီးပါပြီ",
+                            isRunning = false,
+                            isCompleted = true,
+                            aspectRatioName = promo.aspectRatioOption.name,
+                            qualityName = VideoQualityOption.HD_720P.name,
+                            outputVideoPath = finalMp4Path,
+                            outputWidth = outW,
+                            outputHeight = outH,
+                            outputFileSizeBytes = mp4FileObj.length(),
+                            outputDurationMs = finalDurationMs,
+                            isValidated = true,
+                            validationSummary = metaJson
+                        )
+                    )
+                }
+
                 finalDurationMs to finalRenderSummary
             }
 
             result.onSuccess { (_, summary) ->
+                com.example.service.RenderForegroundService.stop(
+                    context = context,
+                    completionTitle = "Script Video ပြီးပါပြီ!",
+                    completionDetail = summary
+                )
                 _uiState.update {
                     it.copy(
                         promoClipState = it.promoClipState.copy(
@@ -2531,6 +2877,7 @@ class StudioViewModel(
                     )
                 }
             }.onFailure { err ->
+                com.example.service.RenderForegroundService.stop(context)
                 markActiveScriptStepFailed(err.message ?: "Error")
             }
         }
@@ -2631,10 +2978,12 @@ class StudioViewModel(
         _uiState.update {
             it.copy(promoClipState = it.promoClipState.copy(thumbnailCaption = text, savedThumbnailUri = null))
         }
+        scheduleScriptDraftSave()
     }
 
     fun updatePromoHashtagsText(text: String) {
         _uiState.update { it.copy(promoClipState = it.promoClipState.copy(hashtagsText = text)) }
+        scheduleScriptDraftSave()
     }
 
     fun savePromoThumbnailToGallery() {

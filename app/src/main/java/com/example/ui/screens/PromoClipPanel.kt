@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -38,9 +39,12 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MovieCreation
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -85,6 +89,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.media.PromoClipRenderer
 import com.example.model.ClipTransitionEffect
+import com.example.model.ContentTone
 import com.example.model.NaraVoicePreset
 import com.example.model.PromoClipState
 import com.example.model.PromoSourceMode
@@ -131,9 +136,18 @@ fun PromoClipPanel(
     onHashtagsChange: (String) -> Unit = {},
     onRegenerateThumbnail: () -> Unit = {},
     onSaveThumbnail: () -> Unit = {},
-    onViewLastResult: () -> Unit = {}
+    onViewLastResult: () -> Unit = {},
+    onSelectTone: (ContentTone) -> Unit = {},
+    onCustomBgmPicked: (Uri) -> Unit = {},
+    onClearCustomBgm: () -> Unit = {},
+    onCustomBgmVolumeChange: (Float) -> Unit = {},
+    onHookEnabledChange: (Boolean) -> Unit = {},
+    onHookTextChange: (String) -> Unit = {},
+    onOutroEnabledChange: (Boolean) -> Unit = {},
+    onOutroTextChange: (String) -> Unit = {}
 ) {
-    // Zero-permission Android Photo Pickers
+    val context = androidx.compose.ui.platform.LocalContext.current
+    // Zero-permission Android Photo & Document Pickers
     val recordingPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -143,6 +157,16 @@ fun PromoClipPanel(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 12)
     ) { uris ->
         if (uris.isNotEmpty()) onScreenshotsPicked(uris)
+    }
+    val bgmPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) onCustomBgmPicked(uri)
+    }
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        onRenderClipVideo()
     }
 
     var isPlayingVoice by remember { mutableStateOf(false) }
@@ -516,6 +540,41 @@ fun PromoClipPanel(
                 .testTag("promo_topic_input")
         )
 
+        // AI Script Tone Selector
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "လေသံ:",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = SoftBlueText
+            )
+            ContentTone.entries.forEach { tone ->
+                FilterChip(
+                    selected = state.contentTone == tone,
+                    onClick = { onSelectTone(tone) },
+                    label = {
+                        Text(
+                            text = tone.shortLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            maxLines = 1
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = NeonCyanContainer,
+                        selectedLabelColor = NeonCyan
+                    ),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("promo_tone_${tone.name.lowercase()}")
+                )
+            }
+        }
+
         Button(
             onClick = {
                 stopPreview()
@@ -695,6 +754,175 @@ fun PromoClipPanel(
             )
         }
 
+        // Custom Background Music (MP3/Audio) with Auto-Ducking under Burmese voice
+        Surface(
+            color = DarkBlueCard,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, if (!state.customBgmPath.isNullOrBlank()) NeonCyan.copy(alpha = 0.7f) else OutlineCyanSubtle),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = if (state.customBgmName.isNotBlank()) state.customBgmName else "Background Music (MP3) မထည့်ရသေးပါ",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (state.customBgmName.isNotBlank()) TextWhite else SoftBlueText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(
+                        onClick = { bgmPicker.launch(arrayOf("audio/*")) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        border = BorderStroke(1.dp, OutlineCyanGlow),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("promo_pick_bgm_btn")
+                    ) {
+                        Text(
+                            text = if (state.customBgmPath.isNullOrBlank()) "MP3 ရွေး" else "ပြောင်း",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = NeonCyan
+                        )
+                    }
+                    if (!state.customBgmPath.isNullOrBlank()) {
+                        IconButton(
+                            onClick = onClearCustomBgm,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("promo_clear_bgm_btn")
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = "BGM ဖျက်ရန်", tint = SoftBlueText, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+                if (!state.customBgmPath.isNullOrBlank()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "အသံအနိမ့်မြင့် (Auto-Ducking): ${(state.customBgmVolume * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SoftBlueText,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = { onCustomBgmVolumeChange((state.customBgmVolume - 0.05f).coerceAtLeast(0.05f)) },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(Icons.Rounded.Remove, contentDescription = "BGM အသံလျှော့ရန်", tint = TextWhite, modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(
+                            onClick = { onCustomBgmVolumeChange((state.customBgmVolume + 0.05f).coerceAtMost(0.80f)) },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = "BGM အသံတိုးရန်", tint = NeonCyan, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+        }
+
+        // Hook / Intro Title Card & Outro CTA Card
+        Surface(
+            color = DarkBlueCard,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, if (state.hookTitleEnabled || state.outroCtaEnabled) NeonCyan.copy(alpha = 0.7f) else OutlineCyanSubtle),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Rounded.Title, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = "Hook Intro (2s) Card",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = TextWhite,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = state.hookTitleEnabled,
+                        onCheckedChange = onHookEnabledChange,
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = ElectricBlue),
+                        modifier = Modifier.testTag("promo_hook_switch")
+                    )
+                }
+                if (state.hookTitleEnabled) {
+                    OutlinedTextField(
+                        value = state.hookTitleText,
+                        onValueChange = onHookTextChange,
+                        placeholder = { Text("ပထမ ၂ စက္ကန့်မှာ ပြမယ့် ခေါင်းစဉ်...", style = MaterialTheme.typography.bodySmall, color = MutedBlueText) },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodySmall.copy(color = TextWhite),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = NeonCyan,
+                            unfocusedBorderColor = OutlineCyanGlow
+                        ),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("promo_hook_input")
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = "Outro CTA (2.5s) Card",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = TextWhite,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = state.outroCtaEnabled,
+                        onCheckedChange = onOutroEnabledChange,
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = ElectricBlue),
+                        modifier = Modifier.testTag("promo_outro_switch")
+                    )
+                }
+                if (state.outroCtaEnabled) {
+                    OutlinedTextField(
+                        value = state.outroCtaText,
+                        onValueChange = onOutroTextChange,
+                        placeholder = { Text("ဥပမာ- Follow & Comment လုပ်ခဲ့ပါ!", style = MaterialTheme.typography.bodySmall, color = MutedBlueText) },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodySmall.copy(color = TextWhite),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = NeonCyan,
+                            unfocusedBorderColor = OutlineCyanGlow
+                        ),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("promo_outro_input")
+                    )
+                }
+            }
+        }
+
         // Create MP4 button + progress
         val canRender = if (state.sourceMode == PromoSourceMode.RECORDING_VIDEO) {
             state.recordingVideoMeta != null
@@ -702,7 +930,18 @@ fun PromoClipPanel(
             state.screenshotPaths.isNotEmpty()
         }
         Button(
-            onClick = onRenderClipVideo,
+            onClick = {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                    androidx.core.content.ContextCompat.checkSelfPermission(
+                        context,
+                        android.Manifest.permission.POST_NOTIFICATIONS
+                    ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) {
+                    notifPermLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    onRenderClipVideo()
+                }
+            },
             enabled = !state.isRenderingClip && canRender,
             colors = ButtonDefaults.buttonColors(containerColor = NeonCyan, contentColor = Color.White),
             shape = RoundedCornerShape(10.dp),

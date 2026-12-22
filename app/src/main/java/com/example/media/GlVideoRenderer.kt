@@ -113,6 +113,8 @@ object GlVideoRenderer {
         outMp4File: File,
         compactedPlan: CompactedTimelinePlan? = null,
         preCompactedAudio: Boolean = false,
+        hookTitleText: String = "",
+        outroCtaText: String = "",
         onStageProgress: (RenderStage, Float, String) -> Unit
     ) = withContext(Dispatchers.IO) {
         val cacheDir = outMp4File.parentFile ?: context.cacheDir
@@ -167,7 +169,9 @@ object GlVideoRenderer {
                 outWidth = outW,
                 outHeight = outH,
                 videoBitrate = qualityOption.bitrateBps,
-                outVideoOnlyMp4 = tempVideoMp4
+                outVideoOnlyMp4 = tempVideoMp4,
+                hookTitleText = hookTitleText,
+                outroCtaText = outroCtaText
             ) { videoProgress ->
                 val stage = if (subtitleConfig.enabled && activeCues.isNotEmpty()) {
                     RenderStage.BURNING_SUBTITLES
@@ -288,6 +292,8 @@ object GlVideoRenderer {
         outHeight: Int,
         videoBitrate: Int,
         outVideoOnlyMp4: File,
+        hookTitleText: String = "",
+        outroCtaText: String = "",
         onProgress: (Float) -> Unit
     ) {
         val totalDurationMs = max(1000L, targetDurationMs)
@@ -383,6 +389,7 @@ object GlVideoRenderer {
         val overlayBitmap = Bitmap.createBitmap(outWidth, outHeight, Bitmap.Config.ARGB_8888)
         val overlayCanvas = Canvas(overlayBitmap)
         var lastRenderedSub: String? = "__INIT__"
+        var lastHadSpecialOverlay = false
 
         val decInfo = MediaCodec.BufferInfo()
         val encInfo = MediaCodec.BufferInfo()
@@ -526,8 +533,11 @@ object GlVideoRenderer {
                 val activeSub = if (subtitleConfig.enabled) {
                     subtitleCues.firstOrNull { currentMs in it.startTimeMs..it.endTimeMs }?.displaySubtitleText.orEmpty()
                 } else ""
+                val showHook = PromoClipRenderer.shouldDrawHookOverlay(currentMs, totalDurationMs, hookTitleText)
+                val showOutro = PromoClipRenderer.shouldDrawOutroOverlay(currentMs, totalDurationMs, outroCtaText)
 
-                if (activeSub != lastRenderedSub) {
+                val hasSpecial = showHook || showOutro
+                if (activeSub != lastRenderedSub || hasSpecial || lastHadSpecialOverlay || (frameIdx == 0L)) {
                     drawOverlayBitmap(
                         canvas = overlayCanvas,
                         outWidth = outWidth,
@@ -539,10 +549,17 @@ object GlVideoRenderer {
                         subtitleConfig = subtitleConfig,
                         subtitleTypeface = subtitleTypeface
                     )
+                    if (showHook) {
+                        PromoClipRenderer.drawHookOverlay(overlayCanvas, hookTitleText, outWidth, outHeight, currentMs, totalDurationMs)
+                    }
+                    if (showOutro) {
+                        PromoClipRenderer.drawOutroOverlay(overlayCanvas, outroCtaText, outWidth, outHeight, currentMs, totalDurationMs)
+                    }
                     GLES20.glActiveTexture(GLES20.GL_TEXTURE3)
                     GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, overlayTexId)
                     GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, overlayBitmap, 0)
                     lastRenderedSub = activeSub
+                    lastHadSpecialOverlay = hasSpecial
                 }
 
                 GLES20.glViewport(0, 0, outWidth, outHeight)

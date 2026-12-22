@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FolderOff
 import androidx.compose.material.icons.rounded.Movie
@@ -207,16 +208,43 @@ private fun ProjectItemCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(Icons.Rounded.Movie, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(22.dp))
+                val isScriptProject = job.jobId.startsWith("script_")
+                Icon(
+                    imageVector = if (isScriptProject) Icons.Rounded.Description else Icons.Rounded.Movie,
+                    contentDescription = null,
+                    tint = NeonCyan,
+                    modifier = Modifier.size(22.dp)
+                )
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = job.projectTitle.ifBlank { job.videoDisplayName },
-                        style = MaterialTheme.typography.titleSmall,
-                        color = TextWhite,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (isScriptProject) {
+                            Surface(
+                                color = NeonCyan.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.5f))
+                            ) {
+                                Text(
+                                    text = "Script",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = NeonCyan,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = job.projectTitle.removePrefix("[Script] ").ifBlank { job.videoDisplayName },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextWhite,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                     val resText = if (job.outputWidth > 0 && job.outputHeight > 0) {
                         "${job.outputWidth}×${job.outputHeight} • ${formatFileSize(job.outputFileSizeBytes)}"
                     } else {

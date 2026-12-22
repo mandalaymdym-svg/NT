@@ -169,7 +169,8 @@ data class ApiSettings(
     val subtitleVerticalPosition: Float = 0.80f,
     val videoAspectRatio: VideoAspectRatioOption = VideoAspectRatioOption.ORIGINAL,
     val videoQuality: VideoQualityOption = VideoQualityOption.FHD_1080P,
-    val appLanguage: AppLanguage = AppLanguage.MYANMAR
+    val appLanguage: AppLanguage = AppLanguage.MYANMAR,
+    val contentTone: ContentTone = ContentTone.STANDARD
 ) {
     fun activeGroqKey(): String = groqKey1.trim().ifBlank { groqKey2.trim() }
 
@@ -257,6 +258,246 @@ enum class StudioToolTab(val title: String, val subtitle: String) {
     WATERMARK("Watermark", "စာသားနှင့် တည်နေရာ")
 }
 
+enum class ContentTone(
+    val shortLabel: String,
+    val label: String,
+    val promptDirective: String
+) {
+    STANDARD(
+        "ပုံမှန်",
+        "ပုံမှန် စကားပြော",
+        "Keep a warm, natural, everyday spoken Burmese storytelling tone that feels relatable and clear."
+    ),
+    COMEDY(
+        "ဟာသ",
+        "ဟာသ လေသံ",
+        "Adopt a lively, playful, witty everyday spoken Burmese tone with natural light humor and punchy comedic timing (never forced or rude)."
+    ),
+    THRILLER(
+        "သည်းထိတ်ရင်ဖို",
+        "သည်းထိတ်ရင်ဖို လေသံ",
+        "Adopt a suspenseful, tense, gripping spoken Burmese storytelling tone that builds mystery and keeps viewers on the edge of their seat."
+    ),
+    ROMANCE(
+        "အချစ်",
+        "အချစ်/ခံစားချက် လေသံ",
+        "Adopt a heartfelt, soft, emotionally touching spoken Burmese tone that resonates warmly with love and drama."
+    ),
+    EDUCATIONAL(
+        "ဗဟုသုတ",
+        "ဗဟုသုတ/သတင်း လေသံ",
+        "Adopt a crisp, trustworthy, informative everyday spoken Burmese explainer tone that breaks down key facts and takeaways clearly."
+    );
+
+    companion object {
+        fun fromName(name: String?): ContentTone =
+            entries.firstOrNull { it.name.equals(name?.trim(), ignoreCase = true) } ?: STANDARD
+    }
+}
+
+data class StylePreset(
+    val id: String,
+    val name: String,
+    val overlayConfig: StudioOverlayConfig
+) {
+    companion object {
+        fun encodeList(presets: List<StylePreset>): String {
+            val arr = org.json.JSONArray()
+            presets.forEach { preset ->
+                val sub = preset.overlayConfig.subtitleConfig
+                val blur = preset.overlayConfig.blurConfig
+                val wm = preset.overlayConfig.watermarkConfig
+                arr.put(org.json.JSONObject().apply {
+                    put("id", preset.id)
+                    put("name", preset.name)
+                    put("aspect", preset.overlayConfig.aspectRatioOption.name)
+                    put("quality", preset.overlayConfig.qualityOption.name)
+                    put("bgMix", preset.overlayConfig.originalAudioMixLevel.toDouble())
+                    put("voiceVol", preset.overlayConfig.voiceVolumeLevel.toDouble())
+                    put("sub", org.json.JSONObject().apply {
+                        put("enabled", sub.enabled)
+                        put("textColor", sub.textColorArgb)
+                        put("outlineColor", sub.outlineColorArgb)
+                        put("outlineThick", sub.outlineThickness.toDouble())
+                        put("fontSize", sub.fontSizeSp.toDouble())
+                        put("font", sub.fontFamily.name)
+                        put("bold", sub.isBold)
+                        put("align", sub.textAlignment.name)
+                        put("vPos", sub.verticalPosition.toDouble())
+                        put("hPos", sub.horizontalPosition.toDouble())
+                        put("bgOpacity", sub.backgroundOpacity.toDouble())
+                        put("shadow", sub.shadowEnabled)
+                    })
+                    put("blur", org.json.JSONObject().apply {
+                        put("enabled", blur.enabled)
+                        put("cx", blur.centerX.toDouble())
+                        put("cy", blur.centerY.toDouble())
+                        put("w", blur.widthFraction.toDouble())
+                        put("h", blur.heightFraction.toDouble())
+                        put("opacity", blur.opacity.toDouble())
+                        put("frost", blur.frostIntensity.toDouble())
+                    })
+                    put("wm", org.json.JSONObject().apply {
+                        put("text", wm.text)
+                        put("color", wm.textColorArgb)
+                        put("textGrid", wm.textGridPosition.name)
+                        put("fontSize", wm.fontSizeSp.toDouble())
+                        put("opacity", wm.opacity.toDouble())
+                        put("weight", wm.fontWeight.name)
+                        put("outline", wm.outlineEnabled)
+                        put("shadow", wm.shadowEnabled)
+                        put("logoPath", wm.logoImagePath)
+                        put("logoEnabled", wm.logoEnabled)
+                        put("logoSize", wm.logoSizeFraction.toDouble())
+                        put("logoOpacity", wm.logoOpacity.toDouble())
+                        put("logoGrid", wm.logoGridPosition.name)
+                    })
+                })
+            }
+            return arr.toString()
+        }
+
+        fun decodeList(raw: String?): List<StylePreset> {
+            if (raw.isNullOrBlank()) return emptyList()
+            return runCatching {
+                val arr = org.json.JSONArray(raw)
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        val id = o.optString("id").ifBlank { continue }
+                        val name = o.optString("name").ifBlank { continue }
+                        val s = o.optJSONObject("sub")
+                        val b = o.optJSONObject("blur")
+                        val w = o.optJSONObject("wm")
+                        val textGrid = OverlayGridPosition.fromName(w?.optString("textGrid"), OverlayGridPosition.TOP_RIGHT)
+                        val logoGrid = OverlayGridPosition.fromName(w?.optString("logoGrid"), OverlayGridPosition.TOP_LEFT)
+                        val sub = if (s != null) {
+                            SubtitleConfig(
+                                enabled = s.optBoolean("enabled", true),
+                                textColorArgb = s.optInt("textColor", 0xFFFFFFFF.toInt()),
+                                outlineColorArgb = s.optInt("outlineColor", 0xFF000000.toInt()),
+                                outlineThickness = s.optDouble("outlineThick", 6.0).toFloat(),
+                                fontSizeSp = s.optDouble("fontSize", 22.0).toFloat(),
+                                fontFamily = runCatching { SubtitleFontFamily.valueOf(s.optString("font")) }.getOrDefault(SubtitleFontFamily.ZAWGYI_ONE),
+                                isBold = s.optBoolean("bold", true),
+                                textAlignment = runCatching { SubtitleTextAlign.valueOf(s.optString("align")) }.getOrDefault(SubtitleTextAlign.CENTER),
+                                verticalPosition = s.optDouble("vPos", 0.82).toFloat(),
+                                horizontalPosition = s.optDouble("hPos", 0.50).toFloat(),
+                                backgroundOpacity = s.optDouble("bgOpacity", 0.0).toFloat(),
+                                shadowEnabled = s.optBoolean("shadow", true)
+                            )
+                        } else SubtitleConfig()
+                        val blur = if (b != null) {
+                            BlurOverlayConfig(
+                                enabled = b.optBoolean("enabled", false),
+                                centerX = b.optDouble("cx", 0.50).toFloat(),
+                                centerY = b.optDouble("cy", 0.86).toFloat(),
+                                widthFraction = b.optDouble("w", 0.88).toFloat(),
+                                heightFraction = b.optDouble("h", 0.11).toFloat(),
+                                opacity = b.optDouble("opacity", 0.55).toFloat(),
+                                frostIntensity = b.optDouble("frost", 0.70).toFloat()
+                            )
+                        } else BlurOverlayConfig()
+                        val wm = if (w != null) {
+                            WatermarkConfig(
+                                text = w.optString("text", APP_BRAND_NAME).ifBlank { APP_BRAND_NAME },
+                                textColorArgb = w.optInt("color", 0xFFFFFFFF.toInt()),
+                                xFraction = textGrid.xFraction,
+                                yFraction = textGrid.yFraction,
+                                textGridPosition = textGrid,
+                                fontSizeSp = w.optDouble("fontSize", 15.0).toFloat(),
+                                opacity = w.optDouble("opacity", 0.85).toFloat(),
+                                fontWeight = runCatching { WatermarkFontWeight.valueOf(w.optString("weight")) }.getOrDefault(WatermarkFontWeight.BOLD),
+                                outlineEnabled = w.optBoolean("outline", true),
+                                shadowEnabled = w.optBoolean("shadow", true),
+                                logoImagePath = w.optString("logoPath", ""),
+                                logoEnabled = w.optBoolean("logoEnabled", false),
+                                logoSizeFraction = w.optDouble("logoSize", 0.12).toFloat(),
+                                logoOpacity = w.optDouble("logoOpacity", 0.92).toFloat(),
+                                logoGridPosition = logoGrid
+                            )
+                        } else WatermarkConfig()
+                        add(
+                            StylePreset(
+                                id = id,
+                                name = name,
+                                overlayConfig = StudioOverlayConfig(
+                                    subtitleConfig = sub,
+                                    blurConfig = blur,
+                                    watermarkConfig = wm,
+                                    originalAudioMixLevel = o.optDouble("bgMix", 0.35).toFloat().coerceIn(0f, 1f),
+                                    voiceVolumeLevel = o.optDouble("voiceVol", 1.0).toFloat().coerceIn(0f, 1f),
+                                    aspectRatioOption = runCatching { VideoAspectRatioOption.valueOf(o.optString("aspect")) }.getOrDefault(VideoAspectRatioOption.ORIGINAL),
+                                    qualityOption = runCatching { VideoQualityOption.valueOf(o.optString("quality")) }.getOrDefault(VideoQualityOption.FHD_1080P)
+                                )
+                            )
+                        )
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
+    }
+}
+
+data class ScriptDraft(
+    val topicPrompt: String = "",
+    val scriptText: String = "",
+    val thumbnailCaption: String = "",
+    val hashtagsText: String = "",
+    val tone: ContentTone = ContentTone.STANDARD,
+    val hookTitleEnabled: Boolean = false,
+    val hookTitleText: String = "",
+    val outroCtaEnabled: Boolean = false,
+    val outroCtaText: String = "",
+    val customBgmPath: String? = null,
+    val customBgmName: String = "",
+    val customBgmVolume: Float = 0.25f,
+    val aspectRatioOption: VideoAspectRatioOption = VideoAspectRatioOption.RATIO_9_16,
+    val transitionEffect: ClipTransitionEffect = ClipTransitionEffect.CROSSFADE
+) {
+    fun encode(): String = org.json.JSONObject().apply {
+        put("topicPrompt", topicPrompt)
+        put("scriptText", scriptText)
+        put("thumbnailCaption", thumbnailCaption)
+        put("hashtagsText", hashtagsText)
+        put("tone", tone.name)
+        put("hookTitleEnabled", hookTitleEnabled)
+        put("hookTitleText", hookTitleText)
+        put("outroCtaEnabled", outroCtaEnabled)
+        put("outroCtaText", outroCtaText)
+        put("customBgmPath", customBgmPath.orEmpty())
+        put("customBgmName", customBgmName)
+        put("customBgmVolume", customBgmVolume.toDouble())
+        put("aspectRatio", aspectRatioOption.name)
+        put("transition", transitionEffect.name)
+    }.toString()
+
+    companion object {
+        fun decode(raw: String?): ScriptDraft? {
+            if (raw.isNullOrBlank()) return null
+            return runCatching {
+                val o = org.json.JSONObject(raw)
+                ScriptDraft(
+                    topicPrompt = o.optString("topicPrompt", ""),
+                    scriptText = o.optString("scriptText", ""),
+                    thumbnailCaption = o.optString("thumbnailCaption", ""),
+                    hashtagsText = o.optString("hashtagsText", ""),
+                    tone = ContentTone.fromName(o.optString("tone")),
+                    hookTitleEnabled = o.optBoolean("hookTitleEnabled", false),
+                    hookTitleText = o.optString("hookTitleText", ""),
+                    outroCtaEnabled = o.optBoolean("outroCtaEnabled", false),
+                    outroCtaText = o.optString("outroCtaText", ""),
+                    customBgmPath = o.optString("customBgmPath", "").takeIf { it.isNotBlank() },
+                    customBgmName = o.optString("customBgmName", ""),
+                    customBgmVolume = o.optDouble("customBgmVolume", 0.25).toFloat().coerceIn(0f, 1f),
+                    aspectRatioOption = runCatching { VideoAspectRatioOption.valueOf(o.optString("aspect")) }.getOrDefault(VideoAspectRatioOption.RATIO_9_16),
+                    transitionEffect = runCatching { ClipTransitionEffect.valueOf(o.optString("transition")) }.getOrDefault(ClipTransitionEffect.CROSSFADE)
+                )
+            }.getOrNull()
+        }
+    }
+}
+
 enum class ClipTransitionEffect(val label: String, val shortLabel: String) {
     CROSSFADE("ချောမွေ့မှိန်ပျောက်", "Fade"),
     SLIDE_LEFT("ဘေးသို့လျှော", "Slide"),
@@ -323,7 +564,15 @@ data class PromoClipState(
     val savedThumbnailUri: String? = null,
     val scriptPipelineSteps: List<ScriptPipelineStepUi> = defaultScriptPipelineSteps(),
     val scriptPipelineError: String? = null,
-    val shouldNavigateToScriptResult: Boolean = false
+    val shouldNavigateToScriptResult: Boolean = false,
+    val contentTone: ContentTone = ContentTone.STANDARD,
+    val customBgmPath: String? = null,
+    val customBgmName: String = "",
+    val customBgmVolume: Float = 0.25f,
+    val hookTitleEnabled: Boolean = false,
+    val hookTitleText: String = "",
+    val outroCtaEnabled: Boolean = false,
+    val outroCtaText: String = ""
 )
 
 data class VideoMeta(

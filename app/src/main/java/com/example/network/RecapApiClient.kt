@@ -756,10 +756,11 @@ class RecapApiClient(
     suspend fun translateDialogueWithGroq(
         segments: List<TranscriptSegment>,
         durationMs: Long,
-        apiKey: String
+        apiKey: String,
+        tone: com.example.model.ContentTone = com.example.model.ContentTone.STANDARD
     ): List<TranscriptSegment> = withContext(Dispatchers.IO) {
         val key = apiKey.trim()
-        translateSegmentsChunked(segments, durationMs) { prompt ->
+        translateSegmentsChunked(segments, durationMs, tone) { prompt ->
             executeGroqWithModelFallback(
                 apiKey = key,
                 systemPrompt = EVERYDAY_SPOKEN_BURMESE_SYSTEM_PROMPT,
@@ -807,10 +808,11 @@ class RecapApiClient(
     suspend fun translateDialogueWithGemini(
         segments: List<TranscriptSegment>,
         durationMs: Long,
-        apiKey: String
+        apiKey: String,
+        tone: com.example.model.ContentTone = com.example.model.ContentTone.STANDARD
     ): List<TranscriptSegment> = withContext(Dispatchers.IO) {
         val key = apiKey.trim()
-        translateSegmentsChunked(segments, durationMs) { prompt ->
+        translateSegmentsChunked(segments, durationMs, tone) { prompt ->
             executeGeminiWithModelFallback(
                 apiKey = key,
                 systemPrompt = EVERYDAY_SPOKEN_BURMESE_SYSTEM_PROMPT,
@@ -822,6 +824,7 @@ class RecapApiClient(
     private suspend fun translateSegmentsChunked(
         segments: List<TranscriptSegment>,
         durationMs: Long,
+        tone: com.example.model.ContentTone = com.example.model.ContentTone.STANDARD,
         invokeModel: suspend (userPrompt: String) -> String
     ): List<TranscriptSegment> = coroutineScope {
         if (segments.isEmpty()) return@coroutineScope emptyList()
@@ -833,7 +836,7 @@ class RecapApiClient(
         chunks.map { chunk ->
             async {
                 semaphore.withPermit {
-                    val raw = invokeModel(buildTranslationPrompt(chunk, durationMs))
+                    val raw = invokeModel(buildTranslationPrompt(chunk, durationMs, tone))
                     val parsed = parseTranslatedMap(raw, chunk)
                     parsed.forEach { (idx, text) ->
                         if (text.isNotBlank()) translatedMap[idx] = text
@@ -854,7 +857,7 @@ class RecapApiClient(
                 async {
                     semaphore.withPermit {
                         runCatching {
-                            val retryPrompt = buildTranslationPrompt(retryChunk, durationMs) +
+                            val retryPrompt = buildTranslationPrompt(retryChunk, durationMs, tone) +
                                 "\n\nCRITICAL RETRY: Every segment above MUST be translated into pure Myanmar Unicode script (မြန်မာစာ). Do NOT return English."
                             val raw = invokeModel(retryPrompt)
                             val parsed = parseTranslatedMap(raw, retryChunk)
@@ -1030,32 +1033,40 @@ class RecapApiClient(
 
     suspend fun generateViralPromoScriptWithGemini(
         topic: String,
-        apiKey: String
+        apiKey: String,
+        tone: com.example.model.ContentTone = com.example.model.ContentTone.STANDARD
     ): PromoScriptPack = withContext(Dispatchers.IO) {
         val raw = executeGeminiWithModelFallback(
             apiKey = apiKey.trim(),
             systemPrompt = PROMO_SCRIPT_SYSTEM_PROMPT,
-            userPrompt = buildPromoScriptPrompt(topic)
+            userPrompt = buildPromoScriptPrompt(topic, tone)
         )
         parsePromoScriptPackResponse(raw, topic)
     }
 
     suspend fun generateViralPromoScriptWithGroq(
         topic: String,
-        apiKey: String
+        apiKey: String,
+        tone: com.example.model.ContentTone = com.example.model.ContentTone.STANDARD
     ): PromoScriptPack = withContext(Dispatchers.IO) {
         val raw = executeGroqWithModelFallback(
             apiKey = apiKey.trim(),
             systemPrompt = PROMO_SCRIPT_SYSTEM_PROMPT,
-            userPrompt = buildPromoScriptPrompt(topic),
+            userPrompt = buildPromoScriptPrompt(topic, tone),
             useJsonMode = true
         )
         parsePromoScriptPackResponse(raw, topic)
     }
 
-    private fun buildPromoScriptPrompt(topic: String): String = """
+    internal fun buildPromoScriptPrompt(
+        topic: String,
+        tone: com.example.model.ContentTone = com.example.model.ContentTone.STANDARD
+    ): String = """
         User's promo topic & key points:
         "${topic.trim()}"
+
+        Desired tone & delivery style: ${tone.label} (${tone.name})
+        Tone guidance: ${tone.promptDirective}
 
         Write an in-depth, high-retention, viral-ready Myanmar TikTok voiceover promo package sized specifically for **1 minute minimum to 2 minutes maximum** when read aloud at a natural Burmese speaking pace:
         1. "script": **12 to 18 natural, rich, conversational everyday spoken Myanmar Unicode sentences** (approximately 1,000 to 1,750 Myanmar characters / ~220 to 360 Burmese words — NEVER short or summarized! Must take at least 60 seconds and at most 120 seconds when narrated by TTS).
@@ -1426,7 +1437,8 @@ class RecapApiClient(
 
     private fun buildTranslationPrompt(
         segments: List<TranscriptSegment>,
-        durationMs: Long
+        durationMs: Long,
+        tone: com.example.model.ContentTone = com.example.model.ContentTone.STANDARD
     ): String {
         val segArray = JSONArray()
         segments.forEach { seg ->
@@ -1441,9 +1453,11 @@ class RecapApiClient(
         }
         return """
             Video duration: ${String.format(Locale.US, "%.1f", durationMs / 1000.0)} seconds.
+            Requested delivery tone: ${tone.label} (${tone.name})
+            Tone guidance: ${tone.promptDirective}
 
             Translate each movie dialogue segment into 100% authentic everyday spoken Myanmar Unicode (မြန်မာလူမျိုးတွေ နေ့စဉ်တကယ်ပြောနေကျ စကားပြောပုံစံသာ):
-            - Keep exact original meaning, dialogue sequence, and emotion (anger, sadness, fear, humor, affection).
+            - Keep exact original meaning, dialogue sequence, and emotion (anger, sadness, fear, humor, affection), while flavoring phrasing naturally with the requested tone.
             - STRICTLY NO literary/formal/textbook Burmese (NO သည်/၏/၌/တွင်/ဖြင့်/အား/ကျွန်ုပ်/သင်/မည်သို့/ဖြစ်သနည်း/သို့သော်/အလွန်).
             - Rewrite naturally like Burmese movie dubbing (use တယ်/ရဲ့/မှာ/နဲ့/ကို/ဘာဖြစ်တာလဲ/ဘယ်လို/ဒါပေမဲ့/အရမ်း and natural spoken pronouns & endings such as ငါ/ကျွန်တော်/မင်း/နင်/ရှင်/ပါ/နော်/လေ/ပေါ့/လား/လဲ/ကွာ).
             - Trim only redundant filler words so it fits duration_sec naturally; NEVER invent new scenes or narration.
