@@ -6,6 +6,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -15,6 +17,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MovieFilter
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -68,11 +71,15 @@ import com.example.ui.screens.ScriptResultScreen
 import com.example.ui.screens.ScriptScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StudioHomeScreen
+import com.example.ui.theme.DarkBlueCard
 import com.example.ui.theme.DarkBlueSurface
 import com.example.ui.theme.DeepNavy
+import com.example.ui.theme.DeepNavyElevated
 import com.example.ui.theme.ElectricBlueContainer
 import com.example.ui.theme.NTRecapTheme
 import com.example.ui.theme.NeonCyan
+import com.example.ui.theme.OutlineCyanGlow
+import com.example.ui.theme.OutlineCyanSubtle
 import com.example.ui.theme.SoftBlueText
 import com.example.viewmodel.StudioViewModel
 import com.google.firebase.Firebase
@@ -84,8 +91,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
         )
         setContent {
             NTRecapTheme {
@@ -104,11 +111,15 @@ private fun AppRoot() {
         androidx.compose.foundation.layout.Box(
             modifier = Modifier
                 .fillMaxSize()
+                .background(DeepNavy)
                 .padding(24.dp),
             contentAlignment = androidx.compose.ui.Alignment.Center
         ) {
-            androidx.compose.material3.Card {
-                androidx.compose.foundation.layout.Column(
+            androidx.compose.material3.Card(
+                colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = DarkBlueCard),
+                border = androidx.compose.foundation.BorderStroke(1.dp, OutlineCyanGlow)
+            ) {
+                Column(
                     modifier = Modifier.padding(20.dp),
                     verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)
                 ) {
@@ -241,49 +252,58 @@ private fun StudioShell(
         containerColor = DeepNavy,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         bottomBar = {
-            NavigationBar(
-                containerColor = DarkBlueSurface,
+            Column(
                 modifier = Modifier
+                    .background(DeepNavyElevated)
                     .navigationBarsPadding()
-                    .testTag("main_bottom_navigation")
             ) {
-                AppTab.entries.forEach { tab ->
-                    val icon = when (tab) {
-                        AppTab.HOME -> Icons.Rounded.Home
-                        AppTab.STUDIO -> Icons.Rounded.MovieFilter
-                        AppTab.PROCESSING -> Icons.Rounded.AutoGraph
-                        AppTab.PROJECTS -> Icons.Rounded.FolderCopy
-                        AppTab.SCRIPT -> Icons.Rounded.Description
+                HorizontalDivider(
+                    thickness = 0.75.dp,
+                    color = OutlineCyanSubtle
+                )
+                NavigationBar(
+                    containerColor = DeepNavyElevated,
+                    tonalElevation = 0.dp,
+                    modifier = Modifier.testTag("main_bottom_navigation")
+                ) {
+                    AppTab.entries.forEach { tab ->
+                        val icon = when (tab) {
+                            AppTab.HOME -> Icons.Rounded.Home
+                            AppTab.STUDIO -> Icons.Rounded.MovieFilter
+                            AppTab.PROCESSING -> Icons.Rounded.AutoGraph
+                            AppTab.PROJECTS -> Icons.Rounded.FolderCopy
+                            AppTab.SCRIPT -> Icons.Rounded.Description
+                        }
+                        val tabTitle = strings.tabLabel(tab)
+                        val isSelected = currentRoute == tab.route ||
+                            (tab == AppTab.SCRIPT && (currentRoute == ROUTE_SCRIPT_PROCESSING || currentRoute == ROUTE_SCRIPT_RESULT))
+                        NavigationBarItem(
+                            selected = isSelected,
+                            onClick = { navigateToTab(tab) },
+                            icon = {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = tabTitle
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = tabTitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = NeonCyan,
+                                selectedTextColor = NeonCyan,
+                                indicatorColor = ElectricBlueContainer,
+                                unselectedIconColor = SoftBlueText.copy(alpha = 0.78f),
+                                unselectedTextColor = SoftBlueText.copy(alpha = 0.78f)
+                            ),
+                            modifier = Modifier.testTag("nav_tab_${tab.route}")
+                        )
                     }
-                    val tabTitle = strings.tabLabel(tab)
-                    val isSelected = currentRoute == tab.route ||
-                        (tab == AppTab.SCRIPT && (currentRoute == ROUTE_SCRIPT_PROCESSING || currentRoute == ROUTE_SCRIPT_RESULT))
-                    NavigationBarItem(
-                        selected = isSelected,
-                        onClick = { navigateToTab(tab) },
-                        icon = {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = tabTitle
-                            )
-                        },
-                        label = {
-                            Text(
-                                text = tabTitle,
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = NeonCyan,
-                            selectedTextColor = NeonCyan,
-                            indicatorColor = ElectricBlueContainer,
-                            unselectedIconColor = SoftBlueText,
-                            unselectedTextColor = SoftBlueText
-                        ),
-                        modifier = Modifier.testTag("nav_tab_${tab.route}")
-                    )
                 }
             }
         }

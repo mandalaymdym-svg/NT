@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -80,9 +81,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -92,6 +95,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.R
+import com.example.model.APP_BRAND_NAME
 import com.example.model.APP_VERSION_LABEL
 import com.example.model.AppLanguage
 import com.example.model.AppStrings
@@ -107,6 +112,7 @@ import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.DarkBlueCard
 import com.example.ui.theme.DarkBlueSurface
 import com.example.ui.theme.DeepNavy
+import com.example.ui.theme.DeepNavyElevated
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ElectricBlueContainer
 import com.example.ui.theme.EmeraldSuccess
@@ -171,10 +177,7 @@ fun SettingsScreen(
         containerColor = DeepNavy,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            Surface(
-                color = DarkBlueSurface,
-                border = BorderStroke(0.5.dp, OutlineCyanGlow)
-            ) {
+            Column(modifier = Modifier.background(DeepNavyElevated)) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -204,42 +207,41 @@ fun SettingsScreen(
                         Text(
                             text = strings.settingsTitle,
                             style = MaterialTheme.typography.titleLarge,
-                            color = NeonCyan,
-                            fontWeight = FontWeight.Bold
+                            color = TextWhite,
+                            fontWeight = FontWeight.ExtraBold
                         )
                     }
                     Surface(
-                        color = ElectricBlue.copy(alpha = 0.2f),
-                        shape = RoundedCornerShape(8.dp),
+                        color = ElectricBlueContainer,
+                        shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.45f))
                     ) {
                         Text(
                             text = APP_VERSION_LABEL,
                             style = MaterialTheme.typography.labelSmall,
-                            color = SoftBlueText,
+                            fontWeight = FontWeight.SemiBold,
+                            color = NeonCyan,
                             modifier = Modifier
-                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                .padding(horizontal = 9.dp, vertical = 4.dp)
                                 .testTag("settings_version_badge")
                         )
                     }
                 }
+                HorizontalDivider(thickness = 0.75.dp, color = OutlineCyanSubtle)
             }
         },
         bottomBar = {
             if (selectedTab == SettingsTab.API_KEY) {
-                Surface(
-                    color = DarkBlueSurface,
-                    shadowElevation = 6.dp,
-                    border = BorderStroke(0.5.dp, OutlineCyanGlow)
-                ) {
+                Column(modifier = Modifier.background(DeepNavyElevated)) {
+                    HorizontalDivider(thickness = 0.75.dp, color = OutlineCyanSubtle)
                     Button(
                         onClick = { onSaveSettings(draft) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                            .height(48.dp)
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .height(50.dp)
                             .testTag("save_settings_button"),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue)
                     ) {
                         Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -257,11 +259,11 @@ fun SettingsScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Brush.verticalGradient(listOf(DeepNavy, DarkBlueSurface, DeepNavy)))
+                .background(Brush.verticalGradient(listOf(DeepNavy, DarkBlueSurface.copy(alpha = 0.55f), DeepNavy)))
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Top 2-card switcher: User | API Key
             Row(
@@ -298,7 +300,7 @@ fun SettingsScreen(
                 // User Profile Hero Card
                 Card(
                     colors = CardDefaults.cardColors(containerColor = DarkBlueCard),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(20.dp),
                     border = BorderStroke(1.dp, OutlineCyanGlow),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -571,6 +573,67 @@ fun SettingsScreen(
                                     )
                                 )
                             }
+                        }
+                    }
+                }
+
+                // Brand Identity Card
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, OutlineCyanGlow),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black,
+                            border = BorderStroke(1.2.dp, NeonCyan.copy(alpha = 0.65f)),
+                            modifier = Modifier.size(54.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.nt_recap_brand_logo),
+                                contentDescription = APP_BRAND_NAME,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(CircleShape)
+                                    .testTag("settings_brand_logo")
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "NauntToe AI Recap",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TextWhite,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Recap • Create • Share",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = NeonCyan
+                            )
+                        }
+                        Surface(
+                            color = ElectricBlueContainer,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(0.8.dp, NeonCyan.copy(alpha = 0.45f))
+                        ) {
+                            Text(
+                                text = APP_VERSION_LABEL,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = NeonCyan,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
                         }
                     }
                 }

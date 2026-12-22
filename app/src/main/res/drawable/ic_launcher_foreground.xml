@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/nt_recap_icon_1797745563987"
+        android:drawable="@drawable/nt_recap_brand_logo"
         android:gravity="center" />
 </layer-list>

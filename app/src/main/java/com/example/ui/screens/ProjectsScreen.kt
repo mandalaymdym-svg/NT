@@ -1,8 +1,10 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddCircleOutline
@@ -22,7 +25,6 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.FolderOff
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material3.Button
@@ -42,19 +44,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.RecapJobEntity
 import com.example.ui.theme.DarkBlueCard
+import com.example.ui.theme.DarkBlueHighest
 import com.example.ui.theme.DarkBlueSurface
 import com.example.ui.theme.DeepNavy
 import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.ElectricBlueContainer
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.ErrorCrimson
 import com.example.ui.theme.NeonCyan
+import com.example.ui.theme.NeonCyanContainer
 import com.example.ui.theme.OutlineCyanGlow
+import com.example.ui.theme.OutlineCyanSubtle
 import com.example.ui.theme.SoftBlueText
 import com.example.ui.theme.TextWhite
 import com.example.viewmodel.formatFileSize
@@ -70,47 +80,69 @@ fun ProjectsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(DeepNavy, DarkBlueSurface, DeepNavy)))
+            .background(Brush.verticalGradient(listOf(DeepNavy, DarkBlueSurface.copy(alpha = 0.55f), DeepNavy)))
             .statusBarsPadding()
             .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
-                Text(
-                    text = "Projects",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = NeonCyan,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "ဖန်တီးထားသော ဗီဒီယို Recap မှတ်တမ်းများ",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = SoftBlueText
-                )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black,
+                    border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.55f)),
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.nt_recap_brand_logo),
+                        contentDescription = "NT Recap Logo",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                            .testTag("projects_brand_logo")
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Projects",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = TextWhite,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                        text = "ဖန်တီးထားသော ဗီဒီယို Recap မှတ်တမ်းများ",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SoftBlueText
+                    )
+                }
             }
             Surface(
-                color = DarkBlueCard,
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, OutlineCyanGlow)
+                color = NeonCyanContainer,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.45f))
             ) {
                 Text(
                     text = "စုစုပေါင်း ${projects.size} ခု",
                     style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
                     color = NeonCyan,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 )
             }
         }
 
         if (projects.isEmpty()) {
             Card(
-                colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
-                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = DarkBlueCard),
+                shape = RoundedCornerShape(24.dp),
                 border = BorderStroke(1.dp, OutlineCyanGlow),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -119,38 +151,63 @@ fun ProjectsScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(24.dp),
+                        .padding(18.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.FolderOff,
-                        contentDescription = null,
-                        tint = NeonCyan,
-                        modifier = Modifier.size(40.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(176.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_empty_projects_1797962498386),
+                            contentDescription = "No saved projects yet",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color.Transparent,
+                                            DarkBlueCard.copy(alpha = 0.48f)
+                                        )
+                                    )
+                                )
+                        )
+                    }
                     Text(
                         text = "သိမ်းဆည်းထားသော Project မရှိသေးပါ",
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.titleMedium,
                         color = TextWhite,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
                     )
                     Text(
                         text = "Studio မှ ဗီဒီယိုဖိုင်တစ်ခု ရွေးချယ်ပြီး Recap အသစ်တစ်ခု စတင်ဖန်တီးနိုင်ပါသည်။",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = SoftBlueText
+                        color = SoftBlueText,
+                        textAlign = TextAlign.Center
                     )
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(2.dp))
                     Button(
                         onClick = onCreateNew,
-                        colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
-                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ElectricBlue,
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
-                            .height(48.dp)
+                            .fillMaxWidth()
+                            .height(50.dp)
                             .testTag("projects_empty_create_button")
                     ) {
                         Icon(Icons.Rounded.AddCircleOutline, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(8.dp))
                         Text("Studio သို့ သွားမည်", fontWeight = FontWeight.Bold)
                     }
                 }
@@ -158,7 +215,7 @@ fun ProjectsScreen(
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(projects, key = { it.jobId }) { job ->
                     ProjectItemCard(
@@ -190,32 +247,44 @@ private fun ProjectItemCard(
         job.isRunning -> "လုပ်ဆောင်နေသည်"
         else -> "ဆက်လက်လုပ်ဆောင်ရန်"
     }
+    val isScriptProject = job.jobId.startsWith("script_")
 
     Card(
-        colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
-        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = DarkBlueCard),
+        shape = RoundedCornerShape(20.dp),
         border = BorderStroke(1.dp, OutlineCyanGlow),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("project_card_${job.jobId}")
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(15.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                val isScriptProject = job.jobId.startsWith("script_")
-                Icon(
-                    imageVector = if (isScriptProject) Icons.Rounded.Description else Icons.Rounded.Movie,
-                    contentDescription = null,
-                    tint = NeonCyan,
-                    modifier = Modifier.size(22.dp)
-                )
-                Column(modifier = Modifier.weight(1f)) {
+                Surface(
+                    shape = RoundedCornerShape(13.dp),
+                    color = if (isScriptProject) NeonCyanContainer else ElectricBlueContainer,
+                    border = BorderStroke(
+                        0.8.dp,
+                        (if (isScriptProject) NeonCyan else ElectricBlue).copy(alpha = 0.45f)
+                    ),
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isScriptProject) Icons.Rounded.Description else Icons.Rounded.Movie,
+                            contentDescription = null,
+                            tint = if (isScriptProject) NeonCyan else SoftBlueText,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -224,7 +293,7 @@ private fun ProjectItemCard(
                             Surface(
                                 color = NeonCyan.copy(alpha = 0.16f),
                                 shape = RoundedCornerShape(6.dp),
-                                border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.5f))
+                                border = BorderStroke(0.8.dp, NeonCyan.copy(alpha = 0.5f))
                             ) {
                                 Text(
                                     text = "Script",
@@ -257,9 +326,9 @@ private fun ProjectItemCard(
                     )
                 }
                 Surface(
-                    color = badgeColor.copy(alpha = 0.16f),
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.6f))
+                    color = badgeColor.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(9.dp),
+                    border = BorderStroke(0.9.dp, badgeColor.copy(alpha = 0.5f))
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -272,7 +341,12 @@ private fun ProjectItemCard(
                             tint = badgeColor,
                             modifier = Modifier.size(13.dp)
                         )
-                        Text(statusText, style = MaterialTheme.typography.labelSmall, color = badgeColor)
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = badgeColor
+                        )
                     }
                 }
             }
@@ -284,7 +358,7 @@ private fun ProjectItemCard(
                     .height(6.dp)
                     .clip(RoundedCornerShape(4.dp)),
                 color = badgeColor,
-                trackColor = DeepNavy
+                trackColor = DarkBlueHighest
             )
 
             Row(
@@ -294,28 +368,40 @@ private fun ProjectItemCard(
             ) {
                 Button(
                     onClick = onOpen,
-                    colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
-                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ElectricBlue,
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .height(48.dp)
                         .testTag("open_project_${job.jobId}")
                 ) {
                     Icon(Icons.Rounded.PlayCircleOutline, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (job.isCompleted) "ပြန်ကြည့်မည်" else "ဆက်လုပ်မည်")
+                    Text(
+                        text = if (job.isCompleted) "ပြန်ကြည့်မည်" else "ဆက်လုပ်မည်",
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
 
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("delete_project_${job.jobId}")
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = ErrorCrimson.copy(alpha = 0.1f),
+                    border = BorderStroke(0.8.dp, OutlineCyanSubtle)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = "Project ဖျက်ရန်",
-                        tint = ErrorCrimson
-                    )
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("delete_project_${job.jobId}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = "Project ဖျက်ရန်",
+                            tint = ErrorCrimson
+                        )
+                    }
                 }
             }
         }

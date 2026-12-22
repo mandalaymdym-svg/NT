@@ -943,15 +943,24 @@ fun PromoClipPanel(
                 }
             },
             enabled = !state.isRenderingClip && canRender,
-            colors = ButtonDefaults.buttonColors(containerColor = NeonCyan, contentColor = Color.White),
-            shape = RoundedCornerShape(10.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = NeonCyan,
+                contentColor = Color(0xFF041320),
+                disabledContainerColor = DarkBlueCard,
+                disabledContentColor = SoftBlueText.copy(alpha = 0.55f)
+            ),
+            shape = RoundedCornerShape(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp)
+                .height(50.dp)
                 .testTag("promo_render_clip_btn")
         ) {
             if (state.isRenderingClip) {
-                CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    color = Color(0xFF041320),
+                    strokeWidth = 2.dp
+                )
                 Spacer(Modifier.width(8.dp))
                 Text("${(state.clipRenderProgress * 100).toInt()}% • MP4 ထုတ်နေသည်...", style = MaterialTheme.typography.labelMedium)
             } else {

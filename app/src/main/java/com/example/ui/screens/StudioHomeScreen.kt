@@ -6,6 +6,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -71,12 +72,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.model.APP_BRAND_NAME
 import com.example.model.ApiSettings
 import com.example.model.BlurOverlayConfig
@@ -94,6 +97,7 @@ import com.example.ui.components.LivePreviewStage
 import com.example.ui.theme.DarkBlueCard
 import com.example.ui.theme.DarkBlueSurface
 import com.example.ui.theme.DeepNavy
+import com.example.ui.theme.DeepNavyElevated
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ElectricBlueContainer
 import com.example.ui.theme.ErrorCrimson
@@ -154,36 +158,54 @@ fun StudioHomeScreen(
         containerColor = DeepNavy,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            Surface(
-                color = DarkBlueSurface,
-                shadowElevation = 2.dp,
-                border = BorderStroke(0.5.dp, OutlineCyanSubtle)
-            ) {
+            Column(modifier = Modifier.background(DeepNavyElevated)) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
-                        .padding(horizontal = 12.dp, vertical = 2.dp),
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = APP_BRAND_NAME,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = NeonCyan,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("studio_brand_text")
-                        )
-                        Text(
-                            text = "${apiSettings.sttEngine.label} • ${apiSettings.llmEngine.label} • ${apiSettings.naraVoicePreset.displayName}",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                            color = SoftBlueText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black,
+                            border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.6f)),
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.nt_recap_brand_logo),
+                                contentDescription = APP_BRAND_NAME,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(CircleShape)
+                                    .testTag("studio_brand_logo")
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = APP_BRAND_NAME,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextWhite,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("studio_brand_text")
+                            )
+                            Text(
+                                text = "${apiSettings.sttEngine.label} • ${apiSettings.llmEngine.label} • ${apiSettings.naraVoicePreset.displayName}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                color = SoftBlueText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
 
                     IconButton(
@@ -199,19 +221,17 @@ fun StudioHomeScreen(
                         )
                     }
                 }
+                HorizontalDivider(thickness = 0.75.dp, color = OutlineCyanSubtle)
             }
         },
         bottomBar = {
-            Surface(
-                color = DarkBlueSurface,
-                shadowElevation = 6.dp,
-                border = BorderStroke(0.5.dp, OutlineCyanGlow)
-            ) {
+            Column(modifier = Modifier.background(DeepNavyElevated)) {
+                HorizontalDivider(thickness = 0.75.dp, color = OutlineCyanSubtle)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     if (uiState.hasRecoverableJob) {
                         OutlinedButton(
@@ -252,7 +272,7 @@ fun StudioHomeScreen(
                             .fillMaxWidth()
                             .height(48.dp)
                             .testTag("start_recap_button"),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = ElectricBlue,
                             contentColor = Color.White,
