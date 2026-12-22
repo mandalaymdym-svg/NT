@@ -13,7 +13,7 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.ntrecapstudio.kmpqrz"
+    applicationId = "com.ntrecap.mm"
     minSdk = 24
     targetSdk = 36
     versionCode = System.getenv("VERSION_CODE")?.toIntOrNull()?.takeIf { it >= 1 } ?: 1
