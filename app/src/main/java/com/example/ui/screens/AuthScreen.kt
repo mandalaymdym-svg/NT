@@ -49,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -290,7 +291,7 @@ fun AuthScreen(
                     ) {
                         if (isLoading) {
                             CircularProgressIndicator(
-                                color = TextWhite,
+                                color = Color.White,
                                 strokeWidth = 2.dp,
                                 modifier = Modifier.size(22.dp)
                             )

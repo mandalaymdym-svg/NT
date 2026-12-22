@@ -49,7 +49,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: debug.keystore
-          key: nt-recap-persistent-debug-keystore-v1
+          key: nt-recap-persistent-debug-keystore-v2
 
       - name: Prepare Persistent Debug Keystore
         env:
@@ -58,11 +58,11 @@ jobs:
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
             echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore
             echo "Restored persistent debug.keystore from GitHub Secret."
-          elif [ -f debug.keystore ]; then
-            echo "Reusing existing/cached debug.keystore for consistent APK signature."
           elif [ -f debug.keystore.base64 ]; then
             base64 -d debug.keystore.base64 > debug.keystore
-            echo "Restored persistent debug.keystore from debug.keystore.base64."
+            echo "Restored matching debug.keystore from repository debug.keystore.base64."
+          elif [ -f debug.keystore ]; then
+            echo "Reusing existing/cached debug.keystore for consistent APK signature."
           else
             keytool -genkeypair -v \
               -keystore debug.keystore \
@@ -73,8 +73,10 @@ jobs:
               -keysize 2048 \
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
-            echo "Generated a new debug.keystore and cached it for future runs. For permanent updates (even after cache expiry), save it as the DEBUG_KEYSTORE_BASE64 GitHub Secret."
+            echo "Generated a new debug.keystore and cached it for future runs. Register its SHA-1 in Firebase Console for Google Sign-In."
           fi
+          echo "APK Debug Signing Certificate Fingerprints:"
+          keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E 'SHA1:|SHA256:' || true
 
       - name: Build Debug APK
         env:
@@ -87,13 +89,23 @@ jobs:
             touch .env.example
             echo "Created empty .env.example because it was missing from the repository."
           fi
-          if [ ! -f app/google-services.json ]; then
-            if [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
-              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-              echo "Restored app/google-services.json from GitHub Secret."
-            else
-              echo "::warning::app/google-services.json is missing. Add it to the repository or set the GOOGLE_SERVICES_JSON GitHub Secret so Google Sign-In and Firebase work in the built APK."
-            fi
+          if [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "Wrote app/google-services.json from GOOGLE_SERVICES_JSON GitHub Secret."
+          elif [ ! -f app/google-services.json ]; then
+            echo "::warning::app/google-services.json is missing. Add it to the repository or set the GOOGLE_SERVICES_JSON GitHub Secret so Google Sign-In and Firebase work in the built APK."
+          fi
+          if [ -f app/google-services.json ]; then
+            python3 - <<'PY'
+          import json, sys
+          with open("app/google-services.json", "r", encoding="utf-8-sig") as f:
+              data = json.load(f)
+          pkgs = [c.get("client_info", {}).get("android_client_info", {}).get("package_name") for c in data.get("client", [])]
+          has_mm = "com.ntrecap.mm" in pkgs
+          print(f"google-services.json project_id={data.get('project_info', {}).get('project_id')} packages={pkgs}")
+          if not has_mm:
+              print("::warning::google-services.json does not contain package com.ntrecap.mm!")
+          PY
           fi
           for obsolete_file in \
             app/src/main/java/com/example/auth/AuthManager.kt \

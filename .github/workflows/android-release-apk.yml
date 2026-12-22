@@ -76,13 +76,22 @@ jobs:
             touch .env.example
             echo "Created empty .env.example because it was missing from the repository."
           fi
-          if [ ! -f app/google-services.json ]; then
-            if [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
-              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-              echo "Restored app/google-services.json from GitHub Secret."
-            else
-              echo "::warning::app/google-services.json is missing. Add it to the repository or set the GOOGLE_SERVICES_JSON GitHub Secret so Google Sign-In and Firebase work in the built APK."
-            fi
+          if [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "Wrote app/google-services.json from GOOGLE_SERVICES_JSON GitHub Secret."
+          elif [ ! -f app/google-services.json ]; then
+            echo "::warning::app/google-services.json is missing. Add it to the repository or set the GOOGLE_SERVICES_JSON GitHub Secret so Google Sign-In and Firebase work in the built APK."
+          fi
+          if [ -f app/google-services.json ]; then
+            python3 - <<'PY'
+          import json
+          with open("app/google-services.json", "r", encoding="utf-8-sig") as f:
+              data = json.load(f)
+          pkgs = [c.get("client_info", {}).get("android_client_info", {}).get("package_name") for c in data.get("client", [])]
+          print(f"google-services.json project_id={data.get('project_info', {}).get('project_id')} packages={pkgs}")
+          if "com.ntrecap.mm" not in pkgs:
+              print("::warning::google-services.json does not contain package com.ntrecap.mm!")
+          PY
           fi
           for obsolete_file in \
             app/src/main/java/com/example/auth/AuthManager.kt \

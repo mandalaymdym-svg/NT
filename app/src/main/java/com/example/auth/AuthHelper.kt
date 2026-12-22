@@ -151,7 +151,17 @@ fun onGoogleSignInClicked(
             throw e
         } catch (e: Exception) {
             Log.e(AUTH_TAG, "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Google အကောင့် ဝင်ရောက်၍ မရပါ။")
+            val raw = e.localizedMessage.orEmpty()
+            val detail = when {
+                raw.contains("28444") || raw.contains("DEVELOPER_ERROR", ignoreCase = true) ||
+                    raw.contains("Developer console", ignoreCase = true) ->
+                    "APK Signing SHA-1 နဲ့ Firebase/Google Cloud အချက်အလက် မကိုက်ညီပါ။ ($raw)"
+                e is androidx.credentials.exceptions.NoCredentialException ->
+                    "ဒီဖုန်းမှာ Google (Gmail) အကောင့် မရှိသေးပါ (သို့) Google Play Services ကို Update လုပ်ပေးပါ။"
+                else ->
+                    raw.ifBlank { "Google အကောင့် ဝင်ရောက်၍ မရပါ (${e::class.java.simpleName})။" }
+            }
+            onAuthError(detail)
         }
     }
 }
