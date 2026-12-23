@@ -168,13 +168,28 @@ fun ProcessExportScreen(
                     onClick = onCancel,
                     testTag = "cancel_pipeline_button"
                 )
-            } else if (allStepsDone) {
-                CinemaSecondaryButton(
-                    text = if (showExportPage) strings.stepsToggle else strings.exportToggle,
-                    onClick = { showStepsOverview = !showStepsOverview },
-                    accentColor = NeonCyan,
-                    testTag = "toggle_steps_overview_button"
-                )
+            } else {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (allStepsDone) {
+                        CinemaSecondaryButton(
+                            text = if (showExportPage) strings.stepsToggle else strings.exportToggle,
+                            onClick = { showStepsOverview = !showStepsOverview },
+                            accentColor = NeonCyan,
+                            horizontalPadding = 10.dp,
+                            testTag = "toggle_steps_overview_button"
+                        )
+                    }
+                    CinemaSecondaryButton(
+                        text = if (strings.isEnglish) "Editor" else "ပြင်ရန်",
+                        onClick = onGoToStudio,
+                        accentColor = SoftBlueText,
+                        horizontalPadding = 10.dp,
+                        testTag = "process_back_to_editor_button"
+                    )
+                }
             }
         }
         CinemaGlowDivider()

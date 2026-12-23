@@ -54,7 +54,7 @@ class VoiceoverUiRobolectricTest {
     fun `app tab enum has strictly five required Burmese navigation destinations`() {
         assertEquals(5, AppTab.entries.size)
         assertEquals(
-            listOf("ပင်မစာမျက်နှာ", "Studio", "လုပ်ဆောင်မှု", "Projects", "Script"),
+            listOf("ပင်မစာမျက်နှာ", "Create Recap", "Create Image", "Projects", "Create Script"),
             AppTab.entries.map { it.label }
         )
     }

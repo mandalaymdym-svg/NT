@@ -21,10 +21,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoGraph
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.MovieFilter
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -73,10 +73,12 @@ import com.example.auth.signOut
 import com.example.data.UserProfileRepository
 import com.example.model.AppStrings
 import com.example.model.AppTab
+import com.example.model.ROUTE_PROCESSING
 import com.example.model.ROUTE_SCRIPT_PROCESSING
 import com.example.model.ROUTE_SCRIPT_RESULT
 import com.example.model.ROUTE_SETTINGS
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.CreateImageScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.ProcessExportScreen
 import com.example.ui.screens.ProjectsScreen
@@ -231,12 +233,31 @@ private fun StudioShell(
     val strings = AppStrings.of(apiSettings.appLanguage)
 
     fun navigateToTab(tab: AppTab) {
-        navController.navigate(tab.route) {
+        val targetRoute = if (tab == AppTab.STUDIO && (uiState.isProcessing || uiState.isRenderingVideo)) {
+            ROUTE_PROCESSING
+        } else {
+            tab.route
+        }
+        val leavingSettings = currentRoute == ROUTE_SETTINGS
+        if (leavingSettings && tab == AppTab.HOME) {
+            navController.popBackStack(AppTab.HOME.route, inclusive = false)
+            if (navController.currentDestination?.route != AppTab.HOME.route) {
+                navController.navigate(AppTab.HOME.route) {
+                    popUpTo(navController.graph.findStartDestination().id) {
+                        inclusive = false
+                        saveState = false
+                    }
+                    launchSingleTop = true
+                }
+            }
+            return
+        }
+        navController.navigate(targetRoute) {
             popUpTo(navController.graph.findStartDestination().id) {
-                saveState = true
+                saveState = !leavingSettings
             }
             launchSingleTop = true
-            restoreState = true
+            restoreState = !leavingSettings
         }
     }
 
@@ -288,12 +309,13 @@ private fun StudioShell(
                         val icon = when (tab) {
                             AppTab.HOME -> Icons.Rounded.Home
                             AppTab.STUDIO -> Icons.Rounded.MovieFilter
-                            AppTab.PROCESSING -> Icons.Rounded.AutoGraph
+                            AppTab.CREATE_IMAGE -> Icons.Rounded.Image
                             AppTab.PROJECTS -> Icons.Rounded.FolderCopy
                             AppTab.SCRIPT -> Icons.Rounded.Description
                         }
                         val tabTitle = strings.tabLabel(tab)
                         val isSelected = currentRoute == tab.route ||
+                            (tab == AppTab.STUDIO && currentRoute == ROUTE_PROCESSING) ||
                             (tab == AppTab.SCRIPT && (currentRoute == ROUTE_SCRIPT_PROCESSING || currentRoute == ROUTE_SCRIPT_RESULT))
                         val pillShape = RoundedCornerShape(12.dp)
                         Column(
@@ -356,7 +378,7 @@ private fun StudioShell(
                         if (isScript) {
                             navController.navigate(ROUTE_SCRIPT_RESULT) { launchSingleTop = true }
                         } else {
-                            navigateToTab(AppTab.PROCESSING)
+                            navController.navigate(ROUTE_PROCESSING) { launchSingleTop = true }
                         }
                     },
                     onLanguageChange = studioViewModel::updateAppLanguage
@@ -376,7 +398,7 @@ private fun StudioShell(
                     onLogoPicked = studioViewModel::setWatermarkLogo,
                     onClearLogo = studioViewModel::clearWatermarkLogo,
                     onOpenSettings = { openSettings() },
-                    onResumeActiveJob = { navigateToTab(AppTab.PROCESSING) },
+                    onResumeActiveJob = { navController.navigate(ROUTE_PROCESSING) { launchSingleTop = true } },
                     onStartPipeline = {
                         val error = studioViewModel.validateBeforeStart()
                         if (error != null) {
@@ -388,14 +410,14 @@ private fun StudioShell(
                             }
                         } else {
                             studioViewModel.startRecapPipeline()
-                            navigateToTab(AppTab.PROCESSING)
+                            navController.navigate(ROUTE_PROCESSING) { launchSingleTop = true }
                         }
                     },
                     onSelectTone = studioViewModel::updateContentTone
                 )
             }
 
-            composable(AppTab.PROCESSING.route) {
+            composable(ROUTE_PROCESSING) {
                 ProcessExportScreen(
                     uiState = uiState,
                     appLanguage = apiSettings.appLanguage,
@@ -403,7 +425,11 @@ private fun StudioShell(
                     onRetry = studioViewModel::retryFailedPipeline,
                     onRenderFinalVideo = studioViewModel::renderFinalRecapVideo,
                     onDownloadVideo = studioViewModel::downloadVideoToGallery,
-                    onGoToStudio = { navigateToTab(AppTab.STUDIO) },
+                    onGoToStudio = {
+                        navController.navigate(AppTab.STUDIO.route) {
+                            launchSingleTop = true
+                        }
+                    },
                     onThumbnailCaptionChange = studioViewModel::updateThumbnailCaption,
                     onPostCaptionChange = studioViewModel::updateThumbnailPostCaption,
                     onHashtagsChange = studioViewModel::updateThumbnailHashtagsText,
@@ -411,6 +437,21 @@ private fun StudioShell(
                     onRegenerateThumbnail = { studioViewModel.generateTikTokThumbnailAndHashtags(forceRegenerate = true) },
                     onDownloadThumbnail = studioViewModel::downloadThumbnailToGallery,
                     onPrepareThumbnailForShare = studioViewModel::prepareCaptionedThumbnailFile
+                )
+            }
+
+            composable(AppTab.CREATE_IMAGE.route) {
+                CreateImageScreen(
+                    state = uiState.imageGenState,
+                    apiSettings = apiSettings,
+                    onPromptChange = studioViewModel::updateImagePrompt,
+                    onSelectAspectRatio = studioViewModel::setImageAspectRatio,
+                    onSelectStylePreset = studioViewModel::setImageStylePreset,
+                    onGenerateClick = studioViewModel::generateAiImage,
+                    onSelectHistoryItem = studioViewModel::selectGeneratedImage,
+                    onDownloadImage = studioViewModel::saveGeneratedImageToGallery,
+                    onDeleteImage = studioViewModel::deleteGeneratedImage,
+                    onOpenSettings = { openSettings() }
                 )
             }
 
@@ -422,7 +463,7 @@ private fun StudioShell(
                         if (isScript) {
                             navController.navigate(ROUTE_SCRIPT_RESULT) { launchSingleTop = true }
                         } else {
-                            navigateToTab(AppTab.PROCESSING)
+                            navController.navigate(ROUTE_PROCESSING) { launchSingleTop = true }
                         }
                     },
                     onDeleteProject = studioViewModel::deleteProject,

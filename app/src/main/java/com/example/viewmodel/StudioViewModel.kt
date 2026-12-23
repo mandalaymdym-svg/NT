@@ -38,6 +38,10 @@ import com.example.model.TranscriptSegment
 import com.example.model.VideoAspectRatioOption
 import com.example.model.VideoMeta
 import com.example.model.VideoQualityOption
+import com.example.model.GeneratedImageItem
+import com.example.model.ImageAspectRatio
+import com.example.model.ImageGenState
+import com.example.model.ImageStylePreset
 import com.example.model.WatermarkConfig
 import com.example.network.RecapApiClient
 import com.example.subtitle.SubtitleCueGenerator
@@ -93,6 +97,7 @@ data class StudioUiState(
     val isSavingThumbnail: Boolean = false,
     val savedThumbnailUri: String? = null,
     val promoClipState: com.example.model.PromoClipState = com.example.model.PromoClipState(),
+    val imageGenState: ImageGenState = ImageGenState(),
     val stylePresets: List<com.example.model.StylePreset> = emptyList(),
     val userNotice: String? = null
 )
@@ -189,6 +194,7 @@ class StudioViewModel(
                 )
             }
 
+            runCatching { loadGeneratedImageHistory() }
             runCatching { jobRepo.cleanupOldJobs(168L) }
             val latestJob = runCatching { jobRepo.getLatestJob() }.getOrNull()
             if (latestJob != null && !latestJob.jobId.startsWith("script_")) {
@@ -3216,6 +3222,253 @@ class StudioViewModel(
                 }
             }.onFailure { err ->
                 _uiState.update { it.copy(userNotice = "MP4 သိမ်းဆည်းမှု မအောင်မြင်ပါ - ${err.message}") }
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Create Image (AI Prompt-to-Image via user's Gemini API Key)
+    // -------------------------------------------------------------------------
+    private fun generatedImagesDir(): File = File(context.filesDir, "generated_images").apply { mkdirs() }
+    private fun generatedImagesIndexFile(): File = File(generatedImagesDir(), "index.json")
+
+    private fun loadGeneratedImageHistory() {
+        val indexFile = generatedImagesIndexFile()
+        if (!indexFile.exists()) return
+        val items = runCatching {
+            val arr = org.json.JSONArray(indexFile.readText(Charsets.UTF_8))
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val path = o.optString("filePath", "")
+                    if (path.isBlank() || !File(path).exists()) continue
+                    add(
+                        GeneratedImageItem(
+                            id = o.optString("id", UUID.randomUUID().toString()),
+                            prompt = o.optString("prompt", ""),
+                            aspectRatio = runCatching {
+                                ImageAspectRatio.valueOf(o.optString("aspectRatio"))
+                            }.getOrDefault(ImageAspectRatio.PORTRAIT),
+                            filePath = path,
+                            createdAtMs = o.optLong("createdAtMs", System.currentTimeMillis()),
+                            savedGalleryUri = o.optString("savedGalleryUri", "").takeIf { it.isNotBlank() }
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+        _uiState.update { state ->
+            state.copy(
+                imageGenState = state.imageGenState.copy(
+                    history = items,
+                    currentImage = state.imageGenState.currentImage ?: items.firstOrNull()
+                )
+            )
+        }
+    }
+
+    private fun persistGeneratedImageHistory(items: List<GeneratedImageItem>) {
+        runCatching {
+            val arr = org.json.JSONArray()
+            items.take(30).forEach { item ->
+                arr.put(org.json.JSONObject().apply {
+                    put("id", item.id)
+                    put("prompt", item.prompt)
+                    put("aspectRatio", item.aspectRatio.name)
+                    put("filePath", item.filePath)
+                    put("createdAtMs", item.createdAtMs)
+                    put("savedGalleryUri", item.savedGalleryUri.orEmpty())
+                })
+            }
+            generatedImagesIndexFile().writeText(arr.toString(), Charsets.UTF_8)
+        }
+    }
+
+    fun updateImagePrompt(text: String) {
+        _uiState.update { state ->
+            state.copy(imageGenState = state.imageGenState.copy(prompt = text, errorMessage = null))
+        }
+    }
+
+    fun setImageAspectRatio(ratio: ImageAspectRatio) {
+        _uiState.update { state ->
+            state.copy(imageGenState = state.imageGenState.copy(aspectRatio = ratio))
+        }
+    }
+
+    fun setImageStylePreset(style: ImageStylePreset) {
+        _uiState.update { state ->
+            state.copy(imageGenState = state.imageGenState.copy(stylePreset = style))
+        }
+    }
+
+    fun selectGeneratedImage(item: GeneratedImageItem) {
+        _uiState.update { state ->
+            state.copy(imageGenState = state.imageGenState.copy(currentImage = item, errorMessage = null))
+        }
+    }
+
+    fun deleteGeneratedImage(id: String) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val currentHistory = _uiState.value.imageGenState.history
+            val target = currentHistory.firstOrNull { it.id == id }
+            if (target != null) {
+                runCatching { File(target.filePath).delete() }
+            }
+            val updated = currentHistory.filterNot { it.id == id }
+            persistGeneratedImageHistory(updated)
+            _uiState.update { state ->
+                val newCurrent = if (state.imageGenState.currentImage?.id == id) updated.firstOrNull() else state.imageGenState.currentImage
+                state.copy(
+                    imageGenState = state.imageGenState.copy(history = updated, currentImage = newCurrent),
+                    userNotice = "ပုံကို ဖျက်ပြီးပါပြီ"
+                )
+            }
+        }
+    }
+
+    fun generateAiImage() {
+        val snapshot = _uiState.value.imageGenState
+        if (snapshot.isGenerating) return
+        val basePrompt = snapshot.prompt.trim()
+        if (basePrompt.isEmpty()) {
+            _uiState.update { state ->
+                state.copy(imageGenState = state.imageGenState.copy(errorMessage = "ထုတ်လိုသည့် ပုံအကြောင်းအရာကို အရင်ရေးပေးပါ။"))
+            }
+            return
+        }
+        val geminiKey = apiSettings.value.geminiKey.trim()
+        if (geminiKey.isEmpty()) {
+            _uiState.update { state ->
+                state.copy(imageGenState = state.imageGenState.copy(errorMessage = "Gemini API Key မထည့်ရသေးပါ။ Settings → API Key တွင် ထည့်သွင်းပါ။"))
+            }
+            return
+        }
+
+        val fullPrompt = if (snapshot.stylePreset.promptSuffix.isNotBlank()) {
+            "$basePrompt, ${snapshot.stylePreset.promptSuffix}"
+        } else {
+            basePrompt
+        }
+
+        viewModelScope.launch {
+            _uiState.update { state ->
+                state.copy(imageGenState = state.imageGenState.copy(isGenerating = true, errorMessage = null))
+            }
+            runCatching {
+                val payload = apiClient.generateImageWithGemini(
+                    prompt = fullPrompt,
+                    aspectRatio = snapshot.aspectRatio.apiValue,
+                    apiKey = geminiKey
+                )
+                val ext = when {
+                    payload.mimeType.contains("jpeg", ignoreCase = true) || payload.mimeType.contains("jpg", ignoreCase = true) -> "jpg"
+                    payload.mimeType.contains("webp", ignoreCase = true) -> "webp"
+                    else -> "png"
+                }
+                val id = UUID.randomUUID().toString().take(8)
+                val now = System.currentTimeMillis()
+                val outFile = File(generatedImagesDir(), "NT_Img_${now}_$id.$ext")
+                outFile.writeBytes(payload.bytes)
+                GeneratedImageItem(
+                    id = id,
+                    prompt = basePrompt,
+                    aspectRatio = snapshot.aspectRatio,
+                    filePath = outFile.absolutePath,
+                    createdAtMs = now
+                )
+            }.onSuccess { item ->
+                val updatedHistory = (listOf(item) + _uiState.value.imageGenState.history).take(30)
+                persistGeneratedImageHistory(updatedHistory)
+                _uiState.update { state ->
+                    state.copy(
+                        imageGenState = state.imageGenState.copy(
+                            isGenerating = false,
+                            errorMessage = null,
+                            currentImage = item,
+                            history = updatedHistory
+                        ),
+                        userNotice = "AI ပုံထုတ်လုပ်ပြီးပါပြီ!"
+                    )
+                }
+            }.onFailure { err ->
+                val msg = RecapApiClient.redactSecrets(err.message, geminiKey)
+                    .ifBlank { "AI ပုံထုတ်လုပ်မှု မအောင်မြင်ပါ။" }
+                _uiState.update { state ->
+                    state.copy(
+                        imageGenState = state.imageGenState.copy(
+                            isGenerating = false,
+                            errorMessage = msg
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun saveGeneratedImageToGallery(item: GeneratedImageItem) {
+        if (_uiState.value.imageGenState.isSaving) return
+        viewModelScope.launch {
+            _uiState.update { state ->
+                state.copy(imageGenState = state.imageGenState.copy(isSaving = true))
+            }
+            runCatching {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val srcFile = File(item.filePath)
+                    if (!srcFile.exists() || srcFile.length() < 256L) {
+                        throw IllegalStateException("ပုံဖိုင် မတွေ့ရှိပါ။")
+                    }
+                    val lower = srcFile.name.lowercase(Locale.US)
+                    val mime = when {
+                        lower.endsWith(".jpg") || lower.endsWith(".jpeg") -> "image/jpeg"
+                        lower.endsWith(".webp") -> "image/webp"
+                        else -> "image/png"
+                    }
+                    val values = android.content.ContentValues().apply {
+                        put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, srcFile.name)
+                        put(android.provider.MediaStore.Images.Media.MIME_TYPE, mime)
+                        put(android.provider.MediaStore.Images.Media.SIZE, srcFile.length())
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                            put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "${android.os.Environment.DIRECTORY_PICTURES}/NT Recap")
+                            put(android.provider.MediaStore.Images.Media.IS_PENDING, 1)
+                        }
+                    }
+                    val resolver = context.contentResolver
+                    val uri = resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                        ?: throw IllegalStateException("Gallery သို့ ပုံသိမ်းဆည်း၍ မရပါ။")
+                    resolver.openOutputStream(uri)?.use { out ->
+                        srcFile.inputStream().use { input -> input.copyTo(out, bufferSize = 32 * 1024) }
+                    } ?: throw IllegalStateException("Gallery OutputStream ဖွင့်၍ မရပါ။")
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                        values.clear()
+                        values.put(android.provider.MediaStore.Images.Media.IS_PENDING, 0)
+                        resolver.update(uri, values, null, null)
+                    }
+                    uri.toString()
+                }
+            }.onSuccess { savedUri ->
+                val updatedHistory = _uiState.value.imageGenState.history.map {
+                    if (it.id == item.id) it.copy(savedGalleryUri = savedUri) else it
+                }
+                persistGeneratedImageHistory(updatedHistory)
+                _uiState.update { state ->
+                    val current = state.imageGenState.currentImage
+                    state.copy(
+                        imageGenState = state.imageGenState.copy(
+                            isSaving = false,
+                            history = updatedHistory,
+                            currentImage = if (current?.id == item.id) current.copy(savedGalleryUri = savedUri) else current
+                        ),
+                        userNotice = "Gallery (Pictures/NT Recap) ထဲသို့ ပုံသိမ်းပြီးပါပြီ"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { state ->
+                    state.copy(
+                        imageGenState = state.imageGenState.copy(isSaving = false),
+                        userNotice = "ပုံသိမ်းဆည်းမှု မအောင်မြင်ပါ - ${err.message}"
+                    )
+                }
             }
         }
     }

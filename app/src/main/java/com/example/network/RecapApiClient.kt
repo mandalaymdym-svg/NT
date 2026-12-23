@@ -1849,4 +1849,141 @@ class RecapApiClient(
         }
         return redactSecrets(extracted, *keysToMask)
     }
+
+    data class GeneratedImagePayload(
+        val bytes: ByteArray,
+        val mimeType: String
+    )
+
+    // -------------------------------------------------------------------------
+    // 5. Gemini AI Image Generation (BYOK Personal Gemini API Key)
+    // -------------------------------------------------------------------------
+    suspend fun generateImageWithGemini(
+        prompt: String,
+        aspectRatio: String,
+        apiKey: String
+    ): GeneratedImagePayload = withContext(Dispatchers.IO) {
+        val key = apiKey.trim()
+        if (key.isEmpty()) {
+            throw IllegalStateException("Gemini API Key မထည့်ရသေးပါ။ Settings → API Key တွင် ထည့်သွင်းပါ။")
+        }
+        val cleanPrompt = prompt.trim()
+        if (cleanPrompt.isEmpty()) {
+            throw IllegalArgumentException("ပုံထုတ်လုပ်ရန် စာသား (Prompt) ရေးပေးပါ။")
+        }
+
+        val imageClient = client.newBuilder()
+            .readTimeout(90, TimeUnit.SECONDS)
+            .callTimeout(110, TimeUnit.SECONDS)
+            .build()
+
+        val imageModels = listOf(
+            "gemini-3.1-flash-image-preview",
+            "gemini-2.5-flash-image",
+            "gemini-3-pro-image-preview"
+        )
+
+        var lastError: Exception? = null
+        for (modelId in imageModels) {
+            val attempts = listOf(true, false) // try with imageConfig.aspectRatio, then fallback without
+            for (includeImageConfig in attempts) {
+                val generationConfig = JSONObject().apply {
+                    put("responseModalities", JSONArray().put("TEXT").put("IMAGE"))
+                    if (includeImageConfig && aspectRatio.isNotBlank()) {
+                        put("imageConfig", JSONObject().put("aspectRatio", aspectRatio))
+                    }
+                }
+                val payload = JSONObject().apply {
+                    put("contents", JSONArray().put(JSONObject().apply {
+                        put("role", "user")
+                        put("parts", JSONArray().put(JSONObject().put("text", cleanPrompt)))
+                    }))
+                    put("generationConfig", generationConfig)
+                }
+
+                val req = Request.Builder()
+                    .url(validateHttpsUrl("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent"))
+                    .header("x-goog-api-key", key)
+                    .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                    .build()
+
+                val callResult = runCatching {
+                    imageClient.newCall(req).execute().use { resp ->
+                        val raw = resp.body?.string().orEmpty()
+                        if (!resp.isSuccessful) {
+                            val detail = extractErrorMsg(raw, key)
+                            throw ImageGenHttpException(
+                                code = resp.code,
+                                message = when (resp.code) {
+                                    401, 403 -> "Gemini API Key မမှန်ကန်ပါ သို့မဟုတ် ခွင့်ပြုချက် မရှိပါ ($modelId)။"
+                                    429 -> "Gemini Image Quota / Billing လိုအပ်နေပါသည် (429)။ Google AI Studio တွင် Key Quota စစ်ဆေးပါ။"
+                                    404 -> "Model $modelId မရနိုင်ပါ။"
+                                    else -> "Gemini Image ($modelId • ${resp.code}): $detail"
+                                }
+                            )
+                        }
+                        val root = JSONObject(raw)
+                        val candidates = root.optJSONArray("candidates")
+                        if (candidates == null || candidates.length() == 0) {
+                            val blockReason = root.optJSONObject("promptFeedback")?.optString("blockReason").orEmpty()
+                            if (blockReason.isNotBlank()) {
+                                throw IllegalStateException("Prompt ကို Safety Policy ကြောင့် ပယ်ချခံရပါသည် ($blockReason)။ အခြားစာသားဖြင့် ပြန်စမ်းပါ။")
+                            }
+                            throw IllegalStateException("Gemini မှ ပုံဒေတာ ပြန်မလာပါ။")
+                        }
+                        val parts = candidates.optJSONObject(0)
+                            ?.optJSONObject("content")
+                            ?.optJSONArray("parts")
+                        var foundBytes: ByteArray? = null
+                        var foundMime = "image/png"
+                        if (parts != null) {
+                            for (i in 0 until parts.length()) {
+                                val part = parts.optJSONObject(i) ?: continue
+                                val inlineData = part.optJSONObject("inlineData")
+                                    ?: part.optJSONObject("inline_data")
+                                    ?: continue
+                                val b64 = inlineData.optString("data", "").trim()
+                                if (b64.isNotEmpty()) {
+                                    foundMime = inlineData.optString("mimeType", inlineData.optString("mime_type", "image/png"))
+                                        .ifBlank { "image/png" }
+                                    foundBytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                                    break
+                                }
+                            }
+                        }
+                        val bytes = foundBytes
+                            ?: throw IllegalStateException("ပုံဒေတာ မပါဝင်ပါ။ ပိုမိုရှင်းလင်းသော စာသားဖြင့် ပြန်စမ်းကြည့်ပါ။")
+                        if (bytes.size < 256) {
+                            throw IllegalStateException("ထွက်လာသော ပုံဖိုင် မပြည့်စုံပါ။")
+                        }
+                        GeneratedImagePayload(bytes = bytes, mimeType = foundMime)
+                    }
+                }
+
+                if (callResult.isSuccess) {
+                    return@withContext callResult.getOrThrow()
+                }
+                val err = callResult.exceptionOrNull() as? Exception
+                lastError = err
+                if (err is ImageGenHttpException) {
+                    // Invalid key or quota/billing error won't improve by retrying without imageConfig
+                    if (err.code == 401 || err.code == 403) {
+                        throw IllegalStateException(redactSecrets(err.message, key), err)
+                    }
+                    if (err.code == 400 && includeImageConfig) {
+                        continue // retry same model without imageConfig
+                    }
+                    if (err.code == 404 || err.code == 429) {
+                        break // move on to next model candidate
+                    }
+                } else {
+                    break
+                }
+            }
+        }
+        val safeMsg = redactSecrets(lastError?.message, key).ifBlank { "ပုံထုတ်လုပ်၍ မရပါ။ ပြန်လည်ကြိုးစားပါ။" }
+        throw IllegalStateException(safeMsg, lastError)
+    }
+
+    private class ImageGenHttpException(val code: Int, message: String) : IllegalStateException(message)
 }

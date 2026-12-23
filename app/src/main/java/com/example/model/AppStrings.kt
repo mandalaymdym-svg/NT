@@ -16,6 +16,7 @@ data class AppStrings(
     // Bottom Nav
     val navHome: String,
     val navStudio: String,
+    val navCreateImage: String,
     val navProcessing: String,
     val navProjects: String,
     val navScript: String,
@@ -99,7 +100,7 @@ data class AppStrings(
     fun tabLabel(tab: AppTab): String = when (tab) {
         AppTab.HOME -> navHome
         AppTab.STUDIO -> navStudio
-        AppTab.PROCESSING -> navProcessing
+        AppTab.CREATE_IMAGE -> navCreateImage
         AppTab.PROJECTS -> navProjects
         AppTab.SCRIPT -> navScript
     }
@@ -108,10 +109,11 @@ data class AppStrings(
         val Myanmar = AppStrings(
             isEnglish = false,
             navHome = "ပင်မစာမျက်နှာ",
-            navStudio = "Studio",
+            navStudio = "Create Recap",
+            navCreateImage = "Create Image",
             navProcessing = "လုပ်ဆောင်မှု",
             navProjects = "Projects",
-            navScript = "Script",
+            navScript = "Create Script",
             navSettings = "Settings",
             welcomeTitle = "NT Recap မှ ကြိုဆိုပါတယ်",
             welcomeSubtitle = "AI ရုပ်ရှင်စကားပြော ဘာသာပြန်နှင့် မြန်မာ Voiceover Studio",
@@ -189,10 +191,11 @@ data class AppStrings(
         val English = AppStrings(
             isEnglish = true,
             navHome = "Home",
-            navStudio = "Studio",
+            navStudio = "Create Recap",
+            navCreateImage = "Create Image",
             navProcessing = "Process",
             navProjects = "Projects",
-            navScript = "Script",
+            navScript = "Create Script",
             navSettings = "Settings",
             welcomeTitle = "Welcome to NT Recap",
             welcomeSubtitle = "AI Movie Translation & Burmese Voiceover Studio",

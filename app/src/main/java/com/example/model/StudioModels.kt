@@ -8,16 +8,54 @@ val APP_VERSION_LABEL: String
 const val NARA_MINI_MODEL_ID = "YeeNyunn/nara-mini-v1"
 
 const val ROUTE_SETTINGS = "settings"
+const val ROUTE_PROCESSING = "processing"
 const val ROUTE_SCRIPT_PROCESSING = "script_processing"
 const val ROUTE_SCRIPT_RESULT = "script_result"
 
 enum class AppTab(val route: String, val label: String) {
     HOME("home", "ပင်မစာမျက်နှာ"),
-    STUDIO("studio", "Studio"),
-    PROCESSING("processing", "လုပ်ဆောင်မှု"),
+    STUDIO("studio", "Create Recap"),
+    CREATE_IMAGE("create_image", "Create Image"),
     PROJECTS("projects", "Projects"),
-    SCRIPT("script", "Script")
+    SCRIPT("script", "Create Script")
 }
+
+enum class ImageAspectRatio(val apiValue: String, val label: String, val previewRatio: Float) {
+    SQUARE("1:1", "1:1", 1f),
+    PORTRAIT("9:16", "9:16", 9f / 16f),
+    LANDSCAPE("16:9", "16:9", 16f / 9f),
+    STANDARD_3_4("3:4", "3:4", 3f / 4f),
+    STANDARD_4_3("4:3", "4:3", 4f / 3f)
+}
+
+enum class ImageStylePreset(val label: String, val promptSuffix: String) {
+    NONE("မူရင်း", ""),
+    CINEMATIC("Cinematic", "cinematic movie still, dramatic lighting, ultra detailed, 8k"),
+    REALISTIC("Realistic", "photorealistic photography, natural lighting, sharp focus, ultra high resolution"),
+    ANIME("Anime", "high quality anime illustration, vibrant colors, crisp linework, studio lighting"),
+    RENDER_3D("3D Render", "3D Pixar-style render, volumetric lighting, smooth textures, octane render"),
+    DIGITAL_ART("Art", "polished digital concept art, rich atmosphere, painterly brushstrokes")
+}
+
+data class GeneratedImageItem(
+    val id: String,
+    val prompt: String,
+    val aspectRatio: ImageAspectRatio,
+    val filePath: String,
+    val createdAtMs: Long,
+    val savedGalleryUri: String? = null
+)
+
+data class ImageGenState(
+    val prompt: String = "",
+    val aspectRatio: ImageAspectRatio = ImageAspectRatio.PORTRAIT,
+    val stylePreset: ImageStylePreset = ImageStylePreset.CINEMATIC,
+    val isGenerating: Boolean = false,
+    val isSaving: Boolean = false,
+    val errorMessage: String? = null,
+    val currentImage: GeneratedImageItem? = null,
+    val history: List<GeneratedImageItem> = emptyList()
+)
 
 enum class SttEngine(val label: String) {
     ASSEMBLY_AI("AssemblyAI / Backup")
