@@ -1852,12 +1852,312 @@ class RecapApiClient(
 
     data class GeneratedImagePayload(
         val bytes: ByteArray,
-        val mimeType: String
+        val mimeType: String,
+        val providerLabel: String = "Gemini Image"
     )
 
     // -------------------------------------------------------------------------
-    // 5. Gemini AI Image Generation (BYOK Personal Gemini API Key)
+    // 5. AI Image Generation (Gemini Primary -> Free FLUX.1-schnell -> Pollinations)
     // -------------------------------------------------------------------------
+    suspend fun generateImageWithFallback(
+        prompt: String,
+        aspectRatio: String,
+        geminiApiKey: String,
+        groqApiKey: String = "",
+        huggingFaceToken: String = ""
+    ): GeneratedImagePayload = withContext(Dispatchers.IO) {
+        val cleanPrompt = prompt.trim()
+        if (cleanPrompt.isEmpty()) {
+            throw IllegalArgumentException("ပုံထုတ်လုပ်ရန် စာသား (Prompt) ရေးပေးပါ။")
+        }
+
+        val errors = mutableListOf<String>()
+
+        // Tier 1: Gemini Image (if user has a paid Tier-1 Gemini key with image quota)
+        val gKey = geminiApiKey.trim()
+        if (gKey.isNotEmpty()) {
+            val geminiAttempt = runCatching {
+                generateImageWithGemini(
+                    prompt = cleanPrompt,
+                    aspectRatio = aspectRatio,
+                    apiKey = gKey
+                )
+            }
+            if (geminiAttempt.isSuccess) {
+                return@withContext geminiAttempt.getOrThrow()
+            } else {
+                val msg = redactSecrets(geminiAttempt.exceptionOrNull()?.message, gKey)
+                if (msg.isNotBlank()) errors.add(msg)
+            }
+        }
+
+        // Translate Burmese prompt to English via FREE text model for much sharper FLUX results
+        val englishPrompt = if (containsMyanmarScript(cleanPrompt)) {
+            translatePromptToEnglishBestEffort(
+                prompt = cleanPrompt,
+                geminiApiKey = gKey,
+                groqApiKey = groqApiKey.trim()
+            )
+        } else {
+            cleanPrompt
+        }
+
+        val (width, height) = resolveImageDimensions(aspectRatio)
+
+        // Tier 2: Free Hugging Face black-forest-labs/FLUX.1-schnell Gradio SSE Space
+        val fluxAttempt = runCatching {
+            generateImageWithFluxSpace(
+                prompt = englishPrompt,
+                width = width,
+                height = height,
+                huggingFaceToken = huggingFaceToken.trim()
+            )
+        }
+        if (fluxAttempt.isSuccess) {
+            return@withContext fluxAttempt.getOrThrow()
+        } else {
+            val msg = redactSecrets(fluxAttempt.exceptionOrNull()?.message, huggingFaceToken)
+            if (msg.isNotBlank()) errors.add("FLUX: $msg")
+        }
+
+        // Tier 3: Free Pollinations FLUX endpoint
+        val pollAttempt = runCatching {
+            generateImageWithPollinations(
+                prompt = englishPrompt,
+                width = width,
+                height = height
+            )
+        }
+        if (pollAttempt.isSuccess) {
+            return@withContext pollAttempt.getOrThrow()
+        } else {
+            val msg = pollAttempt.exceptionOrNull()?.message.orEmpty()
+            if (msg.isNotBlank()) errors.add("Backup: $msg")
+        }
+
+        val reason = errors.lastOrNull()?.take(220)
+            ?: "Free AI Image Server များ ယာယီအလုပ်များနေပါသည်။ ခဏအကြာ ပြန်စမ်းပေးပါ။"
+        throw IllegalStateException("AI ပုံထုတ်လုပ်၍ မရပါ ($reason)")
+    }
+
+    private fun resolveImageDimensions(aspectRatio: String): Pair<Int, Int> = when (aspectRatio.trim()) {
+        "9:16" -> 576 to 1024
+        "16:9" -> 1024 to 576
+        "3:4" -> 768 to 1024
+        "4:3" -> 1024 to 768
+        else -> 1024 to 1024
+    }
+
+    private suspend fun translatePromptToEnglishBestEffort(
+        prompt: String,
+        geminiApiKey: String,
+        groqApiKey: String
+    ): String {
+        val sys = "Translate the user's Burmese image description into one vivid, concise English image-generation prompt. Output ONLY the English prompt with no quotes or explanation."
+        if (geminiApiKey.isNotBlank()) {
+            val res = runCatching {
+                executeGeminiWithModelFallback(
+                    apiKey = geminiApiKey,
+                    systemPrompt = sys,
+                    userPrompt = prompt
+                ).trim().trim('"')
+            }.getOrNull()
+            if (!res.isNullOrBlank()) return res
+        }
+        if (groqApiKey.isNotBlank()) {
+            val res = runCatching {
+                executeGroqWithModelFallback(
+                    apiKey = groqApiKey,
+                    systemPrompt = sys,
+                    userPrompt = prompt,
+                    useJsonMode = false
+                ).trim().trim('"')
+            }.getOrNull()
+            if (!res.isNullOrBlank()) return res
+        }
+        return prompt
+    }
+
+    private fun generateImageWithFluxSpace(
+        prompt: String,
+        width: Int,
+        height: Int,
+        huggingFaceToken: String
+    ): GeneratedImagePayload {
+        val imageClient = client.newBuilder()
+            .readTimeout(90, TimeUnit.SECONDS)
+            .callTimeout(110, TimeUnit.SECONDS)
+            .build()
+
+        val spaces = listOf(
+            "https://black-forest-labs-flux-1-schnell.hf.space"
+        )
+        var lastError: Exception? = null
+        for (baseUrl in spaces) {
+            val attempt = runCatching {
+                val dataArray = JSONArray().apply {
+                    put(prompt)
+                    put(0)       // seed
+                    put(true)    // randomize_seed
+                    put(width)   // width
+                    put(height)  // height
+                    put(4)       // num_inference_steps (schnell optimal)
+                }
+                val payload = JSONObject().put("data", dataArray)
+                val postReqBuilder = Request.Builder()
+                    .url(validateHttpsUrl("$baseUrl/gradio_api/call/infer"))
+                    .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                if (huggingFaceToken.isNotBlank()) {
+                    postReqBuilder.header("Authorization", "Bearer $huggingFaceToken")
+                }
+
+                val eventId = imageClient.newCall(postReqBuilder.build()).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        throw IllegalStateException("HTTP ${resp.code}: ${extractErrorMsg(raw, huggingFaceToken)}")
+                    }
+                    JSONObject(raw).optString("event_id", "").ifBlank {
+                        throw IllegalStateException("FLUX server မှ event_id မရရှိပါ။")
+                    }
+                }
+
+                val sseReqBuilder = Request.Builder()
+                    .url(validateHttpsUrl("$baseUrl/gradio_api/call/infer/$eventId"))
+                    .get()
+                if (huggingFaceToken.isNotBlank()) {
+                    sseReqBuilder.header("Authorization", "Bearer $huggingFaceToken")
+                }
+
+                val sseBody = imageClient.newCall(sseReqBuilder.build()).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        throw IllegalStateException("Stream HTTP ${resp.code}: ${extractErrorMsg(raw, huggingFaceToken)}")
+                    }
+                    raw
+                }
+
+                val imageUrl = validateHttpsUrl(parseGradioSseImageUrl(sseBody, baseUrl))
+                val dlReqBuilder = Request.Builder().url(imageUrl).get()
+                if (huggingFaceToken.isNotBlank()) {
+                    dlReqBuilder.header("Authorization", "Bearer $huggingFaceToken")
+                }
+                imageClient.newCall(dlReqBuilder.build()).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        throw IllegalStateException("Download HTTP ${resp.code}")
+                    }
+                    val bytes = resp.body?.bytes()
+                        ?: throw IllegalStateException("ပုံဖိုင် ဗလာဖြစ်နေပါသည်။")
+                    val mime = detectImageMimeType(bytes, resp.header("Content-Type"))
+                        ?: throw IllegalStateException("ပုံဖိုင်ပုံစံ မမှန်ကန်ပါ။")
+                    GeneratedImagePayload(
+                        bytes = bytes,
+                        mimeType = mime,
+                        providerLabel = "FLUX.1 Free"
+                    )
+                }
+            }
+            if (attempt.isSuccess) return attempt.getOrThrow()
+            lastError = attempt.exceptionOrNull() as? Exception
+        }
+        throw lastError ?: IllegalStateException("FLUX.1 Space မအောင်မြင်ပါ။")
+    }
+
+    private fun parseGradioSseImageUrl(sseBody: String, baseUrl: String): String {
+        var currentEvent = ""
+        var completeDataJson: String? = null
+        var errorData: String? = null
+
+        for (line in sseBody.lineSequence()) {
+            val trimmed = line.trim()
+            when {
+                trimmed.startsWith("event:") -> currentEvent = trimmed.removePrefix("event:").trim()
+                trimmed.startsWith("data:") -> {
+                    val dataVal = trimmed.removePrefix("data:").trim()
+                    if (currentEvent == "complete") {
+                        completeDataJson = dataVal
+                    } else if (currentEvent == "error") {
+                        errorData = dataVal
+                    }
+                }
+            }
+        }
+        if (errorData != null) {
+            throw IllegalStateException(redactSecrets(errorData).take(140))
+        }
+        val jsonText = completeDataJson
+            ?: throw IllegalStateException("အပြီးသတ် ပုံရလဒ် မရရှိပါ။")
+        val arr = JSONArray(jsonText)
+        val firstObj = arr.optJSONObject(0)
+            ?: throw IllegalStateException("ပုံဒေတာ မမှန်ကန်ပါ။")
+        val directUrl = firstObj.optString("url", "").trim()
+        if (directUrl.isNotBlank()) return directUrl
+        val path = firstObj.optString("path", "").trim()
+        if (path.isNotBlank()) return "${baseUrl.trimEnd('/')}/gradio_api/file=$path"
+        throw IllegalStateException("ပုံဖိုင်လင့်ခ် မတွေ့ရှိပါ။")
+    }
+
+    private fun generateImageWithPollinations(
+        prompt: String,
+        width: Int,
+        height: Int
+    ): GeneratedImagePayload {
+        val imageClient = client.newBuilder()
+            .readTimeout(60, TimeUnit.SECONDS)
+            .callTimeout(75, TimeUnit.SECONDS)
+            .build()
+        val encoded = java.net.URLEncoder.encode(prompt.take(450), Charsets.UTF_8.name())
+            .replace("+", "%20")
+        val seed = (System.currentTimeMillis() and 0x7FFFFFFF).toInt()
+        val url = validateHttpsUrl(
+            "https://image.pollinations.ai/prompt/$encoded?width=$width&height=$height&nologo=true&seed=$seed&model=flux"
+        )
+        val req = Request.Builder()
+            .url(url)
+            .header("Accept", "image/*")
+            .get()
+            .build()
+        imageClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw IllegalStateException("HTTP ${resp.code}")
+            }
+            val bytes = resp.body?.bytes()
+                ?: throw IllegalStateException("ပုံဖိုင် ဗလာဖြစ်နေပါသည်။")
+            val mime = detectImageMimeType(bytes, resp.header("Content-Type"))
+                ?: throw IllegalStateException("Image server မှ ပုံမဟုတ်သော response ပြန်လာပါသည်။")
+            return GeneratedImagePayload(
+                bytes = bytes,
+                mimeType = mime,
+                providerLabel = "AI Image Free"
+            )
+        }
+    }
+
+    private fun detectImageMimeType(bytes: ByteArray, contentTypeHeader: String?): String? {
+        if (bytes.size < 1024) return null
+        // PNG magic: 89 50 4E 47
+        if (bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() && bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte()) {
+            return "image/png"
+        }
+        // JPEG magic: FF D8 FF
+        if (bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()) {
+            return "image/jpeg"
+        }
+        // WebP magic: RIFF....WEBP
+        if (bytes.size >= 12 &&
+            bytes[0] == 'R'.code.toByte() && bytes[1] == 'I'.code.toByte() &&
+            bytes[2] == 'F'.code.toByte() && bytes[3] == 'F'.code.toByte() &&
+            bytes[8] == 'W'.code.toByte() && bytes[9] == 'E'.code.toByte() &&
+            bytes[10] == 'B'.code.toByte() && bytes[11] == 'P'.code.toByte()
+        ) {
+            return "image/webp"
+        }
+        val header = contentTypeHeader?.lowercase(Locale.US).orEmpty()
+        return if (header.startsWith("image/jpeg")) "image/jpeg"
+        else if (header.startsWith("image/webp")) "image/webp"
+        else if (header.startsWith("image/png")) "image/png"
+        else null
+    }
+
     suspend fun generateImageWithGemini(
         prompt: String,
         aspectRatio: String,
@@ -1865,7 +2165,7 @@ class RecapApiClient(
     ): GeneratedImagePayload = withContext(Dispatchers.IO) {
         val key = apiKey.trim()
         if (key.isEmpty()) {
-            throw IllegalStateException("Gemini API Key မထည့်ရသေးပါ။ Settings → API Key တွင် ထည့်သွင်းပါ။")
+            throw IllegalStateException("Gemini API Key မထည့်ရသေးပါ။")
         }
         val cleanPrompt = prompt.trim()
         if (cleanPrompt.isEmpty()) {
@@ -1873,14 +2173,13 @@ class RecapApiClient(
         }
 
         val imageClient = client.newBuilder()
-            .readTimeout(90, TimeUnit.SECONDS)
-            .callTimeout(110, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .callTimeout(75, TimeUnit.SECONDS)
             .build()
 
         val imageModels = listOf(
-            "gemini-3.1-flash-image-preview",
             "gemini-2.5-flash-image",
-            "gemini-3-pro-image-preview"
+            "gemini-3.1-flash-image-preview"
         )
 
         var lastError: Exception? = null
@@ -1915,8 +2214,8 @@ class RecapApiClient(
                             throw ImageGenHttpException(
                                 code = resp.code,
                                 message = when (resp.code) {
-                                    401, 403 -> "Gemini API Key မမှန်ကန်ပါ သို့မဟုတ် ခွင့်ပြုချက် မရှိပါ ($modelId)။"
-                                    429 -> "Gemini Image Quota / Billing လိုအပ်နေပါသည် (429)။ Google AI Studio တွင် Key Quota စစ်ဆေးပါ။"
+                                    401, 403 -> "Gemini Key ခွင့်ပြုချက် မရှိပါ ($modelId)။"
+                                    429 -> "Gemini Free Tier တွင် Image Quota မပါဝင်ပါ (429)။"
                                     404 -> "Model $modelId မရနိုင်ပါ။"
                                     else -> "Gemini Image ($modelId • ${resp.code}): $detail"
                                 }
@@ -1927,7 +2226,7 @@ class RecapApiClient(
                         if (candidates == null || candidates.length() == 0) {
                             val blockReason = root.optJSONObject("promptFeedback")?.optString("blockReason").orEmpty()
                             if (blockReason.isNotBlank()) {
-                                throw IllegalStateException("Prompt ကို Safety Policy ကြောင့် ပယ်ချခံရပါသည် ($blockReason)။ အခြားစာသားဖြင့် ပြန်စမ်းပါ။")
+                                throw IllegalStateException("Prompt ကို Safety Policy ကြောင့် ပယ်ချခံရပါသည် ($blockReason)။")
                             }
                             throw IllegalStateException("Gemini မှ ပုံဒေတာ ပြန်မလာပါ။")
                         }
@@ -1952,11 +2251,15 @@ class RecapApiClient(
                             }
                         }
                         val bytes = foundBytes
-                            ?: throw IllegalStateException("ပုံဒေတာ မပါဝင်ပါ။ ပိုမိုရှင်းလင်းသော စာသားဖြင့် ပြန်စမ်းကြည့်ပါ။")
+                            ?: throw IllegalStateException("ပုံဒေတာ မပါဝင်ပါ။")
                         if (bytes.size < 256) {
                             throw IllegalStateException("ထွက်လာသော ပုံဖိုင် မပြည့်စုံပါ။")
                         }
-                        GeneratedImagePayload(bytes = bytes, mimeType = foundMime)
+                        GeneratedImagePayload(
+                            bytes = bytes,
+                            mimeType = foundMime,
+                            providerLabel = "Gemini Image"
+                        )
                     }
                 }
 
@@ -1966,22 +2269,22 @@ class RecapApiClient(
                 val err = callResult.exceptionOrNull() as? Exception
                 lastError = err
                 if (err is ImageGenHttpException) {
-                    // Invalid key or quota/billing error won't improve by retrying without imageConfig
-                    if (err.code == 401 || err.code == 403) {
+                    // Fast-fail on invalid key or quota=0 so free FLUX fallback starts immediately
+                    if (err.code == 401 || err.code == 403 || err.code == 429) {
                         throw IllegalStateException(redactSecrets(err.message, key), err)
                     }
                     if (err.code == 400 && includeImageConfig) {
-                        continue // retry same model without imageConfig
+                        continue
                     }
-                    if (err.code == 404 || err.code == 429) {
-                        break // move on to next model candidate
+                    if (err.code == 404) {
+                        break
                     }
                 } else {
                     break
                 }
             }
         }
-        val safeMsg = redactSecrets(lastError?.message, key).ifBlank { "ပုံထုတ်လုပ်၍ မရပါ။ ပြန်လည်ကြိုးစားပါ။" }
+        val safeMsg = redactSecrets(lastError?.message, key).ifBlank { "Gemini Image မအောင်မြင်ပါ။" }
         throw IllegalStateException(safeMsg, lastError)
     }
 

@@ -16,8 +16,8 @@ enum class AppTab(val route: String, val label: String) {
     HOME("home", "ပင်မစာမျက်နှာ"),
     STUDIO("studio", "Create Recap"),
     CREATE_IMAGE("create_image", "Create Image"),
-    PROJECTS("projects", "Projects"),
-    SCRIPT("script", "Create Script")
+    SCRIPT("script", "Create Script"),
+    PROJECTS("projects", "Projects")
 }
 
 enum class ImageAspectRatio(val apiValue: String, val label: String, val previewRatio: Float) {

@@ -32,7 +32,6 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
@@ -69,7 +68,6 @@ import com.example.ui.components.CinemaPrimaryButton
 import com.example.ui.components.CinemaSecondaryButton
 import com.example.ui.components.CinemaSectionCard
 import com.example.ui.components.cinemaTextFieldColors
-import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.DarkBlueSurface
 import com.example.ui.theme.DeepNavy
 import com.example.ui.theme.ElectricBlue
@@ -162,47 +160,33 @@ fun CreateImageScreen(
                 }
             }
 
-            // Missing Gemini API Key notice
+            // Subtle engine info chip (Free FLUX auto-fallback works with or without paid Gemini billing)
             if (!hasGeminiKey) {
                 item {
                     CinemaSectionCard(
-                        borderColor = AmberWarning.copy(alpha = 0.5f),
-                        containerColor = Color(0xFFFFFBEB),
-                        contentPadding = PaddingValues(14.dp),
-                        verticalSpacing = 8.dp
+                        borderColor = ElectricBlue.copy(alpha = 0.25f),
+                        containerColor = Color(0xFFEFF6FF),
+                        contentPadding = PaddingValues(12.dp),
+                        verticalSpacing = 6.dp
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             CinemaIconWell(
-                                icon = Icons.Rounded.Key,
-                                tint = AmberWarning,
-                                size = 34.dp,
-                                iconSize = 18.dp
+                                icon = Icons.Rounded.AutoAwesome,
+                                tint = ElectricBlue,
+                                size = 32.dp,
+                                iconSize = 17.dp
                             )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (isEnglish) "Gemini API Key Required" else "Gemini API Key ထည့်ရန် လိုအပ်ပါသည်",
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = TextWhite
-                                )
-                                Text(
-                                    text = if (isEnglish) "Add your personal Gemini API key in Settings → API Key to generate images."
-                                    else "ပုံထုတ်လုပ်ရန် Settings → API Key တွင် မိမိ၏ Gemini Key ကို ထည့်သွင်းပေးပါ။",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = SoftBlueText
-                                )
-                            }
+                            Text(
+                                text = if (isEnglish) "Free FLUX AI engine ready! Add a Gemini key in Settings only if you want Burmese prompt enhancement or Gemini paid tier."
+                                else "Free FLUX AI ဖြင့် အခမဲ့ တိုက်ရိုက်ပုံထုတ်နိုင်ပါပြီ (Gemini Billing မလိုပါ)။",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextWhite,
+                                modifier = Modifier.weight(1f)
+                            )
                         }
-                        CinemaSecondaryButton(
-                            text = if (isEnglish) "Open Settings" else "Settings ဖွင့်မည်",
-                            icon = Icons.Rounded.Settings,
-                            onClick = onOpenSettings,
-                            accentColor = ElectricBlue,
-                            modifier = Modifier.fillMaxWidth(),
-                            testTag = "create_image_open_settings_button"
-                        )
                     }
                 }
             }

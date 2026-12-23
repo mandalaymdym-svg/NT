@@ -51,6 +51,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -300,9 +301,9 @@ private fun StudioShell(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .padding(horizontal = 4.dp, vertical = 6.dp)
                         .testTag("main_bottom_navigation"),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     AppTab.entries.forEach { tab ->
@@ -310,8 +311,8 @@ private fun StudioShell(
                             AppTab.HOME -> Icons.Rounded.Home
                             AppTab.STUDIO -> Icons.Rounded.MovieFilter
                             AppTab.CREATE_IMAGE -> Icons.Rounded.Image
-                            AppTab.PROJECTS -> Icons.Rounded.FolderCopy
                             AppTab.SCRIPT -> Icons.Rounded.Description
+                            AppTab.PROJECTS -> Icons.Rounded.FolderCopy
                         }
                         val tabTitle = strings.tabLabel(tab)
                         val isSelected = currentRoute == tab.route ||
@@ -321,7 +322,7 @@ private fun StudioShell(
                         Column(
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 52.dp)
+                                .heightIn(min = 56.dp)
                                 .clip(pillShape)
                                 .semantics { selected = isSelected }
                                 .then(
@@ -332,10 +333,10 @@ private fun StudioShell(
                                     }
                                 )
                                 .clickable(role = Role.Tab, onClick = { navigateToTab(tab) })
-                                .padding(horizontal = 4.dp, vertical = 6.dp)
+                                .padding(horizontal = 1.dp, vertical = 5.dp)
                                 .testTag("nav_tab_${tab.route}"),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
                         ) {
                             Icon(
                                 imageVector = icon,
@@ -346,12 +347,16 @@ private fun StudioShell(
                             Text(
                                 text = tabTitle,
                                 style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 10.sp,
+                                    fontSize = 9.5.sp,
+                                    lineHeight = 11.sp,
+                                    letterSpacing = (-0.25).sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                                 ),
                                 color = if (isSelected) ElectricBlue else SoftBlueText,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                softWrap = true,
+                                overflow = TextOverflow.Clip
                             )
                         }
                     }

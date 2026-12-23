@@ -3337,13 +3337,10 @@ class StudioViewModel(
             }
             return
         }
-        val geminiKey = apiSettings.value.geminiKey.trim()
-        if (geminiKey.isEmpty()) {
-            _uiState.update { state ->
-                state.copy(imageGenState = state.imageGenState.copy(errorMessage = "Gemini API Key မထည့်ရသေးပါ။ Settings → API Key တွင် ထည့်သွင်းပါ။"))
-            }
-            return
-        }
+        val settings = apiSettings.value
+        val geminiKey = settings.geminiKey.trim()
+        val groqKey = settings.activeGroqKey()
+        val hfToken = settings.huggingFaceToken.trim()
 
         val fullPrompt = if (snapshot.stylePreset.promptSuffix.isNotBlank()) {
             "$basePrompt, ${snapshot.stylePreset.promptSuffix}"
@@ -3355,12 +3352,16 @@ class StudioViewModel(
             _uiState.update { state ->
                 state.copy(imageGenState = state.imageGenState.copy(isGenerating = true, errorMessage = null))
             }
+            var usedProvider = "AI Image"
             runCatching {
-                val payload = apiClient.generateImageWithGemini(
+                val payload = apiClient.generateImageWithFallback(
                     prompt = fullPrompt,
                     aspectRatio = snapshot.aspectRatio.apiValue,
-                    apiKey = geminiKey
+                    geminiApiKey = geminiKey,
+                    groqApiKey = groqKey,
+                    huggingFaceToken = hfToken
                 )
+                usedProvider = payload.providerLabel
                 val ext = when {
                     payload.mimeType.contains("jpeg", ignoreCase = true) || payload.mimeType.contains("jpg", ignoreCase = true) -> "jpg"
                     payload.mimeType.contains("webp", ignoreCase = true) -> "webp"
@@ -3388,12 +3389,12 @@ class StudioViewModel(
                             currentImage = item,
                             history = updatedHistory
                         ),
-                        userNotice = "AI ပုံထုတ်လုပ်ပြီးပါပြီ!"
+                        userNotice = "AI ပုံထုတ်လုပ်ပြီးပါပြီ! ($usedProvider)"
                     )
                 }
             }.onFailure { err ->
-                val msg = RecapApiClient.redactSecrets(err.message, geminiKey)
-                    .ifBlank { "AI ပုံထုတ်လုပ်မှု မအောင်မြင်ပါ။" }
+                val msg = RecapApiClient.redactSecrets(err.message, geminiKey, groqKey, hfToken)
+                    .ifBlank { "AI ပုံထုတ်လုပ်မှု မအောင်မြင်ပါ။ ခဏအကြာ ပြန်စမ်းပေးပါ။" }
                 _uiState.update { state ->
                     state.copy(
                         imageGenState = state.imageGenState.copy(
