@@ -158,26 +158,12 @@ fun AuthScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
-                // Top Bar: Version Pill + Language Switcher
+                // Top Bar: Language Switcher
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
-                        color = NeonCyanContainer.copy(alpha = 0.9f),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.45f))
-                    ) {
-                        Text(
-                            text = APP_VERSION_LABEL,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = NeonCyan,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        )
-                    }
-
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         AppLanguage.entries.forEach { lang ->
                             CinemaChip(

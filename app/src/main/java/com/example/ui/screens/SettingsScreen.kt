@@ -192,21 +192,6 @@ fun SettingsScreen(
                         color = TextWhite,
                         fontWeight = FontWeight.ExtraBold
                     )
-                    Surface(
-                        color = ElectricBlueContainer,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.45f))
-                    ) {
-                        Text(
-                            text = APP_VERSION_LABEL,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = NeonCyan,
-                            modifier = Modifier
-                                .padding(horizontal = 9.dp, vertical = 4.dp)
-                                .testTag("settings_version_badge")
-                        )
-                    }
                 }
                 CinemaGlowDivider()
             }
@@ -969,7 +954,7 @@ fun SettingsScreen(
                             }
 
                             CompactApiKeyRow(
-                                title = "Gemini (Primary)",
+                                title = "Gemini Key",
                                 value = draft.geminiKey,
                                 isSaved = currentSettings.geminiKey.isNotBlank(),
                                 diagnosticConnected = diagnosticState.geminiConnected,
@@ -990,7 +975,7 @@ fun SettingsScreen(
                             )
 
                             CompactApiKeyRow(
-                                title = "AssemblyAI (STT)",
+                                title = "AssemblyAI Key",
                                 value = draft.assemblyKey,
                                 isSaved = currentSettings.assemblyKey.isNotBlank(),
                                 diagnosticConnected = diagnosticState.assemblyConnected,
@@ -1011,7 +996,7 @@ fun SettingsScreen(
                             )
 
                             CompactApiKeyRow(
-                                title = "Groq (Backup)",
+                                title = "Groq Key",
                                 value = draft.groqKey1,
                                 isSaved = currentSettings.groqKey1.isNotBlank(),
                                 diagnosticConnected = diagnosticState.groqConnected,
@@ -1032,7 +1017,7 @@ fun SettingsScreen(
                             )
 
                             CompactApiKeyRow(
-                                title = "Groq #2 (Optional)",
+                                title = "Groq Key #2 (Optional)",
                                 value = draft.groqKey2,
                                 isSaved = currentSettings.groqKey2.isNotBlank(),
                                 diagnosticConnected = null,
@@ -1053,7 +1038,7 @@ fun SettingsScreen(
                             )
 
                             CompactApiKeyRow(
-                                title = "HF Token (Optional)",
+                                title = "Voice Token (Optional)",
                                 value = draft.huggingFaceToken,
                                 isSaved = currentSettings.huggingFaceToken.isNotBlank(),
                                 diagnosticConnected = diagnosticState.naraConnected,

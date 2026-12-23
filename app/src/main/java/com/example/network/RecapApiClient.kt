@@ -232,8 +232,7 @@ class RecapApiClient(
                 if (!resp.isSuccessful) {
                     throw IllegalStateException(formatHttpProviderError("Groq", resp.code, extractErrorMsg(raw, key), key))
                 }
-                val count = JSONObject(raw).optJSONArray("data")?.length() ?: 0
-                "ချိတ်ဆက်ပြီး • Valid ($count models)"
+                "ချိတ်ဆက်ပြီး • အသင့်ဖြစ်ပါပြီ"
             }
         } catch (e: Exception) {
             throw IllegalStateException(redactSecrets(e.message, key).ifBlank { "Groq ချိတ်ဆက်မှု မအောင်မြင်ပါ။" }, e)
@@ -255,21 +254,7 @@ class RecapApiClient(
                 if (!resp.isSuccessful) {
                     throw IllegalStateException(formatHttpProviderError("Gemini", resp.code, extractErrorMsg(raw, key), key))
                 }
-                val modelsArr = JSONObject(raw).optJSONArray("models") ?: JSONArray()
-                var genCount = 0
-                for (i in 0 until modelsArr.length()) {
-                    val m = modelsArr.optJSONObject(i) ?: continue
-                    val methods = m.optJSONArray("supportedGenerationMethods")
-                    if (methods != null) {
-                        for (j in 0 until methods.length()) {
-                            if (methods.optString(j) == "generateContent") {
-                                genCount++
-                                break
-                            }
-                        }
-                    }
-                }
-                "ချိတ်ဆက်ပြီး • Valid ($genCount models)"
+                "ချိတ်ဆက်ပြီး • အသင့်ဖြစ်ပါပြီ"
             }
         } catch (e: Exception) {
             throw IllegalStateException(redactSecrets(e.message, key).ifBlank { "Gemini ချိတ်ဆက်မှု မအောင်မြင်ပါ။" }, e)
@@ -291,7 +276,7 @@ class RecapApiClient(
                 if (!resp.isSuccessful) {
                     throw IllegalStateException(formatHttpProviderError("AssemblyAI", resp.code, extractErrorMsg(raw, key), key))
                 }
-                "ချိတ်ဆက်ပြီး • Valid (အသင့်ဖြစ်သည်)"
+                "ချိတ်ဆက်ပြီး • အသင့်ဖြစ်ပါပြီ"
             }
         } catch (e: Exception) {
             throw IllegalStateException(redactSecrets(e.message, key).ifBlank { "AssemblyAI ချိတ်ဆက်မှု မအောင်မြင်ပါ။" }, e)
@@ -313,7 +298,7 @@ class RecapApiClient(
             client.newCall(reqBuilder.build()).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful || !raw.contains("generate")) {
-                    throw IllegalStateException("မြန်မာအသံ စနစ် (${resp.code}) မရနိုင်ပါ။")
+                    throw IllegalStateException("မြန်မာအသံ စနစ် ယာယီမရနိုင်ပါ။")
                 }
                 "ချိတ်ဆက်ပြီး • အသင့်ဖြစ်ပါပြီ"
             }
@@ -1935,9 +1920,7 @@ class RecapApiClient(
             if (msg.isNotBlank()) errors.add("Backup: $msg")
         }
 
-        val reason = errors.lastOrNull()?.take(220)
-            ?: "Free AI Image Server များ ယာယီအလုပ်များနေပါသည်။ ခဏအကြာ ပြန်စမ်းပေးပါ။"
-        throw IllegalStateException("AI ပုံထုတ်လုပ်၍ မရပါ ($reason)")
+        throw IllegalStateException("AI ပုံထုတ်လုပ်၍ မရသေးပါ။ ခဏအကြာ ထပ်မံကြိုးစားပေးပါ။")
     }
 
     private fun resolveImageDimensions(aspectRatio: String): Pair<Int, Int> = when (aspectRatio.trim()) {

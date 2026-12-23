@@ -1037,8 +1037,8 @@ class StudioViewModel(
                         throw lastSttErr ?: IllegalStateException("စကားပြော Dialogue များ မတွေ့ရှိပါ။")
                     }
                     jobEntity = jobEntity.copy(segmentsJson = RecapJobRepository.encodeSegments(rawSegments))
-                    persistProgress(currentStep, 0.30f, "စာကြောင်း ${rawSegments.size} ခု ဖမ်းယူပြီး ($sttUsedLabel)", completed = true)
-                    markStep(currentStep, PipelineStepStatus.COMPLETED, "Dialogue ${rawSegments.size} ခု ရရှိပါပြီ ($sttUsedLabel)")
+                    persistProgress(currentStep, 0.30f, "စာကြောင်း ${rawSegments.size} ခု ဖမ်းယူပြီးပါပြီ", completed = true)
+                    markStep(currentStep, PipelineStepStatus.COMPLETED, "စကားပြော ${rawSegments.size} ခု ရရှိပါပြီ")
                 }
 
                 // 3. Dialogue ရွေးချယ်ခြင်း (Character spoken dialogue only, filter music/SFX/silence)
@@ -1064,8 +1064,7 @@ class StudioViewModel(
                 ) {
                     val usingGemini = (settings.llmEngine == com.example.model.LlmEngine.GEMINI_FREE && creds.geminiKey.isNotBlank()) ||
                         (creds.groqPrimaryKey.isBlank() && creds.geminiKey.isNotBlank())
-                    val providerLabel = if (usingGemini) "Gemini" else "Groq"
-                    markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "$providerLabel ဖြင့် သဘာဝကျသော မြန်မာ Unicode ဘာသာပြန်နေသည်...")
+                    markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "သဘာဝကျသော မြန်မာစကားပြောသို့ ဘာသာပြန်နေသည်...")
                     updateProgress(0.50f, "နေ့စဉ်သုံး မြန်မာစကားပြောသို့ ပြောင်းလဲနေသည်...")
                     translatedSegments = runTranslationWithFallback(creds, settings.llmEngine) { isGemini, key ->
                         if (isGemini) {
@@ -1082,12 +1081,12 @@ class StudioViewModel(
                         }
                     )
                     if (normalized.isEmpty()) {
-                        throw IllegalStateException("$providerLabel မှ မြန်မာဘာသာပြန် စာသား ရရှိခြင်း မရှိပါ။")
+                        throw IllegalStateException("မြန်မာဘာသာပြန် စာသား ရရှိခြင်း မရှိပါ။ ထပ်မံကြိုးစားပါ။")
                     }
                     translatedSegments = normalized
                     jobEntity = jobEntity.copy(segmentsJson = RecapJobRepository.encodeSegments(normalized))
-                    persistProgress(currentStep, 0.58f, "မြန်မာ Unicode ဘာသာပြန်ပြီး", completed = true)
-                    markStep(currentStep, PipelineStepStatus.COMPLETED, "မြန်မာ Dialogue ${normalized.size} ခု အသင့်ဖြစ်ပါပြီ ($providerLabel)")
+                    persistProgress(currentStep, 0.58f, "မြန်မာဘာသာပြန်ပြီးပါပြီ", completed = true)
+                    markStep(currentStep, PipelineStepStatus.COMPLETED, "မြန်မာစကားပြော ${normalized.size} ခု အသင့်ဖြစ်ပါပြီ")
                 }
 
                 // 5. မြန်မာအသံ ထုတ်လုပ်ခြင်း (Nara Mini v1 ONLY — Bounded Parallel Synthesis for maximum speed)
@@ -1252,7 +1251,7 @@ class StudioViewModel(
                         val mappedProg = (0.87f + prog.coerceIn(0f, 1f) * 0.08f).coerceIn(0.87f, 0.95f)
                         com.example.service.RenderForegroundService.startOrUpdate(
                             context = context,
-                            title = "NT Recap Render",
+                            title = "NT Recap",
                             detail = msg,
                             progressFraction = mappedProg
                         )
@@ -1261,8 +1260,8 @@ class StudioViewModel(
                     }
                 }
 
-                markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "Final MP4 Video နှင့် Audio Stream များ စစ်ဆေးနေသည်...")
-                updateProgress(0.96f, "Final MP4 စစ်ဆေးနေသည်...")
+                markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "ဗီဒီယို အရည်အသွေး စစ်ဆေးနေသည်...")
+                updateProgress(0.96f, "ဗီဒီယို စစ်ဆေးနေသည်...")
                 val expectedDurationMs = if (timelinePlan.isCompacted) {
                     maxOf(800L, timelinePlan.totalOutputDurationMs)
                 } else {
@@ -1286,11 +1285,11 @@ class StudioViewModel(
                     val joined = listOf(skippedPart, speedPart).filter { it.isNotBlank() }.joinToString(" • ")
                     if (joined.isNotBlank()) " • $joined" else ""
                 } else ""
-                val validationMsg = "Validation Passed • ${verified.width}×${verified.height} ${verified.codecSummary} • ${overlaySnap.subtitleConfig.fontFamily.label} Subtitle • မူရင်းအသံ 0%$skipNote"
+                val validationMsg = "${verified.width}×${verified.height} MP4 • ${overlaySnap.subtitleConfig.fontFamily.label} Subtitle$skipNote"
 
                 // Generate 9:16 TikTok Thumbnail candidates + Story-Aware AI TikTok Caption + Hashtags inside Step 7!
-                markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "AI 9:16 Thumbnail၊ TikTok Caption နှင့် Hashtags ပြင်ဆင်နေသည်...")
-                updateProgress(0.97f, "AI Thumbnail၊ Caption နှင့် Hashtags ထုတ်ယူနေသည်...")
+                markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "Thumbnail၊ TikTok Caption နှင့် Hashtags ပြင်ဆင်နေသည်...")
+                updateProgress(0.97f, "Thumbnail၊ Caption နှင့် Hashtags ထုတ်ယူနေသည်...")
 
                 val targetThumbDurMs = verified.durationMs.coerceAtLeast(meta.durationMs).coerceAtLeast(1000L)
                 val aiPack = if (timelineResult.syncedSegments.isNotEmpty()) {
@@ -1582,8 +1581,8 @@ class StudioViewModel(
 
                 com.example.service.RenderForegroundService.startOrUpdate(
                     context = context,
-                    title = "NT Recap Render",
-                    detail = "ဗီဒီယို Render စတင်နေသည်...",
+                    title = "NT Recap",
+                    detail = "ဗီဒီယို ထုတ်လုပ်နေပါသည်...",
                     progressFraction = 0.04f,
                     force = true
                 )
@@ -1603,7 +1602,7 @@ class StudioViewModel(
                     ) { stage, prog, msg ->
                         com.example.service.RenderForegroundService.startOrUpdate(
                             context = context,
-                            title = "NT Recap Render",
+                            title = "NT Recap",
                             detail = msg,
                             progressFraction = prog
                         )
@@ -1622,7 +1621,7 @@ class StudioViewModel(
                     it.copy(
                         renderStage = RenderStage.VALIDATING,
                         renderProgress = 0.96f,
-                        renderHeadline = "Final MP4 Video နှင့် Audio Stream များ စစ်ဆေးနေသည်..."
+                        renderHeadline = "ဗီဒီယို အရည်အသွေး စစ်ဆေးနေသည်..."
                     )
                 }
 
@@ -1654,7 +1653,7 @@ class StudioViewModel(
                 } else {
                     "မူရင်းအသံ 0%"
                 }
-                val validationMsg = "Validation Passed • ${verified.width}×${verified.height} ${verified.codecSummary} • ${overlaySnap.subtitleConfig.fontFamily.label} Subtitle • $audioSummary$skipNote"
+                val validationMsg = "${verified.width}×${verified.height} MP4 • ${overlaySnap.subtitleConfig.fontFamily.label} Subtitle$skipNote"
                 val conflictCount = segments.count { it.hasTimingConflict }
 
                 // Safe temp file cleanup only AFTER successful MP4 validation
@@ -1720,8 +1719,8 @@ class StudioViewModel(
                 }
                 com.example.service.RenderForegroundService.stop(
                     context = context,
-                    completionTitle = "NT Recap MP4 ပြီးပါပြီ!",
-                    completionDetail = "${verified.width}×${verified.height} • Preview ကြည့်ရှုနိုင်ပါပြီ"
+                    completionTitle = "NT Recap ပြီးပါပြီ!",
+                    completionDetail = "ဗီဒီယို အဆင်သင့်ဖြစ်ပါပြီ"
                 )
                 // Automatically generate AI TikTok 9:16 Thumbnail (best scene + top-center caption) & Hashtags!
                 generateTikTokThumbnailAndHashtags(forceRegenerate = true)
@@ -1828,14 +1827,14 @@ class StudioViewModel(
                     it.copy(
                         isSavingVideo = false,
                         exportResult = it.exportResult?.copy(savedVideoUri = savedUri),
-                        userNotice = "Gallery (Movies/NT Recap) ထဲသို့ ${result.videoWidth}×${result.videoHeight} MP4 သိမ်းဆည်းပြီးပါပြီ"
+                        userNotice = "Gallery ထဲသို့ ဗီဒီယို သိမ်းဆည်းပြီးပါပြီ"
                     )
                 }
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(
                         isSavingVideo = false,
-                        userNotice = "MP4 Download မအောင်မြင်ပါ - ${err.message}"
+                        userNotice = "ဗီဒီယို သိမ်းဆည်းမှု မအောင်မြင်ပါ"
                     )
                 }
             }
@@ -1993,14 +1992,14 @@ class StudioViewModel(
                     it.copy(
                         isSavingThumbnail = false,
                         savedThumbnailUri = savedUri,
-                        userNotice = "Gallery (Pictures/NT Recap) ထဲသို့ TikTok Thumbnail သိမ်းဆည်းပြီးပါပြီ"
+                        userNotice = "Gallery ထဲသို့ Thumbnail သိမ်းဆည်းပြီးပါပြီ"
                     )
                 }
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(
                         isSavingThumbnail = false,
-                        userNotice = "Thumbnail Download မအောင်မြင်ပါ - ${err.message}"
+                        userNotice = "Thumbnail သိမ်းဆည်းမှု မအောင်မြင်ပါ"
                     )
                 }
             }
@@ -2503,11 +2502,11 @@ class StudioViewModel(
                 _uiState.update {
                     it.copy(
                         promoClipState = it.promoClipState.copy(savedWavPathLabel = label),
-                        userNotice = "Music/NT Recap ထဲသို့ WAV သိမ်းပြီးပါပြီ"
+                        userNotice = "အသံဖိုင်ကို ဖုန်းထဲသို့ သိမ်းဆည်းပြီးပါပြီ"
                     )
                 }
             }.onFailure { err ->
-                _uiState.update { it.copy(userNotice = "WAV သိမ်းဆည်းမှု မအောင်မြင်ပါ - ${err.message}") }
+                _uiState.update { it.copy(userNotice = "အသံဖိုင် သိမ်းဆည်းမှု မအောင်မြင်ပါ") }
             }
         }
     }
@@ -3190,14 +3189,14 @@ class StudioViewModel(
                 _uiState.update {
                     it.copy(
                         promoClipState = it.promoClipState.copy(isSavingThumbnail = false, savedThumbnailUri = uri),
-                        userNotice = "Gallery (Pictures/NT Recap) ထဲသို့ TikTok Thumbnail သိမ်းပြီးပါပြီ"
+                        userNotice = "Gallery ထဲသို့ Thumbnail သိမ်းဆည်းပြီးပါပြီ"
                     )
                 }
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(
                         promoClipState = it.promoClipState.copy(isSavingThumbnail = false),
-                        userNotice = "Thumbnail သိမ်းဆည်းမှု မအောင်မြင်ပါ - ${err.message}"
+                        userNotice = "Thumbnail သိမ်းဆည်းမှု မအောင်မြင်ပါ"
                     )
                 }
             }
@@ -3217,11 +3216,11 @@ class StudioViewModel(
                 _uiState.update {
                     it.copy(
                         promoClipState = it.promoClipState.copy(savedClipGalleryUri = uri),
-                        userNotice = "Gallery (Movies/NT Recap) ထဲသို့ Promo MP4 သိမ်းပြီးပါပြီ"
+                        userNotice = "Gallery ထဲသို့ ဗီဒီယို သိမ်းဆည်းပြီးပါပြီ"
                     )
                 }
             }.onFailure { err ->
-                _uiState.update { it.copy(userNotice = "MP4 သိမ်းဆည်းမှု မအောင်မြင်ပါ - ${err.message}") }
+                _uiState.update { it.copy(userNotice = "ဗီဒီယို သိမ်းဆည်းမှု မအောင်မြင်ပါ") }
             }
         }
     }
@@ -3389,7 +3388,7 @@ class StudioViewModel(
                             currentImage = item,
                             history = updatedHistory
                         ),
-                        userNotice = "AI ပုံထုတ်လုပ်ပြီးပါပြီ! ($usedProvider)"
+                        userNotice = "AI ပုံထုတ်လုပ်ပြီးပါပြီ!"
                     )
                 }
             }.onFailure { err ->
@@ -3460,14 +3459,14 @@ class StudioViewModel(
                             history = updatedHistory,
                             currentImage = if (current?.id == item.id) current.copy(savedGalleryUri = savedUri) else current
                         ),
-                        userNotice = "Gallery (Pictures/NT Recap) ထဲသို့ ပုံသိမ်းပြီးပါပြီ"
+                        userNotice = "Gallery ထဲသို့ ပုံသိမ်းဆည်းပြီးပါပြီ"
                     )
                 }
             }.onFailure { err ->
                 _uiState.update { state ->
                     state.copy(
                         imageGenState = state.imageGenState.copy(isSaving = false),
-                        userNotice = "ပုံသိမ်းဆည်းမှု မအောင်မြင်ပါ - ${err.message}"
+                        userNotice = "ပုံသိမ်းဆည်းမှု မအောင်မြင်ပါ"
                     )
                 }
             }

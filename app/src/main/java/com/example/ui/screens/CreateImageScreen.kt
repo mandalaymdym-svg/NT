@@ -101,7 +101,6 @@ fun CreateImageScreen(
 ) {
     val context = LocalContext.current
     val isEnglish = apiSettings.appLanguage == AppLanguage.ENGLISH
-    val hasGeminiKey = apiSettings.geminiKey.isNotBlank()
 
     Box(
         modifier = Modifier
@@ -157,37 +156,6 @@ fun CreateImageScreen(
                         onClick = onOpenSettings,
                         testTag = "create_image_settings_button"
                     )
-                }
-            }
-
-            // Subtle engine info chip (Free FLUX auto-fallback works with or without paid Gemini billing)
-            if (!hasGeminiKey) {
-                item {
-                    CinemaSectionCard(
-                        borderColor = ElectricBlue.copy(alpha = 0.25f),
-                        containerColor = Color(0xFFEFF6FF),
-                        contentPadding = PaddingValues(12.dp),
-                        verticalSpacing = 6.dp
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            CinemaIconWell(
-                                icon = Icons.Rounded.AutoAwesome,
-                                tint = ElectricBlue,
-                                size = 32.dp,
-                                iconSize = 17.dp
-                            )
-                            Text(
-                                text = if (isEnglish) "Free FLUX AI engine ready! Add a Gemini key in Settings only if you want Burmese prompt enhancement or Gemini paid tier."
-                                else "Free FLUX AI ဖြင့် အခမဲ့ တိုက်ရိုက်ပုံထုတ်နိုင်ပါပြီ (Gemini Billing မလိုပါ)။",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextWhite,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
                 }
             }
 

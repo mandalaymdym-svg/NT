@@ -144,17 +144,12 @@ private fun AppRoot() {
                     verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "Firebase Config မတွေ့ရှိပါ",
+                        text = "စနစ်ပြင်ဆင်မှု မပြည့်စုံသေးပါ",
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(
-                        text = "ဒီ APK ထဲမှာ app/google-services.json အချက်အလက် မပါဝင်သေးပါ။ GitHub Secrets ထဲမှာ GOOGLE_SERVICES_JSON ထည့်ပြီး APK အသစ်ပြန် Build ဆွဲပေးပါ။",
+                        text = "အက်ပ်ကို ပြန်လည်ဖွင့်ကြည့်ပါ သို့မဟုတ် အကူအညီရယူရန် Support ကို ဆက်သွယ်ပေးပါ။",
                         style = MaterialTheme.typography.bodyMedium
-                    )
-                    Text(
-                        text = "Package: ${context.packageName}\nSHA-1: $sha1",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = SoftBlueText
                     )
                 }
             }

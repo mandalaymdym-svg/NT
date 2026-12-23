@@ -62,8 +62,8 @@ enum class SttEngine(val label: String) {
 }
 
 enum class LlmEngine(val label: String) {
-    GEMINI_FREE("Gemini (Primary)"),
-    GROQ_LLAMA("Groq Llama (Backup)")
+    GEMINI_FREE("Engine A (Standard)"),
+    GROQ_LLAMA("Engine B (Fast)")
 }
 
 // Nara Mini v1 (YeeNyunn/nara-mini-v1) is the ONLY TTS engine for NT Recap.
@@ -182,7 +182,7 @@ data class ProviderDiagnosticState(
     val assemblyConnected: Boolean? = null,
     val assemblyStatus: String = "စစ်ဆေးမထားပါ",
     val naraConnected: Boolean? = null,
-    val naraStatus: String = "API Key မလိုအပ်ပါ ($NARA_MINI_MODEL_ID)",
+    val naraStatus: String = "အသင့်ဖြစ်ပါပြီ",
     val isTesting: Boolean = false
 )
 
@@ -650,13 +650,13 @@ data class VideoMeta(
 }
 
 enum class PipelineStepType(val label: String, val subtitle: String) {
-    UPLOAD("ဗီဒီယို Upload", "ရွေးချယ်ထားသော ဗီဒီယိုဖိုင်နှင့် Metadata စစ်ဆေးနေသည်"),
-    TRANSCRIBE("အသံမှ စာသားပြောင်းခြင်း", "အသံထုတ်ယူပြီး AssemblyAI / Groq / Gemini ဖြင့် Timestamp ဖမ်းယူနေသည်"),
+    UPLOAD("ဗီဒီယို Upload", "ရွေးချယ်ထားသော ဗီဒီယိုဖိုင်ကို စစ်ဆေးနေသည်"),
+    TRANSCRIBE("အသံမှ စာသားပြောင်းခြင်း", "အသံထုတ်ယူပြီး စကားပြောနှင့် အချိန်မှတ်တမ်းများ ဖမ်းယူနေသည်"),
     SELECT_DIALOGUE("Dialogue ရွေးချယ်ခြင်း", "ဇာတ်ကောင်စကားပြောများကိုသာ စစ်ထုတ်ရွေးချယ်နေသည်"),
-    TRANSLATE("မြန်မာဘာသာ ပြောင်းလဲခြင်း", "Gemini / Groq ဖြင့် နေ့စဉ်သုံး မြန်မာ Unicode စကားပြော ပြောင်းနေသည်"),
-    VOICEOVER("မြန်မာအသံ ထုတ်လုပ်ခြင်း", "မြန်မာအသံ ဖန်တီးနေသည်"),
-    SYNC_TIMELINE("စာတန်းထိုး ပြင်ဆင်ခြင်း", "တကယ့် Audio Duration ဖြင့် Timeline နှင့် Timing တိုက်စစ်နေသည်"),
-    PREPARE_RENDER("ဗီဒီယို Render နှင့် TikTok အချက်အလက် ထုတ်လုပ်ခြင်း", "MP4 ပေါင်းစည်းခြင်း၊ 9:16 Thumbnail၊ AI Caption နှင့် Hashtags အပြီးသတ်နေသည်")
+    TRANSLATE("မြန်မာဘာသာ ပြောင်းလဲခြင်း", "နေ့စဉ်သုံး မြန်မာစကားပြောသို့ ပြောင်းလဲနေသည်"),
+    VOICEOVER("မြန်မာအသံ ထုတ်လုပ်ခြင်း", "သဘာဝကျသော မြန်မာအသံ ဖန်တီးနေသည်"),
+    SYNC_TIMELINE("စာတန်းထိုး ပြင်ဆင်ခြင်း", "အသံနှင့် စာတန်း Timing ချိန်ညှိနေသည်"),
+    PREPARE_RENDER("ဗီဒီယို နှင့် TikTok အချက်အလက် ထုတ်လုပ်ခြင်း", "MP4 ဗီဒီယို၊ Thumbnail၊ Caption နှင့် Hashtags ပြင်ဆင်နေသည်")
 }
 
 enum class PipelineStepStatus {

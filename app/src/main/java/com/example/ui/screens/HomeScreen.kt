@@ -213,22 +213,6 @@ fun HomeScreen(
                                     )
                                 }
                             }
-
-                            Surface(
-                                color = NeonCyanContainer.copy(alpha = 0.85f),
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.5f))
-                            ) {
-                                Text(
-                                    text = APP_VERSION_LABEL,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = NeonCyan,
-                                    modifier = Modifier
-                                        .padding(horizontal = 7.dp, vertical = 4.dp)
-                                        .testTag("home_version_badge")
-                                )
-                            }
                         }
                     }
 

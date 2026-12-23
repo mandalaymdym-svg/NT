@@ -36,7 +36,7 @@ class RenderForegroundService : Service() {
                 return START_NOT_STICKY
             }
             else -> {
-                val title = intent?.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "NT Recap Render" }
+                val title = intent?.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "NT Recap" }
                 val detail = intent?.getStringExtra(EXTRA_DETAIL).orEmpty().ifBlank { "ဗီဒီယို ထုတ်လုပ်နေပါသည်..." }
                 val progress = (intent?.getIntExtra(EXTRA_PROGRESS, 0) ?: 0).coerceIn(0, 100)
                 val notification = buildNotification(this, title, detail, progress)
