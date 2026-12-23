@@ -160,6 +160,33 @@ enum class SubtitleTextAlign(val label: String) {
     RIGHT("ညာ")
 }
 
+enum class SubtitleAnimationStyle(val label: String) {
+    STATIC("ပုံမှန်"),
+    KARAOKE_HIGHLIGHT("Karaoke"),
+    POP_IN("Pop-up"),
+    FADE_IN("Fade")
+}
+
+data class CopyrightSafeConfig(
+    val enabled: Boolean = false,
+    val mirrorFlip: Boolean = true,
+    val zoomFactor: Float = 1.05f,
+    val colorShift: Boolean = true,
+    val speedFactor: Float = 1.03f
+) {
+    val activeZoomFactor: Float
+        get() = if (enabled) zoomFactor.coerceIn(1.00f, 1.12f) else 1.0f
+
+    val activeMirrorFlip: Boolean
+        get() = enabled && mirrorFlip
+
+    val activeColorShift: Boolean
+        get() = enabled && colorShift
+
+    val activeSpeedFactor: Float
+        get() = if (enabled) speedFactor.coerceIn(1.00f, 1.08f) else 1.0f
+}
+
 enum class WatermarkFontWeight(val label: String) {
     NORMAL("ပုံမှန်"),
     MEDIUM("အလတ်"),
@@ -186,6 +213,38 @@ data class ProviderDiagnosticState(
     val isTesting: Boolean = false
 )
 
+enum class VoiceEqPreset(val label: String, val subtitle: String) {
+    NATURAL("ပုံမှန်", "မူရင်းအသံ အတိုင်း"),
+    STUDIO_CLEAR("Studio ကြည်လင်", "ဆူညံသံလျှော့ • အသံပြတ်သား"),
+    WARM_STORY("နွေးထွေး", "ပုံပြင်လေသံ • Bass နွေး"),
+    CRISP_TIKTOK("TikTok ကျယ်", "ဖုန်းစပီကာ အတွက် ပြတ်သား");
+
+    companion object {
+        fun fromName(name: String?): VoiceEqPreset =
+            entries.firstOrNull { it.name.equals(name?.trim(), ignoreCase = true) } ?: NATURAL
+    }
+}
+
+data class HookTeaserConfig(
+    val enabled: Boolean = false,
+    val durationSec: Int = 3,
+    val bannerText: String = "အခုပဲ ကြည့်လိုက်ပါ!"
+) {
+    val effectiveDurationMs: Long
+        get() = if (enabled) (durationSec.coerceIn(2, 5) * 1000L) else 0L
+}
+
+data class BrandedOutroConfig(
+    val enabled: Boolean = false,
+    val channelName: String = "",
+    val ctaText: String = "နောက်အပိုင်း စောင့်ကြည့်ပါ",
+    val subHintText: String = "Like • Follow • Comment",
+    val durationSec: Int = 3
+) {
+    val effectiveDurationMs: Long
+        get() = if (enabled) (durationSec.coerceIn(2, 5) * 1000L) else 0L
+}
+
 data class ApiSettings(
     val hasEnvAssemblyKey: Boolean = false,
     val hasEnvGroqKey: Boolean = false,
@@ -201,6 +260,8 @@ data class ApiSettings(
     val voiceGender: VoiceGender = VoiceGender.FEMALE,
     val speakingSpeed: Float = 1.15f,
     val voiceVolume: Float = 1.0f,
+    val voiceEqPreset: VoiceEqPreset = VoiceEqPreset.NATURAL,
+    val voiceNoiseReduce: Boolean = false,
     val subtitleEnabled: Boolean = true,
     val subtitleFont: SubtitleFontFamily = SubtitleFontFamily.ZAWGYI_ONE,
     val subtitleSizeSp: Float = 22f,
@@ -246,7 +307,9 @@ data class SubtitleConfig(
     val backgroundOpacity: Float = 0.0f,
     val shadowEnabled: Boolean = true,
     val lineSpacingMultiplier: Float = 1.25f,
-    val maxWidthFraction: Float = 0.88f
+    val maxWidthFraction: Float = 0.88f,
+    val animationStyle: SubtitleAnimationStyle = SubtitleAnimationStyle.STATIC,
+    val highlightColorArgb: Int = 0xFFFFD600.toInt()
 )
 
 data class BlurOverlayConfig(
@@ -282,6 +345,9 @@ data class StudioOverlayConfig(
     val subtitleConfig: SubtitleConfig = SubtitleConfig(),
     val blurConfig: BlurOverlayConfig = BlurOverlayConfig(),
     val watermarkConfig: WatermarkConfig = WatermarkConfig(),
+    val copyrightSafeConfig: CopyrightSafeConfig = CopyrightSafeConfig(),
+    val hookTeaserConfig: HookTeaserConfig = HookTeaserConfig(),
+    val brandedOutroConfig: BrandedOutroConfig = BrandedOutroConfig(),
     // Original video audio is completely muted (0% = Burmese voiceover only)
     val originalAudioMixLevel: Float = 0.0f,
     val voiceVolumeLevel: Float = 1.0f,
@@ -352,6 +418,7 @@ data class StylePreset(
                     put("quality", preset.overlayConfig.qualityOption.name)
                     put("bgMix", preset.overlayConfig.originalAudioMixLevel.toDouble())
                     put("voiceVol", preset.overlayConfig.voiceVolumeLevel.toDouble())
+                    val cs = preset.overlayConfig.copyrightSafeConfig
                     put("sub", org.json.JSONObject().apply {
                         put("enabled", sub.enabled)
                         put("textColor", sub.textColorArgb)
@@ -365,6 +432,15 @@ data class StylePreset(
                         put("hPos", sub.horizontalPosition.toDouble())
                         put("bgOpacity", sub.backgroundOpacity.toDouble())
                         put("shadow", sub.shadowEnabled)
+                        put("anim", sub.animationStyle.name)
+                        put("highlightColor", sub.highlightColorArgb)
+                    })
+                    put("cs", org.json.JSONObject().apply {
+                        put("enabled", cs.enabled)
+                        put("mirror", cs.mirrorFlip)
+                        put("zoom", cs.zoomFactor.toDouble())
+                        put("color", cs.colorShift)
+                        put("speed", cs.speedFactor.toDouble())
                     })
                     put("blur", org.json.JSONObject().apply {
                         put("enabled", blur.enabled)
@@ -422,9 +498,21 @@ data class StylePreset(
                                 verticalPosition = s.optDouble("vPos", 0.82).toFloat(),
                                 horizontalPosition = s.optDouble("hPos", 0.50).toFloat(),
                                 backgroundOpacity = s.optDouble("bgOpacity", 0.0).toFloat(),
-                                shadowEnabled = s.optBoolean("shadow", true)
+                                shadowEnabled = s.optBoolean("shadow", true),
+                                animationStyle = runCatching { SubtitleAnimationStyle.valueOf(s.optString("anim")) }.getOrDefault(SubtitleAnimationStyle.STATIC),
+                                highlightColorArgb = s.optInt("highlightColor", 0xFFFFD600.toInt())
                             )
                         } else SubtitleConfig()
+                        val csObj = o.optJSONObject("cs")
+                        val cs = if (csObj != null) {
+                            CopyrightSafeConfig(
+                                enabled = csObj.optBoolean("enabled", false),
+                                mirrorFlip = csObj.optBoolean("mirror", true),
+                                zoomFactor = csObj.optDouble("zoom", 1.05).toFloat().coerceIn(1.00f, 1.12f),
+                                colorShift = csObj.optBoolean("color", true),
+                                speedFactor = csObj.optDouble("speed", 1.03).toFloat().coerceIn(1.00f, 1.08f)
+                            )
+                        } else CopyrightSafeConfig()
                         val blur = if (b != null) {
                             BlurOverlayConfig(
                                 enabled = b.optBoolean("enabled", false),
@@ -463,6 +551,7 @@ data class StylePreset(
                                     subtitleConfig = sub,
                                     blurConfig = blur,
                                     watermarkConfig = wm,
+                                    copyrightSafeConfig = cs,
                                     originalAudioMixLevel = o.optDouble("bgMix", 0.35).toFloat().coerceIn(0f, 1f),
                                     voiceVolumeLevel = o.optDouble("voiceVol", 1.0).toFloat().coerceIn(0f, 1f),
                                     aspectRatioOption = runCatching { VideoAspectRatioOption.valueOf(o.optString("aspect")) }.getOrDefault(VideoAspectRatioOption.ORIGINAL),
@@ -602,6 +691,7 @@ data class PromoClipState(
     val thumbnailCandidatePaths: List<String> = emptyList(),
     val thumbnailRawFramePath: String = "",
     val isGeneratingThumbnail: Boolean = false,
+    val isGeneratingAiPoster: Boolean = false,
     val isSavingThumbnail: Boolean = false,
     val savedThumbnailUri: String? = null,
     val scriptPipelineSteps: List<ScriptPipelineStepUi> = defaultScriptPipelineSteps(),

@@ -94,6 +94,7 @@ data class StudioUiState(
     val thumbnailRawFramePath: String = "",
     val thumbnailCandidatePaths: List<String> = emptyList(),
     val isGeneratingThumbnail: Boolean = false,
+    val isGeneratingAiPoster: Boolean = false,
     val isSavingThumbnail: Boolean = false,
     val savedThumbnailUri: String? = null,
     val promoClipState: com.example.model.PromoClipState = com.example.model.PromoClipState(),
@@ -498,6 +499,73 @@ class StudioViewModel(
                 )
             )
         }
+    }
+
+    fun updateCopyrightSafeConfig(transform: (com.example.model.CopyrightSafeConfig) -> com.example.model.CopyrightSafeConfig) {
+        _uiState.update { state ->
+            state.copy(
+                overlayConfig = state.overlayConfig.copy(
+                    copyrightSafeConfig = transform(state.overlayConfig.copyrightSafeConfig)
+                )
+            )
+        }
+    }
+
+    fun updateHookTeaserConfig(transform: (com.example.model.HookTeaserConfig) -> com.example.model.HookTeaserConfig) {
+        _uiState.update { state ->
+            state.copy(
+                overlayConfig = state.overlayConfig.copy(
+                    hookTeaserConfig = transform(state.overlayConfig.hookTeaserConfig)
+                )
+            )
+        }
+    }
+
+    fun updateBrandedOutroConfig(transform: (com.example.model.BrandedOutroConfig) -> com.example.model.BrandedOutroConfig) {
+        _uiState.update { state ->
+            state.copy(
+                overlayConfig = state.overlayConfig.copy(
+                    brandedOutroConfig = transform(state.overlayConfig.brandedOutroConfig)
+                )
+            )
+        }
+    }
+
+    fun updateVoiceClarity(preset: com.example.model.VoiceEqPreset, noiseReduce: Boolean) {
+        val updated = _apiSettings.value.copy(
+            voiceEqPreset = preset,
+            voiceNoiseReduce = noiseReduce
+        )
+        _apiSettings.value = updated
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            settingsRepo.saveApiSettings(updated)
+        }
+    }
+
+    private fun computeExpectedOutputDurationMs(
+        contentDurationMs: Long,
+        overlay: StudioOverlayConfig,
+        cues: List<com.example.model.SubtitleCue> = emptyList()
+    ): Long {
+        val speedFactor = overlay.copyrightSafeConfig.activeSpeedFactor
+        val scaledCues = if (speedFactor > 1.005f) {
+            cues.map { cue ->
+                val ns = kotlin.math.round(cue.startTimeMs / speedFactor).toLong().coerceAtLeast(0L)
+                val ne = kotlin.math.round(cue.endTimeMs / speedFactor).toLong().coerceAtLeast(ns + 120L)
+                cue.copy(startTimeMs = ns, endTimeMs = ne)
+            }
+        } else cues
+        val teaserMs = if (overlay.hookTeaserConfig.enabled) {
+            com.example.media.HookTeaserPlanner.selectBestTeaser(
+                contentDurationMs = contentDurationMs,
+                cues = scaledCues,
+                requestedDurationMs = overlay.hookTeaserConfig.effectiveDurationMs
+            )?.teaserDurationMs ?: 0L
+        } else 0L
+        val outroMs = if (overlay.brandedOutroConfig.enabled) {
+            overlay.brandedOutroConfig.effectiveDurationMs
+        } else 0L
+        return contentDurationMs + teaserMs + outroMs
     }
 
     fun updateWatermarkConfig(transform: (WatermarkConfig) -> WatermarkConfig) {
@@ -1246,7 +1314,12 @@ class StudioViewModel(
                         aspectRatioOption = overlaySnap.aspectRatioOption,
                         qualityOption = overlaySnap.qualityOption,
                         outMp4File = outMp4File,
-                        compactedPlan = timelinePlan
+                        compactedPlan = timelinePlan,
+                        copyrightSafeConfig = overlaySnap.copyrightSafeConfig,
+                        hookTeaserConfig = overlaySnap.hookTeaserConfig,
+                        brandedOutroConfig = overlaySnap.brandedOutroConfig,
+                        voiceEqPreset = _apiSettings.value.voiceEqPreset,
+                        voiceNoiseReduce = _apiSettings.value.voiceNoiseReduce
                     ) { stage, prog, msg ->
                         val mappedProg = (0.87f + prog.coerceIn(0f, 1f) * 0.08f).coerceIn(0.87f, 0.95f)
                         com.example.service.RenderForegroundService.startOrUpdate(
@@ -1262,11 +1335,20 @@ class StudioViewModel(
 
                 markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "ဗီဒီယို အရည်အသွေး စစ်ဆေးနေသည်...")
                 updateProgress(0.96f, "ဗီဒီယို စစ်ဆေးနေသည်...")
-                val expectedDurationMs = if (timelinePlan.isCompacted) {
+                val rawExpectedDurationMs = if (timelinePlan.isCompacted) {
                     maxOf(800L, timelinePlan.totalOutputDurationMs)
                 } else {
                     maxOf(800L, meta.durationMs)
                 }
+                val contentExpectedMs = GlVideoRenderer.computeAdjustedDurationMs(
+                    rawExpectedDurationMs,
+                    overlaySnap.copyrightSafeConfig
+                )
+                val expectedDurationMs = computeExpectedOutputDurationMs(
+                    contentDurationMs = contentExpectedMs,
+                    overlay = overlaySnap,
+                    cues = if (timelinePlan.isCompacted) timelinePlan.remappedCues else generatedCues
+                )
                 val verified = VideoProcessor.verifyExportedMp4(
                     file = outMp4File,
                     expectedWidth = expectedW,
@@ -1598,7 +1680,12 @@ class StudioViewModel(
                         aspectRatioOption = overlaySnap.aspectRatioOption,
                         qualityOption = overlaySnap.qualityOption,
                         outMp4File = outMp4File,
-                        compactedPlan = timelinePlan
+                        compactedPlan = timelinePlan,
+                        copyrightSafeConfig = overlaySnap.copyrightSafeConfig,
+                        hookTeaserConfig = overlaySnap.hookTeaserConfig,
+                        brandedOutroConfig = overlaySnap.brandedOutroConfig,
+                        voiceEqPreset = _apiSettings.value.voiceEqPreset,
+                        voiceNoiseReduce = _apiSettings.value.voiceNoiseReduce
                     ) { stage, prog, msg ->
                         com.example.service.RenderForegroundService.startOrUpdate(
                             context = context,
@@ -1625,11 +1712,20 @@ class StudioViewModel(
                     )
                 }
 
-                val expectedDurationMs = if (timelinePlan.isCompacted) {
+                val rawExpectedDurationMs = if (timelinePlan.isCompacted) {
                     maxOf(800L, timelinePlan.totalOutputDurationMs)
                 } else {
                     maxOf(800L, meta.durationMs)
                 }
+                val contentExpectedMs = GlVideoRenderer.computeAdjustedDurationMs(
+                    rawExpectedDurationMs,
+                    overlaySnap.copyrightSafeConfig
+                )
+                val expectedDurationMs = computeExpectedOutputDurationMs(
+                    contentDurationMs = contentExpectedMs,
+                    overlay = overlaySnap,
+                    cues = if (timelinePlan.isCompacted) timelinePlan.remappedCues else subtitleCues
+                )
                 val verified = VideoProcessor.verifyExportedMp4(
                     file = outMp4File,
                     expectedWidth = expectedW,
@@ -1954,6 +2050,135 @@ class StudioViewModel(
                         thumbnailHashtagsText = it.thumbnailHashtagsText.ifBlank { fallback.hashtags.joinToString(" ") },
                         isGeneratingThumbnail = false,
                         userNotice = "Thumbnail ထုတ်ယူရာတွင် အမှားဖြစ်ပွားပါသည် - ${e.message}"
+                    )
+                }
+            }
+        }
+    }
+
+    private fun buildAiCoverPosterPrompt(storyContext: String, titleHint: String): String {
+        val core = buildString {
+            if (titleHint.isNotBlank()) append(titleHint.trim()).append(". ")
+            if (storyContext.isNotBlank()) append(storyContext.trim().take(280))
+        }.trim().ifBlank { "dramatic cinematic movie scene with emotional lighting" }
+        return "$core, dramatic vertical 9:16 movie poster key art, rich atmospheric rim lighting, expressive protagonist focus, high contrast theatrical composition, clean uncluttered upper area for title placement, ultra detailed, strictly no text, no letters, no words, no watermark, no logo"
+    }
+
+    fun generateAiCoverPoster() {
+        val state = _uiState.value
+        if (state.isGeneratingAiPoster) return
+        val segments = state.exportResult?.segments.orEmpty().ifEmpty {
+            lastPersistedJob?.segmentsJson?.let { RecapJobRepository.decodeSegments(it) }.orEmpty()
+        }
+        val storySnippet = segments
+            .take(6)
+            .joinToString(" ") { it.burmeseText.ifBlank { it.originalText } }
+            .ifBlank { state.videoMeta?.displayName?.substringBeforeLast('.').orEmpty() }
+        val titleHint = state.thumbnailCaption.ifBlank { state.thumbnailPostCaption.take(60) }
+        val prompt = buildAiCoverPosterPrompt(storySnippet, titleHint)
+
+        val settings = apiSettings.value
+        val geminiKey = settings.geminiKey.trim()
+        val groqKey = settings.activeGroqKey()
+        val hfToken = settings.huggingFaceToken.trim()
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isGeneratingAiPoster = true, savedThumbnailUri = null) }
+            runCatching {
+                val payload = apiClient.generateImageWithFallback(
+                    prompt = prompt,
+                    aspectRatio = "9:16",
+                    geminiApiKey = geminiKey,
+                    groqApiKey = groqKey,
+                    huggingFaceToken = hfToken
+                )
+                val ext = when {
+                    payload.mimeType.contains("jpeg", ignoreCase = true) || payload.mimeType.contains("jpg", ignoreCase = true) -> "jpg"
+                    payload.mimeType.contains("webp", ignoreCase = true) -> "webp"
+                    else -> "png"
+                }
+                val outDir = File(context.filesDir, "exports").apply { mkdirs() }
+                val jobTag = state.exportResult?.jobId?.ifBlank { "recap" } ?: "recap"
+                val outFile = File(outDir, "NT_Poster_${jobTag}_${System.currentTimeMillis()}.$ext")
+                outFile.writeBytes(payload.bytes)
+                outFile.absolutePath
+            }.onSuccess { posterPath ->
+                _uiState.update { current ->
+                    val updatedCandidates = (listOf(posterPath) + current.thumbnailCandidatePaths)
+                        .distinct()
+                        .take(4)
+                    current.copy(
+                        thumbnailCandidatePaths = updatedCandidates,
+                        thumbnailRawFramePath = posterPath,
+                        isGeneratingAiPoster = false,
+                        savedThumbnailUri = null,
+                        userNotice = "AI Cover Poster ထုတ်လုပ်ပြီးပါပြီ!"
+                    )
+                }
+            }.onFailure {
+                _uiState.update {
+                    it.copy(
+                        isGeneratingAiPoster = false,
+                        userNotice = "AI Cover Poster ထုတ်လုပ်၍ မရပါ။ ခဏအကြာ ပြန်စမ်းပေးပါ။"
+                    )
+                }
+            }
+        }
+    }
+
+    fun generatePromoAiCoverPoster() {
+        val promo = _uiState.value.promoClipState
+        if (promo.isGeneratingAiPoster) return
+        val storySnippet = promo.scriptText.ifBlank { promo.topicPrompt }
+        val titleHint = promo.thumbnailCaption.ifBlank { promo.topicPrompt.take(60) }
+        val prompt = buildAiCoverPosterPrompt(storySnippet, titleHint)
+
+        val settings = apiSettings.value
+        val geminiKey = settings.geminiKey.trim()
+        val groqKey = settings.activeGroqKey()
+        val hfToken = settings.huggingFaceToken.trim()
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(promoClipState = it.promoClipState.copy(isGeneratingAiPoster = true, savedThumbnailUri = null))
+            }
+            runCatching {
+                val payload = apiClient.generateImageWithFallback(
+                    prompt = prompt,
+                    aspectRatio = "9:16",
+                    geminiApiKey = geminiKey,
+                    groqApiKey = groqKey,
+                    huggingFaceToken = hfToken
+                )
+                val ext = when {
+                    payload.mimeType.contains("jpeg", ignoreCase = true) || payload.mimeType.contains("jpg", ignoreCase = true) -> "jpg"
+                    payload.mimeType.contains("webp", ignoreCase = true) -> "webp"
+                    else -> "png"
+                }
+                val thumbDir = File(context.cacheDir, "promo_thumbs").apply { mkdirs() }
+                val outFile = File(thumbDir, "promo_poster_${System.currentTimeMillis()}.$ext")
+                outFile.writeBytes(payload.bytes)
+                outFile.absolutePath
+            }.onSuccess { posterPath ->
+                _uiState.update { current ->
+                    val updatedCandidates = (listOf(posterPath) + current.promoClipState.thumbnailCandidatePaths)
+                        .distinct()
+                        .take(4)
+                    current.copy(
+                        promoClipState = current.promoClipState.copy(
+                            thumbnailCandidatePaths = updatedCandidates,
+                            thumbnailRawFramePath = posterPath,
+                            isGeneratingAiPoster = false,
+                            savedThumbnailUri = null
+                        ),
+                        userNotice = "AI Cover Poster ထုတ်လုပ်ပြီးပါပြီ!"
+                    )
+                }
+            }.onFailure {
+                _uiState.update {
+                    it.copy(
+                        promoClipState = it.promoClipState.copy(isGeneratingAiPoster = false),
+                        userNotice = "AI Cover Poster ထုတ်လုပ်၍ မရပါ။ ခဏအကြာ ပြန်စမ်းပေးပါ။"
                     )
                 }
             }
@@ -2868,7 +3093,11 @@ class StudioViewModel(
                         compactedPlan = syncPlan,
                         preCompactedAudio = true,
                         hookTitleText = activeHookText,
-                        outroCtaText = activeOutroText
+                        outroCtaText = activeOutroText,
+                        hookTeaserConfig = overlaySnap.hookTeaserConfig,
+                        brandedOutroConfig = overlaySnap.brandedOutroConfig,
+                        voiceEqPreset = _apiSettings.value.voiceEqPreset,
+                        voiceNoiseReduce = _apiSettings.value.voiceNoiseReduce
                     ) { _, prog, msg ->
                         val mappedProg = 0.46f + (prog.coerceIn(0f, 1f) * 0.38f)
                         com.example.service.RenderForegroundService.startOrUpdate(
@@ -2883,7 +3112,11 @@ class StudioViewModel(
                         )
                     }
                     finalMp4Path = outMp4.absolutePath
-                    finalDurationMs = syncPlan.totalOutputDurationMs
+                    finalDurationMs = computeExpectedOutputDurationMs(
+                        contentDurationMs = syncPlan.totalOutputDurationMs,
+                        overlay = overlaySnap,
+                        cues = cues
+                    )
                     finalRenderSummary = "အချိန်ကိုက် Clip MP4 ပြီးပါပြီ ($syncSummary)"
                 } else {
                     // Step 3: Timing Sync for Screenshots slideshow

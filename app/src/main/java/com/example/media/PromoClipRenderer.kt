@@ -135,11 +135,13 @@ object PromoClipRenderer {
         outW: Int,
         outH: Int,
         frameMs: Long,
-        totalDurationMs: Long
+        totalDurationMs: Long,
+        typeface: Typeface = Typeface.DEFAULT,
+        maxEndMs: Long = HOOK_DURATION_MS
     ) {
         val text = title.trim()
         if (text.isEmpty()) return
-        val effectiveEnd = min(HOOK_DURATION_MS, totalDurationMs / 2L).coerceAtLeast(600L).toFloat()
+        val effectiveEnd = min(maxEndMs, totalDurationMs / 2L).coerceAtLeast(600L).toFloat()
         val progress = (frameMs.toFloat() / effectiveEnd).coerceIn(0f, 1f)
         val alpha = when {
             progress < 0.14f -> progress / 0.14f
@@ -150,38 +152,203 @@ object PromoClipRenderer {
 
         val alphaInt = (alpha * 255f).roundToInt()
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb((alpha * 215f).roundToInt(), 14, 165, 233)
+            color = Color.argb((alpha * 228f).roundToInt(), 26, 86, 255)
+        }
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+            color = Color.argb((alpha * 195f).roundToInt(), 255, 255, 255)
         }
         val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb((alpha * 130f).roundToInt(), 2, 6, 23)
+            color = Color.argb((alpha * 120f).roundToInt(), 2, 6, 23)
         }
-        canvas.drawRect(0f, 0f, outW.toFloat(), outH * 0.36f, scrimPaint)
+        canvas.drawRect(0f, 0f, outW.toFloat(), outH * 0.34f, scrimPaint)
 
         val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(alphaInt, 255, 255, 255)
-            textSize = (outW * 0.068f).coerceIn(32f, 64f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = (outW * 0.060f).coerceIn(28f, 56f)
+            this.typeface = Typeface.create(typeface, Typeface.BOLD)
             setShadowLayer(10f, 0f, 4f, Color.argb(alphaInt, 0, 0, 0))
         }
-        val maxTextW = (outW * 0.82f).toInt().coerceAtLeast(140)
+        val maxTextW = (outW * 0.80f).toInt().coerceAtLeast(140)
         val layout = StaticLayout.Builder.obtain(text, 0, text.length, textPaint, maxTextW)
             .setAlignment(Layout.Alignment.ALIGN_CENTER)
-            .setLineSpacing(6f, 1.15f)
-            .setMaxLines(3)
+            .setLineSpacing(6f, 1.18f)
+            .setMaxLines(2)
             .build()
         val padH = 34f
-        val padV = 22f
-        val boxW = min(outW * 0.90f, maxTextW + padH * 2f)
+        val padV = 20f
+        val boxW = min(outW * 0.88f, maxTextW + padH * 2f)
         val boxH = layout.height + padV * 2f
         val left = (outW - boxW) / 2f
-        val top = outH * 0.14f
+        val top = outH * 0.12f
         val scale = if (progress < 0.16f) 0.88f + 0.12f * (progress / 0.16f) else 1f
+        val rect = RectF(left, top, left + boxW, top + boxH)
         canvas.save()
         canvas.scale(scale, scale, outW / 2f, top + boxH / 2f)
-        canvas.drawRoundRect(RectF(left, top, left + boxW, top + boxH), 26f, 26f, bgPaint)
+        canvas.drawRoundRect(rect, 26f, 26f, bgPaint)
+        canvas.drawRoundRect(rect, 26f, 26f, borderPaint)
         canvas.translate((outW - maxTextW) / 2f, top + padV)
         layout.draw(canvas)
         canvas.restore()
+    }
+
+    fun drawBrandedOutroCard(
+        canvas: Canvas,
+        outW: Int,
+        outH: Int,
+        frameMs: Long,
+        outroStartMs: Long,
+        outroDurationMs: Long,
+        channelName: String,
+        ctaText: String,
+        subHintText: String,
+        logoBitmap: Bitmap?,
+        typeface: Typeface = Typeface.DEFAULT
+    ) {
+        val safeLen = outroDurationMs.coerceAtLeast(800L).toFloat()
+        val local = ((frameMs - outroStartMs).toFloat() / safeLen).coerceIn(0f, 1f)
+        val fadeIn = if (local < 0.18f) local / 0.18f else 1f
+        val alphaInt = (fadeIn * 255f).roundToInt().coerceIn(0, 255)
+        val shortSide = min(outW, outH).toFloat()
+
+        // Full-screen royal-navy cinematic gradient backdrop
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, 0f, outW.toFloat(), outH.toFloat(),
+                intArrayOf(
+                    Color.argb(alphaInt, 8, 18, 44),
+                    Color.argb(alphaInt, 18, 42, 108),
+                    Color.argb(alphaInt, 9, 20, 52)
+                ),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, 0f, outW.toFloat(), outH.toFloat(), bgPaint)
+
+        // Subtle radial glow behind center emblem
+        val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb((fadeIn * 52f).roundToInt(), 56, 189, 248)
+        }
+        canvas.drawCircle(outW / 2f, outH * 0.44f, shortSide * 0.36f, glowPaint)
+
+        val centerY = outH * 0.48f
+        var cursorY = centerY - shortSide * 0.24f
+
+        // 1. Circular Channel Logo with crisp accent ring
+        val logoSize = (shortSide * 0.24f).coerceIn(96f, 240f)
+        val logoCenterX = outW / 2f
+        val logoCenterY = cursorY + logoSize / 2f
+        if (logoBitmap != null && !logoBitmap.isRecycled) {
+            val dest = RectF(
+                logoCenterX - logoSize / 2f,
+                logoCenterY - logoSize / 2f,
+                logoCenterX + logoSize / 2f,
+                logoCenterY + logoSize / 2f
+            )
+            val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                alpha = alphaInt
+            }
+            val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = (shortSide * 0.012f).coerceIn(4f, 12f)
+                color = Color.argb(alphaInt, 26, 86, 255)
+            }
+            canvas.drawCircle(logoCenterX, logoCenterY, logoSize / 2f + ringPaint.strokeWidth, ringPaint)
+            canvas.drawBitmap(logoBitmap, null, dest, imgPaint)
+        } else {
+            val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(alphaInt, 26, 86, 255)
+            }
+            val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = (shortSide * 0.01f).coerceIn(4f, 10f)
+                color = Color.argb((fadeIn * 215f).roundToInt(), 255, 255, 255)
+            }
+            canvas.drawCircle(logoCenterX, logoCenterY, logoSize / 2f, badgePaint)
+            canvas.drawCircle(logoCenterX, logoCenterY, logoSize / 2f, ringPaint)
+            val initial = channelName.trim().take(2).ifBlank { "NT" }.uppercase()
+            val initPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(alphaInt, 255, 255, 255)
+                textSize = logoSize * 0.36f
+                textAlign = Paint.Align.CENTER
+                this.typeface = Typeface.create(typeface, Typeface.BOLD)
+            }
+            val fm = initPaint.fontMetrics
+            canvas.drawText(initial, logoCenterX, logoCenterY - (fm.ascent + fm.descent) / 2f, initPaint)
+        }
+        cursorY += logoSize + shortSide * 0.055f
+
+        val maxTextW = (outW * 0.84f).toInt().coerceAtLeast(160)
+
+        // 2. Channel Name
+        val displayChannel = channelName.trim()
+        if (displayChannel.isNotEmpty()) {
+            val chPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(alphaInt, 255, 255, 255)
+                textSize = (shortSide * 0.068f).coerceIn(30f, 64f)
+                this.typeface = Typeface.create(typeface, Typeface.BOLD)
+                setShadowLayer(10f, 0f, 4f, Color.argb((fadeIn * 170f).roundToInt(), 0, 0, 0))
+            }
+            val chLayout = StaticLayout.Builder.obtain(displayChannel, 0, displayChannel.length, chPaint, maxTextW)
+                .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                .setMaxLines(2)
+                .build()
+            canvas.save()
+            canvas.translate((outW - maxTextW) / 2f, cursorY)
+            chLayout.draw(canvas)
+            canvas.restore()
+            cursorY += chLayout.height + shortSide * 0.03f
+        }
+
+        // 3. Call-To-Action Headline
+        val displayCta = ctaText.trim().ifBlank { "နောက်အပိုင်း စောင့်ကြည့်ပါ" }
+        val ctaPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(alphaInt, 191, 219, 254)
+            textSize = (shortSide * 0.052f).coerceIn(24f, 48f)
+            this.typeface = Typeface.create(typeface, Typeface.BOLD)
+        }
+        val ctaLayout = StaticLayout.Builder.obtain(displayCta, 0, displayCta.length, ctaPaint, maxTextW)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setLineSpacing(6f, 1.22f)
+            .setMaxLines(3)
+            .build()
+        canvas.save()
+        canvas.translate((outW - maxTextW) / 2f, cursorY)
+        ctaLayout.draw(canvas)
+        canvas.restore()
+        cursorY += ctaLayout.height + shortSide * 0.06f
+
+        // 4. Crisp Royal Blue Engagement Pill
+        val displayHint = subHintText.trim().ifBlank { "Like • Follow • Comment" }
+        val pillTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(alphaInt, 255, 255, 255)
+            textSize = (shortSide * 0.036f).coerceIn(18f, 34f)
+            this.typeface = Typeface.create(typeface, Typeface.BOLD)
+        }
+        val hintW = pillTextPaint.measureText(displayHint)
+        val pillPadH = shortSide * 0.055f
+        val pillPadV = shortSide * 0.024f
+        val pillRect = RectF(
+            outW / 2f - hintW / 2f - pillPadH,
+            cursorY,
+            outW / 2f + hintW / 2f + pillPadH,
+            cursorY + pillTextPaint.textSize + pillPadV * 2f
+        )
+        val pillBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(alphaInt, 26, 86, 255)
+        }
+        val pillBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+            color = Color.argb((fadeIn * 185f).roundToInt(), 255, 255, 255)
+        }
+        canvas.drawRoundRect(pillRect, pillRect.height() / 2f, pillRect.height() / 2f, pillBg)
+        canvas.drawRoundRect(pillRect, pillRect.height() / 2f, pillRect.height() / 2f, pillBorder)
+        val fm = pillTextPaint.fontMetrics
+        val textCenterY = pillRect.centerY() - (fm.ascent + fm.descent) / 2f
+        canvas.drawText(displayHint, outW / 2f - hintW / 2f, textCenterY, pillTextPaint)
     }
 
     fun drawOutroOverlay(

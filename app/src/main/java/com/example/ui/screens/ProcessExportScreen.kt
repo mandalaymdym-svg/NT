@@ -127,6 +127,7 @@ fun ProcessExportScreen(
     onHashtagsChange: (String) -> Unit = {},
     onSelectThumbnailCandidate: (String) -> Unit = {},
     onRegenerateThumbnail: () -> Unit = {},
+    onGenerateAiPoster: () -> Unit = {},
     onDownloadThumbnail: () -> Unit = {},
     onPrepareThumbnailForShare: (String, String, (File?) -> Unit) -> Unit = { _, _, cb -> cb(null) }
 ) {
@@ -519,11 +520,13 @@ fun ProcessExportScreen(
                 caption = uiState.thumbnailCaption,
                 subtitleFontFamily = uiState.overlayConfig.subtitleConfig.fontFamily,
                 isGenerating = uiState.isGeneratingThumbnail,
+                isGeneratingAiPoster = uiState.isGeneratingAiPoster,
                 isSaving = uiState.isSavingThumbnail,
                 isSaved = uiState.savedThumbnailUri != null,
                 onSelectCandidate = onSelectThumbnailCandidate,
                 onCaptionChange = onThumbnailCaptionChange,
                 onRegenerate = onRegenerateThumbnail,
+                onGenerateAiPoster = onGenerateAiPoster,
                 onDownload = onDownloadThumbnail,
                 onShareThumbnail = {
                     onPrepareThumbnailForShare(uiState.thumbnailRawFramePath, uiState.thumbnailCaption) { outFile ->
@@ -585,11 +588,13 @@ private fun TikTokThumbnailCard(
     caption: String,
     subtitleFontFamily: com.example.model.SubtitleFontFamily,
     isGenerating: Boolean,
+    isGeneratingAiPoster: Boolean = false,
     isSaving: Boolean,
     isSaved: Boolean,
     onSelectCandidate: (String) -> Unit,
     onCaptionChange: (String) -> Unit,
     onRegenerate: () -> Unit,
+    onGenerateAiPoster: () -> Unit = {},
     onDownload: () -> Unit,
     onShareThumbnail: () -> Unit = {}
 ) {
@@ -608,10 +613,9 @@ private fun TikTokThumbnailCard(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
                     text = strings.thumbnailTitle,
@@ -619,16 +623,33 @@ private fun TikTokThumbnailCard(
                     color = TextWhite,
                     fontWeight = FontWeight.Bold
                 )
-                CinemaSecondaryButton(
-                    text = strings.aiRegenerate,
-                    icon = Icons.Rounded.AutoAwesome,
-                    onClick = onRegenerate,
-                    enabled = !isGenerating,
-                    loading = isGenerating,
-                    accentColor = NeonCyan,
-                    horizontalPadding = 10.dp,
-                    testTag = "regenerate_thumbnail_button"
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CinemaSecondaryButton(
+                        text = strings.aiRegenerate,
+                        icon = Icons.Rounded.Refresh,
+                        onClick = onRegenerate,
+                        enabled = !isGenerating && !isGeneratingAiPoster,
+                        loading = isGenerating,
+                        accentColor = SoftBlueText,
+                        horizontalPadding = 8.dp,
+                        modifier = Modifier.weight(1f),
+                        testTag = "regenerate_thumbnail_button"
+                    )
+                    CinemaSecondaryButton(
+                        text = "AI Poster",
+                        icon = Icons.Rounded.AutoAwesome,
+                        onClick = onGenerateAiPoster,
+                        enabled = !isGenerating && !isGeneratingAiPoster,
+                        loading = isGeneratingAiPoster,
+                        accentColor = NeonCyan,
+                        horizontalPadding = 8.dp,
+                        modifier = Modifier.weight(1f),
+                        testTag = "generate_ai_poster_button"
+                    )
+                }
             }
 
             // Live 9:16 TikTok Cover Preview with Top-Center Caption

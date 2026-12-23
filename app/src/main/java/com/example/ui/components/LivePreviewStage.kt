@@ -59,18 +59,23 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -80,8 +85,10 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.model.APP_BRAND_NAME
 import com.example.model.BlurOverlayConfig
+import com.example.model.CopyrightSafeConfig
 import com.example.model.OverlayGridPosition
 import com.example.model.StudioToolTab
+import com.example.model.SubtitleAnimationStyle
 import com.example.model.SubtitleConfig
 import com.example.model.SubtitleFontFamily
 import com.example.model.SubtitleTextAlign
@@ -90,6 +97,7 @@ import com.example.model.VideoMeta
 import com.example.model.WatermarkConfig
 import com.example.model.WatermarkFontWeight
 import com.example.subtitle.MyanmarSubtitleConverter
+import com.example.subtitle.SubtitleAnimationHelper
 import com.example.subtitle.SubtitleCueGenerator
 import com.example.ui.theme.DarkBlueCard
 import com.example.ui.theme.DarkBlueSurface
@@ -134,6 +142,7 @@ fun LivePreviewStage(
     onBlurDragged: (Float, Float) -> Unit,
     onBlurResized: (Float, Float) -> Unit,
     @Suppress("UNUSED_PARAMETER") onWatermarkDragged: (Float, Float) -> Unit = { _, _ -> },
+    copyrightSafeConfig: CopyrightSafeConfig = CopyrightSafeConfig(),
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -303,13 +312,33 @@ fun LivePreviewStage(
                             ) {
                                 val frameBitmap = pausedFrame
                                 if (frameBitmap != null) {
+                                    val csColorFilter = remember(copyrightSafeConfig.activeColorShift) {
+                                        if (copyrightSafeConfig.activeColorShift) {
+                                            val cm = ColorMatrix(
+                                                floatArrayOf(
+                                                    1.09f, 0f, 0f, 0f, -10f,
+                                                    0f, 1.06f, 0f, 0f, -7f,
+                                                    0f, 0f, 1.02f, 0f, -9f,
+                                                    0f, 0f, 0f, 1f, 0f
+                                                )
+                                            )
+                                            ColorFilter.colorMatrix(cm)
+                                        } else null
+                                    }
+                                    val zoom = copyrightSafeConfig.activeZoomFactor
+                                    val flip = if (copyrightSafeConfig.activeMirrorFlip) -1f else 1f
                                     Image(
                                         bitmap = frameBitmap.asImageBitmap(),
                                         contentDescription = "ဗီဒီယို Preview (Paused)",
                                         contentScale = ContentScale.Fit,
+                                        colorFilter = csColorFilter,
                                         modifier = Modifier
                                             .aspectRatio(videoAspect)
                                             .fillMaxSize()
+                                            .graphicsLayer {
+                                                scaleX = flip * zoom
+                                                scaleY = zoom
+                                            }
                                             .testTag("preview_paused_frame")
                                     )
                                 } else if (isLoadingFrame) {
@@ -566,11 +595,56 @@ fun LivePreviewStage(
                                     (subtitleConfig.outlineThickness * 0.55f).dp.toPx()
                                 }.coerceIn(0f, 36f)
 
+                                val subAnimStyle = subtitleConfig.animationStyle
+                                var previewElapsedMs by remember(subAnimStyle) { androidx.compose.runtime.mutableLongStateOf(0L) }
+                                LaunchedEffect(subAnimStyle) {
+                                    if (subAnimStyle == SubtitleAnimationStyle.STATIC) {
+                                        previewElapsedMs = 0L
+                                        return@LaunchedEffect
+                                    }
+                                    val cycleMs = 2400L
+                                    var t = 0L
+                                    while (true) {
+                                        previewElapsedMs = t
+                                        kotlinx.coroutines.delay(70L)
+                                        t = (t + 70L) % cycleMs
+                                    }
+                                }
+                                val previewProgress = (previewElapsedMs.toFloat() / 2200f).coerceIn(0f, 1f)
+                                val animPopScale = if (subAnimStyle == SubtitleAnimationStyle.POP_IN) {
+                                    SubtitleAnimationHelper.computePopInScale(previewElapsedMs)
+                                } else 1f
+                                val animFadeAlpha = if (subAnimStyle == SubtitleAnimationStyle.FADE_IN) {
+                                    SubtitleAnimationHelper.computeFadeInAlpha(previewElapsedMs)
+                                } else 1f
+                                val karaokeAnnotated = remember(displayPreviewSub, subAnimStyle, previewProgress, subtitleConfig.highlightColorArgb, subtitleConfig.textColorArgb) {
+                                    if (subAnimStyle == SubtitleAnimationStyle.KARAOKE_HIGHLIGHT) {
+                                        val endIdx = SubtitleAnimationHelper.computeKaraokeHighlightEndIndex(displayPreviewSub, previewProgress)
+                                        buildAnnotatedString {
+                                            append(displayPreviewSub)
+                                            if (endIdx > 0) {
+                                                addStyle(
+                                                    SpanStyle(color = Color(subtitleConfig.highlightColorArgb)),
+                                                    start = 0,
+                                                    end = endIdx.coerceAtMost(displayPreviewSub.length)
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        null
+                                    }
+                                }
+
                                 Box(
                                     modifier = Modifier
                                         .offset(x = subOffsetX, y = subOffsetY)
                                         .width(subBoxW)
                                         .onSizeChanged { measuredSubHeightPx = it.height }
+                                        .graphicsLayer {
+                                            scaleX = animPopScale
+                                            scaleY = animPopScale
+                                            alpha = animFadeAlpha
+                                        }
                                         .then(
                                             if (subtitleConfig.backgroundOpacity > 0.02f) {
                                                 Modifier
@@ -600,24 +674,45 @@ fun LivePreviewStage(
                                             )
                                         )
                                     }
-                                    Text(
-                                        text = displayPreviewSub,
-                                        textAlign = subAlign,
-                                        style = TextStyle(
-                                            fontFamily = subFontFamily,
-                                            fontWeight = subWeight,
-                                            fontSize = subFontSize,
-                                            lineHeight = (subFontSize.value * subtitleConfig.lineSpacingMultiplier).sp,
-                                            color = subTextColor,
-                                            shadow = if (subtitleConfig.shadowEnabled) {
-                                                Shadow(
-                                                    color = Color.Black.copy(alpha = 0.85f),
-                                                    offset = Offset(0f, 2f),
-                                                    blurRadius = 4f
-                                                )
-                                            } else null
+                                    if (karaokeAnnotated != null) {
+                                        Text(
+                                            text = karaokeAnnotated,
+                                            textAlign = subAlign,
+                                            style = TextStyle(
+                                                fontFamily = subFontFamily,
+                                                fontWeight = subWeight,
+                                                fontSize = subFontSize,
+                                                lineHeight = (subFontSize.value * subtitleConfig.lineSpacingMultiplier).sp,
+                                                color = subTextColor,
+                                                shadow = if (subtitleConfig.shadowEnabled) {
+                                                    Shadow(
+                                                        color = Color.Black.copy(alpha = 0.85f),
+                                                        offset = Offset(0f, 2f),
+                                                        blurRadius = 4f
+                                                    )
+                                                } else null
+                                            )
                                         )
-                                    )
+                                    } else {
+                                        Text(
+                                            text = displayPreviewSub,
+                                            textAlign = subAlign,
+                                            style = TextStyle(
+                                                fontFamily = subFontFamily,
+                                                fontWeight = subWeight,
+                                                fontSize = subFontSize,
+                                                lineHeight = (subFontSize.value * subtitleConfig.lineSpacingMultiplier).sp,
+                                                color = subTextColor,
+                                                shadow = if (subtitleConfig.shadowEnabled) {
+                                                    Shadow(
+                                                        color = Color.Black.copy(alpha = 0.85f),
+                                                        offset = Offset(0f, 2f),
+                                                        blurRadius = 4f
+                                                    )
+                                                } else null
+                                            )
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -690,6 +785,26 @@ fun LivePreviewStage(
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp),
                                     color = SoftBlueText,
                                     maxLines = 1
+                                )
+                            }
+                        }
+
+                        if (copyrightSafeConfig.enabled) {
+                            Surface(
+                                color = ElectricBlue.copy(alpha = 0.12f),
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(0.8.dp, ElectricBlue.copy(alpha = 0.45f)),
+                                modifier = Modifier.testTag("preview_copyright_safe_badge")
+                            ) {
+                                Text(
+                                    text = "Safe Edit",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 8.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = ElectricBlue,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
                         }

@@ -413,7 +413,11 @@ private fun StudioShell(
                             navController.navigate(ROUTE_PROCESSING) { launchSingleTop = true }
                         }
                     },
-                    onSelectTone = studioViewModel::updateContentTone
+                    onSelectTone = studioViewModel::updateContentTone,
+                    onUpdateCopyrightSafe = studioViewModel::updateCopyrightSafeConfig,
+                    onUpdateHookTeaser = studioViewModel::updateHookTeaserConfig,
+                    onUpdateBrandedOutro = studioViewModel::updateBrandedOutroConfig,
+                    onUpdateVoiceClarity = studioViewModel::updateVoiceClarity
                 )
             }
 
@@ -435,6 +439,7 @@ private fun StudioShell(
                     onHashtagsChange = studioViewModel::updateThumbnailHashtagsText,
                     onSelectThumbnailCandidate = studioViewModel::selectThumbnailCandidate,
                     onRegenerateThumbnail = { studioViewModel.generateTikTokThumbnailAndHashtags(forceRegenerate = true) },
+                    onGenerateAiPoster = studioViewModel::generateAiCoverPoster,
                     onDownloadThumbnail = studioViewModel::downloadThumbnailToGallery,
                     onPrepareThumbnailForShare = studioViewModel::prepareCaptionedThumbnailFile
                 )
@@ -557,6 +562,7 @@ private fun StudioShell(
                     onPostCaptionChange = studioViewModel::updatePromoPostCaption,
                     onHashtagsChange = studioViewModel::updatePromoHashtagsText,
                     onRegenerateThumbnail = { studioViewModel.generatePromoThumbnailAndHashtags() },
+                    onGenerateAiPoster = studioViewModel::generatePromoAiCoverPoster,
                     onSaveThumbnail = studioViewModel::savePromoThumbnailToGallery,
                     onPrepareThumbnailForShare = studioViewModel::prepareCaptionedThumbnailFile
                 )
