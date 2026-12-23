@@ -959,12 +959,17 @@ class RecapApiClient(
             Tasks:
             1. Pick "best_timestamps_ms": an array of 4 DISTINCT, most interesting, dramatic, emotional, or curiosity-grabbing moments spread across the story (opening hook, rising conflict, twist/climax, emotional peak — each between 0 and $durationMs, spaced apart across the video so the user can choose their favorite TikTok cover frame).
             2. Write "caption": a short, punchy, scroll-stopping everyday spoken Myanmar Unicode hook headline (5 to 12 words MAX, NO hashtags, NO quotes, NO markdown) to place at the TOP-CENTER of the TikTok thumbnail.
-            3. Write "hashtags": 8 to 10 HIGHLY RELEVANT TikTok hashtags that genuinely match THIS specific story's plot, emotion, characters, and genre (MUST include "#Foryou" and "#fyp", and ONLY story-relevant Burmese & English tags — NO unrelated generic spam).
+            3. Write "post_caption": an engaging, story-aware everyday spoken Myanmar Unicode **TikTok Post Caption** (2 to 4 short natural lines, NO hashtags inside, NO quotes, NO markdown) written AFTER truly understanding this movie's plot, conflict, characters, and mood:
+               - Line 1: Scroll-stopping curiosity hook related to the story.
+               - Line 2-3: Smooth brief teaser/summary of the situation & emotion (without ruining the final twist!).
+               - Last line: Warm natural TikTok engagement CTA (ask viewers what they think / comment / save / follow).
+            4. Write "hashtags": 8 to 10 HIGHLY RELEVANT TikTok hashtags that genuinely match THIS specific story's plot, emotion, characters, and genre (MUST include "#Foryou" and "#fyp", and ONLY story-relevant Burmese & English tags — NO unrelated generic spam).
 
             Return strictly valid JSON:
             {
               "best_timestamps_ms": [3500, 12500, 26000, 41000],
               "caption": "...",
+              "post_caption": "...",
               "hashtags": ["#Foryou", "#fyp", "#MyanmarRecap", "..."]
             }
         """.trimIndent()
@@ -1007,28 +1012,35 @@ class RecapApiClient(
         val normalizedTags = com.example.media.ThumbnailGenerator.normalizeHashtags(
             if (rawTags.isNotEmpty()) rawTags else fallback.hashtags
         )
+        val postCap = sanitizeBurmeseOutput(json.optString("post_caption", ""))
+            .replace("\"", "")
+            .replace(Regex("""#\S+"""), "")
+            .trim()
+            .ifBlank { fallback.postCaption }
         return com.example.media.TikTokPackResult(
             bestTimestampMs = combinedTs.firstOrNull() ?: fallback.bestTimestampMs,
             bestTimestampsMs = combinedTs,
             caption = cap,
-            hashtags = normalizedTags
+            hashtags = normalizedTags,
+            postCaption = postCap
         )
     }
 
     private val TIKTOK_PACK_SYSTEM_PROMPT = """
         You are an expert Myanmar TikTok Movie Recap strategist.
         Read the entire story dialogue timeline deeply to understand the real plot, genre, conflict, twist, and emotional climax.
-        Choose 4 DISTINCT peak timestamps spread across the story for 9:16 TikTok cover thumbnail options, write a short natural everyday spoken Myanmar Unicode hook caption (no literary/bookish words, no quotes, no hashtags), and write ONLY hashtags directly relevant to this specific story (plus #Foryou and #fyp).
+        Choose 4 DISTINCT peak timestamps spread across the story for 9:16 TikTok cover thumbnail options, write a short natural everyday spoken Myanmar Unicode hook caption for the thumbnail (no literary/bookish words, no quotes, no hashtags), write an engaging story-aware TikTok post caption (2-4 natural spoken Burmese lines, no hashtags inside, no literary words, no spoilers of the final ending), and write ONLY hashtags directly relevant to this specific story (plus #Foryou and #fyp).
         Return valid JSON ONLY.
     """.trimIndent()
 
     // -------------------------------------------------------------------------
-    // Viral TikTok Promo Script + Cover Caption + Hashtags Generator
+    // Viral TikTok Promo Script + Cover Caption + Post Caption + Hashtags Generator
     // -------------------------------------------------------------------------
     data class PromoScriptPack(
         val script: String,
         val thumbnailCaption: String,
-        val hashtags: List<String>
+        val hashtags: List<String>,
+        val postCaption: String = ""
     )
 
     suspend fun generateViralPromoScriptWithGemini(
@@ -1078,12 +1090,14 @@ class RecapApiClient(
            - Strong TikTok CTA (1–2 sentences): Warmly invite viewers to Save, Share with friends who need this, Follow, and drop a specific comment.
            - STRICT: Use natural conversational spoken Burmese ONLY (NEVER formal literary words like သည်, ၏, ၍, ဖြစ်ပါသည်, ပြုလုပ်သည်။). NO timestamps, NO section labels, NO stage directions, NO brackets, NO emojis, NO bullet points, NO markdown. Return one smooth flowing script paragraph (or clean line breaks between natural beats).
         2. "caption": Short punchy everyday spoken Myanmar Unicode headline (4 to 10 words, NO hashtags, NO quotes) for the TOP-CENTER of the 9:16 TikTok cover thumbnail.
-        3. "hashtags": 8 to 10 TikTok hashtags genuinely relevant to this topic (MUST include "#Foryou" and "#fyp").
+        3. "post_caption": Engaging everyday spoken Myanmar Unicode TikTok Post Caption (2 to 3 natural lines summarizing the topic/story with a hook & CTA, NO hashtags inside, NO quotes).
+        4. "hashtags": 8 to 10 TikTok hashtags genuinely relevant to this topic (MUST include "#Foryou" and "#fyp").
 
         Return strictly valid JSON:
         {
           "script": "...",
           "caption": "...",
+          "post_caption": "...",
           "hashtags": ["#Foryou", "#fyp", "#MyanmarTikTok", "..."]
         }
     """.trimIndent()
@@ -1125,10 +1139,16 @@ class RecapApiClient(
         val tags = com.example.media.ThumbnailGenerator.normalizeHashtags(
             if (rawTags.isNotEmpty()) rawTags else defaultTags
         )
+        val postCap = sanitizeBurmeseOutput(json.optString("post_caption", ""))
+            .replace("\"", "")
+            .replace(Regex("""#\S+"""), "")
+            .trim()
+            .ifBlank { "$caption\nအဆုံးထိ ကြည့်ပြီး ဘယ်လိုထင်လဲ Comment မှာ ပြောခဲ့ပါဦးနော်!" }
         return PromoScriptPack(
             script = script,
             thumbnailCaption = caption,
-            hashtags = tags
+            hashtags = tags,
+            postCaption = postCap
         )
     }
 

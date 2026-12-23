@@ -84,6 +84,7 @@ data class StudioUiState(
     val exportResult: RecapExportResult? = null,
     val isSavingVideo: Boolean = false,
     val thumbnailCaption: String = "",
+    val thumbnailPostCaption: String = "",
     val thumbnailHashtagsText: String = "",
     val thumbnailTimestampMs: Long = 0L,
     val thumbnailRawFramePath: String = "",
@@ -154,6 +155,7 @@ class StudioViewModel(
                         topicPrompt = savedDraft.topicPrompt,
                         scriptText = savedDraft.scriptText,
                         thumbnailCaption = savedDraft.thumbnailCaption,
+                        postCaption = savedDraft.postCaption,
                         hashtagsText = savedDraft.hashtagsText,
                         contentTone = savedDraft.tone,
                         hookTitleEnabled = savedDraft.hookTitleEnabled,
@@ -304,6 +306,7 @@ class StudioViewModel(
                         outputClipMp4Path = job.outputVideoPath,
                         outputClipDurationMs = job.outputDurationMs,
                         thumbnailCaption = metaJson?.optString("caption", "") ?: "",
+                        postCaption = metaJson?.optString("postCaption", "") ?: "",
                         hashtagsText = metaJson?.optString("hashtags", "") ?: "",
                         thumbnailCandidatePaths = candPaths,
                         thumbnailRawFramePath = rawFrame,
@@ -1168,15 +1171,11 @@ class StudioViewModel(
                 }
                 markStep(currentStep, PipelineStepStatus.COMPLETED, syncDetail)
 
-                // 7. ဗီဒီယို Render အတွက် ပြင်ဆင်ခြင်း (Dialogue-removed BGM/SFX + Burmese AI Voiceover WAV)
+                // 7. ဗီဒီယို Render နှင့် TikTok Thumbnail / AI Caption / Hashtags အပြီးသတ် ထုတ်လုပ်ခြင်း
                 currentStep = PipelineStepType.PREPARE_RENDER
-                val step7Msg = if (timelineResult.bgmPreserved) {
-                    "Dialogue ဖျောက်ထားသော BGM/SFX နှင့် မြန်မာအသံ track ပြင်ဆင်နေသည်..."
-                } else {
-                    "မူရင်းအသံဖယ်ရှားပြီး AI Voiceover Audio Track ပြင်ဆင်နေသည်..."
-                }
+                val step7Msg = "Audio Track ပြင်ဆင်ပြီး MP4 ဗီဒီယို စတင်ပေါင်းစည်းနေသည်..."
                 markStep(currentStep, PipelineStepStatus.IN_PROGRESS, step7Msg)
-                updateProgress(0.95f, "Video Render အတွက် Audio နှင့် Timeline သိမ်းဆည်းနေသည်...")
+                updateProgress(0.86f, step7Msg)
 
                 val masterVoiceoverWav = File(outDir, "NT_Recap_Voiceover_${jobId}.wav")
                 VideoProcessor.writeMonoPcmToWav(file = masterVoiceoverWav, samples = timelineResult.pcm, sampleRate = 44100)
@@ -1194,11 +1193,141 @@ class StudioViewModel(
                 val timelineJsonFile = File(outDir, "NT_Recap_Timeline_${jobId}.json")
                 timelineJsonFile.writeText(encodedTimelineJson, Charsets.UTF_8)
 
-                val finalHeadline = if (conflictCount > 0) {
-                    "Audio နှင့် ${overlaySnap.subtitleConfig.fontFamily.label} Subtitle အဆင်သင့်ဖြစ်ပါပြီ (Timing Conflict $conflictCount ခု)"
-                } else {
-                    "Audio နှင့် ${overlaySnap.subtitleConfig.fontFamily.label} Subtitle အသင့်ဖြစ်ပါပြီ • ဗီဒီယို ထုတ်လုပ်နိုင်ပါပြီ"
+                // Verify storage & font and render FINAL MP4 inside Step 7 (ZERO wait after 7 steps finish!)
+                val safeSlug = meta.displayName.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9_-]"), "_").take(28).ifBlank { "Video" }
+                val outMp4File = File(outDir, "NT_Recap_${safeSlug}_${System.currentTimeMillis()}.mp4")
+                val minRequiredBytes = maxOf(24L * 1024L * 1024L, meta.fileSizeBytes * 2L)
+                val availableBytes = VideoProcessor.checkAvailableStorageBytes(outDir)
+                if (availableBytes < minRequiredBytes) {
+                    val freeMb = availableBytes / (1024L * 1024L)
+                    throw IllegalStateException("Storage နေရာ မလုံလောက်ပါ (${freeMb} MB သာ ကျန်ရှိပါသည်)။")
                 }
+                val fontRes = when (overlaySnap.subtitleConfig.fontFamily) {
+                    SubtitleFontFamily.ZAWGYI_ONE -> R.font.zawgyi_one
+                    SubtitleFontFamily.NOTO_SANS_MYANMAR -> R.font.noto_sans_myanmar
+                    SubtitleFontFamily.PADAUK -> R.font.padauk
+                }
+                ResourcesCompat.getFont(context, fontRes)
+                    ?: throw IllegalStateException("${overlaySnap.subtitleConfig.fontFamily.label} Font ဖိုင် မတွေ့ရှိပါ။")
+
+                val voicePcm = timelineResult.pcm
+                if (!VideoProcessor.hasVoiceoverEnergy(voicePcm)) {
+                    throw IllegalStateException("AI Voiceover Audio ထဲတွင် အသံဒေတာ မပါဝင်ပါ (Silent Audio)။")
+                }
+                val (expectedW, expectedH) = GlVideoRenderer.resolveOutputDimensions(
+                    meta,
+                    overlaySnap.aspectRatioOption,
+                    overlaySnap.qualityOption
+                )
+                val timelinePlan = DialogueTimelineCompactor.buildSnappyPlan(meta.durationMs, generatedCues)
+                val renderCues = if (timelinePlan.isCompacted) timelinePlan.remappedCues else generatedCues
+
+                com.example.service.RenderForegroundService.startOrUpdate(
+                    context = context,
+                    title = "NT Recap Render",
+                    detail = "ဗီဒီယို MP4 ပေါင်းစည်းနေသည်...",
+                    progressFraction = 0.87f,
+                    force = true
+                )
+                withTimeout(15 * 60 * 1000L) {
+                    GlVideoRenderer.renderFullLengthRecapMp4(
+                        context = context,
+                        videoMeta = meta,
+                        subtitleCues = generatedCues,
+                        timelinePcm = voicePcm,
+                        subtitleConfig = overlaySnap.subtitleConfig,
+                        blurConfig = overlaySnap.blurConfig,
+                        watermarkConfig = overlaySnap.watermarkConfig,
+                        aspectRatioOption = overlaySnap.aspectRatioOption,
+                        qualityOption = overlaySnap.qualityOption,
+                        outMp4File = outMp4File,
+                        compactedPlan = timelinePlan
+                    ) { stage, prog, msg ->
+                        val mappedProg = (0.87f + prog.coerceIn(0f, 1f) * 0.08f).coerceIn(0.87f, 0.95f)
+                        com.example.service.RenderForegroundService.startOrUpdate(
+                            context = context,
+                            title = "NT Recap Render",
+                            detail = msg,
+                            progressFraction = mappedProg
+                        )
+                        markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "${stage.label}: $msg")
+                        updateProgress(mappedProg, "${stage.label} (${(prog * 100).toInt()}%)")
+                    }
+                }
+
+                markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "Final MP4 Video နှင့် Audio Stream များ စစ်ဆေးနေသည်...")
+                updateProgress(0.96f, "Final MP4 စစ်ဆေးနေသည်...")
+                val expectedDurationMs = if (timelinePlan.isCompacted) {
+                    maxOf(800L, timelinePlan.totalOutputDurationMs)
+                } else {
+                    maxOf(800L, meta.durationMs)
+                }
+                val verified = VideoProcessor.verifyExportedMp4(
+                    file = outMp4File,
+                    expectedWidth = expectedW,
+                    expectedHeight = expectedH,
+                    expectedMinDurationMs = expectedDurationMs,
+                    expectNonSilentAudio = true
+                )
+
+                val skipNote = if (timelinePlan.isCompacted) {
+                    val skippedPart = if (timelinePlan.skippedDurationMs > 0L) {
+                        "အသံမပါသည့် ${String.format(Locale.US, "%.1f", timelinePlan.skippedDurationMs / 1000.0)}s ကျော်ချ"
+                    } else ""
+                    val speedPart = if (timelinePlan.playbackSpeedFactor > 1.01f) {
+                        "${String.format(Locale.US, "%.2fx", timelinePlan.playbackSpeedFactor)} အမြန်"
+                    } else ""
+                    val joined = listOf(skippedPart, speedPart).filter { it.isNotBlank() }.joinToString(" • ")
+                    if (joined.isNotBlank()) " • $joined" else ""
+                } else ""
+                val validationMsg = "Validation Passed • ${verified.width}×${verified.height} ${verified.codecSummary} • ${overlaySnap.subtitleConfig.fontFamily.label} Subtitle • မူရင်းအသံ 0%$skipNote"
+
+                // Generate 9:16 TikTok Thumbnail candidates + Story-Aware AI TikTok Caption + Hashtags inside Step 7!
+                markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "AI 9:16 Thumbnail၊ TikTok Caption နှင့် Hashtags ပြင်ဆင်နေသည်...")
+                updateProgress(0.97f, "AI Thumbnail၊ Caption နှင့် Hashtags ထုတ်ယူနေသည်...")
+
+                val targetThumbDurMs = verified.durationMs.coerceAtLeast(meta.durationMs).coerceAtLeast(1000L)
+                val aiPack = if (timelineResult.syncedSegments.isNotEmpty()) {
+                    runCatching {
+                        runTranslationWithFallback(creds, settings.llmEngine) { isGemini, key ->
+                            if (isGemini) {
+                                apiClient.generateTikTokPackWithGemini(timelineResult.syncedSegments, targetThumbDurMs, key)
+                            } else {
+                                apiClient.generateTikTokPackWithGroq(timelineResult.syncedSegments, targetThumbDurMs, key)
+                            }
+                        }
+                    }.getOrNull()
+                } else null
+
+                val chosenPack = aiPack ?: com.example.media.ThumbnailGenerator.selectFallbackTikTokPack(
+                    segments = timelineResult.syncedSegments,
+                    durationMs = targetThumbDurMs,
+                    fallbackTitle = meta.displayName.substringBeforeLast('.').takeIf { it.isNotBlank() }
+                        ?: "ဒီဇာတ်လမ်းလေး ကြည့်ကြည့်ပါ"
+                )
+                val thumbStamp = System.currentTimeMillis()
+                val candidateTimestamps = chosenPack.bestTimestampsMs
+                    .ifEmpty { listOf(chosenPack.bestTimestampMs) }
+                    .distinct()
+                    .take(4)
+                val candidatePaths = mutableListOf<String>()
+                candidateTimestamps.forEachIndexed { idx, tsMs ->
+                    val rawBgFile = File(outDir, "NT_Recap_ThumbBg_${jobId}_${thumbStamp}_$idx.jpg")
+                    runCatching {
+                        com.example.media.ThumbnailGenerator.extractBestRawFrame(
+                            context = context,
+                            preferredMp4Path = outMp4File.absolutePath,
+                            fallbackVideoUri = meta.uri,
+                            timestampMs = tsMs,
+                            outFile = rawBgFile
+                        )
+                        if (rawBgFile.exists() && rawBgFile.length() > 0L) {
+                            candidatePaths.add(rawBgFile.absolutePath)
+                        }
+                    }
+                }
+                val primaryThumbPath = candidatePaths.firstOrNull().orEmpty()
+                val finalHeadline = "MP4၊ Thumbnail၊ AI Caption နှင့် Hashtags အားလုံး ပြီးစီးပါပြီ$skipNote"
 
                 jobEntity = jobEntity.copy(
                     currentStageOrdinal = currentStep.ordinal,
@@ -1212,22 +1341,33 @@ class StudioViewModel(
                     preparedAudioPath = masterVoiceoverWav.absolutePath,
                     timelineJsonPath = timelineJsonFile.absolutePath,
                     timingConflictCount = conflictCount,
-                    outputVideoPath = null,
-                    outputWidth = meta.effectiveWidth,
-                    outputHeight = meta.effectiveHeight,
-                    outputFileSizeBytes = masterVoiceoverWav.length(),
-                    outputDurationMs = measuredMasterMs.coerceAtLeast(meta.durationMs),
-                    isValidated = false,
-                    validationSummary = "",
+                    outputVideoPath = outMp4File.absolutePath,
+                    outputWidth = verified.width,
+                    outputHeight = verified.height,
+                    outputFileSizeBytes = verified.fileSizeBytes,
+                    outputDurationMs = verified.durationMs,
+                    aspectRatioName = overlaySnap.aspectRatioOption.name,
+                    qualityName = overlaySnap.qualityOption.name,
+                    isValidated = true,
+                    validationSummary = validationMsg,
                     voiceoverSummary = "မြန်မာအသံ (${settings.naraVoicePreset.displayName})"
                 )
                 lastPersistedJob = jobEntity
                 jobRepo.saveJob(jobEntity)
 
+                runCatching {
+                    if (workDir.exists()) workDir.deleteRecursively()
+                }
+                com.example.service.RenderForegroundService.stop(
+                    context = context,
+                    completionTitle = "NT Recap ပြီးပါပြီ!",
+                    completionDetail = "MP4 • Thumbnail • AI Caption • Hashtags အဆင်သင့်"
+                )
+
                 markStep(
                     currentStep,
                     PipelineStepStatus.COMPLETED,
-                    "AI Voiceover WAV (${formatFileSize(masterVoiceoverWav.length())}) • ${generatedCues.size} Subtitles (${overlaySnap.subtitleConfig.fontFamily.label})"
+                    "ပြီးစီးပါပြီ • ${verified.width}×${verified.height} MP4 • Thumbnail ${candidatePaths.size} ပုံ • AI Caption & Hashtags"
                 )
                 updateProgress(1.0f, finalHeadline)
 
@@ -1237,33 +1377,44 @@ class StudioViewModel(
                         hasRecoverableJob = true,
                         canRenderFinalMp4 = true,
                         isRenderingVideo = false,
-                        renderProgress = 0f,
-                        renderStage = RenderStage.IDLE,
+                        renderProgress = 1.0f,
+                        renderStage = RenderStage.COMPLETED,
+                        renderHeadline = RenderStage.COMPLETED.label,
                         renderError = null,
                         overallProgress = 1.0f,
+                        statusHeadline = finalHeadline,
+                        thumbnailCaption = chosenPack.caption,
+                        thumbnailPostCaption = chosenPack.postCaption,
+                        thumbnailHashtagsText = chosenPack.hashtags.joinToString(" "),
+                        thumbnailTimestampMs = candidateTimestamps.firstOrNull() ?: chosenPack.bestTimestampMs,
+                        thumbnailRawFramePath = primaryThumbPath,
+                        thumbnailCandidatePaths = candidatePaths,
+                        isGeneratingThumbnail = false,
+                        savedThumbnailUri = null,
                         exportResult = RecapExportResult(
                             jobId = jobId,
-                            outputVideoPath = "",
+                            outputVideoPath = outMp4File.absolutePath,
                             preparedAudioPath = masterVoiceoverWav.absolutePath,
                             timelineJsonPath = timelineJsonFile.absolutePath,
-                            durationMs = measuredMasterMs.coerceAtLeast(meta.durationMs),
-                            fileSizeBytes = masterVoiceoverWav.length(),
-                            videoWidth = meta.effectiveWidth,
-                            videoHeight = meta.effectiveHeight,
-                            codecSummary = "44.1kHz AI Voiceover WAV (Original Audio 100% Removed)",
+                            durationMs = verified.durationMs,
+                            fileSizeBytes = verified.fileSizeBytes,
+                            videoWidth = verified.width,
+                            videoHeight = verified.height,
+                            codecSummary = verified.codecSummary,
                             aspectRatioOption = overlaySnap.aspectRatioOption,
                             qualityOption = overlaySnap.qualityOption,
                             segments = timelineResult.syncedSegments,
-                            subtitleCues = generatedCues,
+                            subtitleCues = renderCues,
                             subtitleFontUsed = overlaySnap.subtitleConfig.fontFamily.label,
                             timingConflictCount = conflictCount,
-                            isValidated = false,
-                            voiceoverProviderSummary = "Nara Mini v1 ($NARA_MINI_MODEL_ID)"
-                        )
+                            isValidated = true,
+                            validationSummary = validationMsg,
+                            voiceoverProviderSummary = jobEntity.voiceoverSummary,
+                            savedVideoUri = null
+                        ),
+                        userNotice = "MP4 ဗီဒီယို၊ Thumbnail၊ AI Caption နှင့် Hashtags အားလုံး အဆင်သင့်ဖြစ်ပါပြီ!"
                     )
                 }
-                // Auto-start final MP4 rendering immediately without requiring an extra tap!
-                renderFinalRecapVideo()
             } catch (ce: CancellationException) {
                 jobEntity = jobEntity.copy(
                     isRunning = false,
@@ -1689,6 +1840,10 @@ class StudioViewModel(
         _uiState.update { it.copy(thumbnailCaption = newCaption, savedThumbnailUri = null) }
     }
 
+    fun updateThumbnailPostCaption(newText: String) {
+        _uiState.update { it.copy(thumbnailPostCaption = newText) }
+    }
+
     fun updateThumbnailHashtagsText(newText: String) {
         _uiState.update { it.copy(thumbnailHashtagsText = newText) }
     }
@@ -1772,6 +1927,7 @@ class StudioViewModel(
                 _uiState.update {
                     it.copy(
                         thumbnailCaption = chosen.caption,
+                        thumbnailPostCaption = chosen.postCaption,
                         thumbnailHashtagsText = chosen.hashtags.joinToString(" "),
                         thumbnailTimestampMs = candidateTimestamps.firstOrNull() ?: chosen.bestTimestampMs,
                         thumbnailRawFramePath = primaryPath,
@@ -1789,6 +1945,7 @@ class StudioViewModel(
                 _uiState.update {
                     it.copy(
                         thumbnailCaption = it.thumbnailCaption.ifBlank { fallback.caption },
+                        thumbnailPostCaption = it.thumbnailPostCaption.ifBlank { fallback.postCaption },
                         thumbnailHashtagsText = it.thumbnailHashtagsText.ifBlank { fallback.hashtags.joinToString(" ") },
                         isGeneratingThumbnail = false,
                         userNotice = "Thumbnail ထုတ်ယူရာတွင် အမှားဖြစ်ပွားပါသည် - ${e.message}"
@@ -1857,6 +2014,7 @@ class StudioViewModel(
                         topicPrompt = p.topicPrompt,
                         scriptText = p.scriptText,
                         thumbnailCaption = p.thumbnailCaption,
+                        postCaption = p.postCaption,
                         hashtagsText = p.hashtagsText,
                         tone = p.contentTone,
                         hookTitleEnabled = p.hookTitleEnabled,
@@ -2106,6 +2264,7 @@ class StudioViewModel(
                             isGeneratingScript = false,
                             scriptText = pack.script,
                             thumbnailCaption = pack.thumbnailCaption,
+                            postCaption = pack.postCaption,
                             hashtagsText = pack.hashtags.joinToString(" "),
                             voiceWavPath = null,
                             voiceDurationMs = 0L,
@@ -2141,6 +2300,7 @@ class StudioViewModel(
                     topicPrompt = "Paid App မဝယ်နိုင်သူများအတွက် NT Recap ကို Free သုံးနိုင်ကြောင်း ကြော်ညာ",
                     scriptText = sample,
                     thumbnailCaption = "Paid App မလိုဘဲ Free သုံးလို့ရပြီ!",
+                    postCaption = "Paid App တွေ မဝယ်နိုင်လို့ Movie Recap မလုပ်ဖြစ်သေးရင် NT Recap ကို Free စမ်းသုံးကြည့်ပါ! အသံထွက်ရော စာတန်းရော အလိုအလျောက် ထုတ်ပေးတယ်။ ကြိုက်ရင် Comment မှာ Free လို့ ရေးခဲ့နော်!",
                     hashtagsText = "#Foryou #fyp #NTRecap #FreeAppMyanmar #MovieRecapMyanmar #MyanmarTikTok #ContentCreatorMyanmar",
                     voiceWavPath = null,
                     voiceDurationMs = 0L
@@ -2816,6 +2976,7 @@ class StudioViewModel(
                 val mp4FileObj = File(finalMp4Path)
                 val metaJson = org.json.JSONObject().apply {
                     put("caption", latestPromo.thumbnailCaption)
+                    put("postCaption", latestPromo.postCaption)
                     put("hashtags", latestPromo.hashtagsText)
                     put("rawFrame", latestPromo.thumbnailRawFramePath)
                     put("candidates", org.json.JSONArray(latestPromo.thumbnailCandidatePaths))
@@ -2904,10 +3065,11 @@ class StudioViewModel(
         val safeDur = durationMs.coerceAtLeast(2_000L)
         val topicHint = currentPromo.topicPrompt.ifBlank { currentPromo.scriptText }.trim()
 
-        // Fill caption & hashtags automatically via AI if missing
+        // Fill caption, post caption & hashtags automatically via AI if missing
         var caption = currentPromo.thumbnailCaption.trim()
+        var postCaption = currentPromo.postCaption.trim()
         var hashtagsText = currentPromo.hashtagsText.trim()
-        if ((caption.isBlank() || hashtagsText.isBlank()) && topicHint.isNotBlank()) {
+        if ((caption.isBlank() || postCaption.isBlank() || hashtagsText.isBlank()) && topicHint.isNotBlank()) {
             val settings = apiSettings.value
             val creds = settingsRepo.resolveBackendCredentials(settings)
             val aiPack = runCatching {
@@ -2919,6 +3081,10 @@ class StudioViewModel(
             }.getOrNull()
             if (caption.isBlank()) {
                 caption = aiPack?.thumbnailCaption ?: topicHint.take(28).ifBlank { "ဒီ App ကို Free သုံးလို့ရပြီ!" }
+            }
+            if (postCaption.isBlank()) {
+                postCaption = aiPack?.postCaption?.takeIf { it.isNotBlank() }
+                    ?: "$caption\nအဆုံးထိ ကြည့်ပြီး ဘယ်လိုထင်လဲ Comment မှာ ပြောခဲ့ပါဦးနော်!"
             }
             if (hashtagsText.isBlank()) {
                 val tags = aiPack?.hashtags ?: com.example.media.ThumbnailGenerator.normalizeHashtags(
@@ -2952,6 +3118,7 @@ class StudioViewModel(
                 promoClipState = it.promoClipState.copy(
                     isGeneratingThumbnail = false,
                     thumbnailCaption = caption,
+                    postCaption = postCaption,
                     hashtagsText = hashtagsText,
                     thumbnailCandidatePaths = candidates,
                     thumbnailRawFramePath = candidates.firstOrNull().orEmpty()
@@ -2976,6 +3143,11 @@ class StudioViewModel(
         _uiState.update {
             it.copy(promoClipState = it.promoClipState.copy(thumbnailCaption = text, savedThumbnailUri = null))
         }
+        scheduleScriptDraftSave()
+    }
+
+    fun updatePromoPostCaption(text: String) {
+        _uiState.update { it.copy(promoClipState = it.promoClipState.copy(postCaption = text)) }
         scheduleScriptDraftSave()
     }
 

@@ -2,38 +2,44 @@ package com.example.ui.screens
 
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.model.APP_BRAND_NAME
 import com.example.model.ApiSettings
 import com.example.model.AppStrings
 import com.example.model.ClipTransitionEffect
@@ -42,12 +48,16 @@ import com.example.model.PromoClipState
 import com.example.model.PromoSourceMode
 import com.example.model.RecordingSyncMode
 import com.example.model.VideoAspectRatioOption
+import com.example.ui.components.CinemaGlowDivider
+import com.example.ui.components.CinemaIconButton
+import com.example.ui.components.CinemaSectionCard
 import com.example.ui.theme.DarkBlueSurface
 import com.example.ui.theme.DeepNavy
+import com.example.ui.theme.DeepNavyElevated
 import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.OutlineCyanGlow
-import com.example.ui.theme.OutlineCyanSubtle
 import com.example.ui.theme.SoftBlueText
+import com.example.ui.theme.TextWhite
 
 @Composable
 fun ScriptScreen(
@@ -93,24 +103,35 @@ fun ScriptScreen(
         containerColor = DeepNavy,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            Surface(
-                color = DarkBlueSurface,
-                shadowElevation = 2.dp,
-                border = BorderStroke(0.5.dp, OutlineCyanSubtle)
-            ) {
+            Column(modifier = Modifier.background(DeepNavyElevated)) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
-                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black,
+                        border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.55f)),
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.nt_recap_brand_logo),
+                            contentDescription = APP_BRAND_NAME,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                        )
+                    }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = strings.navScript,
                             style = MaterialTheme.typography.titleLarge,
-                            color = NeonCyan,
+                            color = TextWhite,
                             fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -125,25 +146,21 @@ fun ScriptScreen(
                         )
                     }
 
-                    IconButton(
+                    CinemaIconButton(
+                        icon = Icons.Rounded.Settings,
+                        contentDescription = "Settings ဖွင့်ရန်",
                         onClick = onOpenSettings,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("script_open_settings_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Settings,
-                            contentDescription = "Settings ဖွင့်ရန်",
-                            tint = NeonCyan
-                        )
-                    }
+                        testTag = "script_open_settings_button"
+                    )
                 }
+                CinemaGlowDivider()
             }
         }
     ) { innerPadding ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .background(Brush.verticalGradient(listOf(DeepNavy, DarkBlueSurface.copy(alpha = 0.45f), DeepNavy)))
                 .padding(innerPadding),
             contentAlignment = Alignment.TopCenter
         ) {
@@ -155,12 +172,11 @@ fun ScriptScreen(
                     .padding(horizontal = 12.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, OutlineCyanGlow),
-                    modifier = Modifier.fillMaxWidth()
+                CinemaSectionCard(
+                    borderColor = OutlineCyanGlow,
+                    containerColor = DarkBlueSurface,
+                    contentPadding = PaddingValues(4.dp),
+                    verticalSpacing = 0.dp
                 ) {
                     PromoClipPanel(
                         state = state,

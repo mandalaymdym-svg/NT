@@ -29,17 +29,14 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MovieCreation
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import com.example.ui.components.CinemaChip
+import com.example.ui.components.CinemaPrimaryButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -113,7 +110,7 @@ fun AuthScreen(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
-                    .alpha(0.58f)
+                    .alpha(0.14f)
             )
             Box(
                 modifier = Modifier
@@ -121,8 +118,8 @@ fun AuthScreen(
                     .background(
                         Brush.verticalGradient(
                             colorStops = arrayOf(
-                                0.0f to DeepNavy.copy(alpha = 0.35f),
-                                0.55f to DeepNavy.copy(alpha = 0.72f),
+                                0.0f to Color(0xFFEFF6FF).copy(alpha = 0.65f),
+                                0.55f to DeepNavy.copy(alpha = 0.85f),
                                 1.0f to DeepNavy
                             )
                         )
@@ -183,29 +180,11 @@ fun AuthScreen(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         AppLanguage.entries.forEach { lang ->
-                            FilterChip(
+                            CinemaChip(
+                                label = lang.label,
                                 selected = language == lang,
                                 onClick = { language = lang },
-                                label = {
-                                    Text(
-                                        text = lang.label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = if (language == lang) FontWeight.Bold else FontWeight.Medium
-                                    )
-                                },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    containerColor = DarkBlueCard.copy(alpha = 0.78f),
-                                    labelColor = SoftBlueText,
-                                    selectedContainerColor = ElectricBlue,
-                                    selectedLabelColor = Color.White
-                                ),
-                                border = FilterChipDefaults.filterChipBorder(
-                                    enabled = true,
-                                    selected = language == lang,
-                                    borderColor = OutlineCyanGlow,
-                                    selectedBorderColor = NeonCyan.copy(alpha = 0.6f)
-                                ),
-                                modifier = Modifier.testTag("auth_lang_${lang.code}")
+                                testTag = "auth_lang_${lang.code}"
                             )
                         }
                     }
@@ -233,8 +212,8 @@ fun AuthScreen(
                     Surface(
                         shape = CircleShape,
                         color = Color.Black,
-                        border = BorderStroke(1.5.dp, NeonCyan.copy(alpha = 0.72f)),
-                        shadowElevation = 10.dp,
+                        border = BorderStroke(2.dp, ElectricBlue.copy(alpha = 0.85f)),
+                        shadowElevation = 6.dp,
                         modifier = Modifier.fillMaxSize()
                     ) {
                         Image(
@@ -371,7 +350,15 @@ fun AuthScreen(
                             }
                         }
 
-                        Button(
+                        CinemaPrimaryButton(
+                            text = when {
+                                isLoading -> if (isEn) "Signing in..." else "ဝင်ရောက်နေသည်..."
+                                isEn -> "Continue with Google (Gmail)"
+                                else -> "Google (Gmail) ဖြင့် ဆက်လုပ်မည်"
+                            },
+                            icon = Icons.Rounded.AccountCircle,
+                            loading = isLoading,
+                            height = 54.dp,
                             onClick = {
                                 errorMessage = null
                                 isLoading = true
@@ -392,49 +379,9 @@ fun AuthScreen(
                                     }
                                 )
                             },
-                            enabled = !isLoading,
-                            shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = ElectricBlue,
-                                contentColor = Color.White,
-                                disabledContainerColor = ElectricBlue.copy(alpha = 0.55f),
-                                disabledContentColor = Color.White
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(54.dp)
-                                .testTag("google_sign_in_button")
-                        ) {
-                            if (isLoading) {
-                                CircularProgressIndicator(
-                                    color = Color.White,
-                                    strokeWidth = 2.2.dp,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Text(
-                                    text = if (isEn) "Signing in..." else "ဝင်ရောက်နေသည်...",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.AccountCircle,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = if (isEn) {
-                                        "Continue with Google (Gmail)"
-                                    } else {
-                                        "Google (Gmail) ဖြင့် ဆက်လုပ်မည်"
-                                    },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "google_sign_in_button"
+                        )
 
                         Surface(
                             color = DarkBlueSurface.copy(alpha = 0.8f),

@@ -45,27 +45,17 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Title
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,16 +63,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -95,13 +79,21 @@ import com.example.model.PromoClipState
 import com.example.model.PromoSourceMode
 import com.example.model.RecordingSyncMode
 import com.example.model.VideoAspectRatioOption
+import com.example.ui.components.CinemaChip
+import com.example.ui.components.CinemaCyanButton
+import com.example.ui.components.CinemaGlowDivider
+import com.example.ui.components.CinemaIconButton
+import com.example.ui.components.CinemaIconWell
+import com.example.ui.components.CinemaPrimaryButton
+import com.example.ui.components.CinemaSecondaryButton
+import com.example.ui.components.cinemaSwitchColors
+import com.example.ui.components.cinemaTextFieldColors
 import com.example.ui.theme.DarkBlueCard
-import com.example.ui.theme.ElectricBlue
-import com.example.ui.theme.ElectricBlueContainer
+import com.example.ui.theme.DarkBlueHighest
 import com.example.ui.theme.EmeraldSuccess
+import com.example.ui.theme.ErrorCrimson
 import com.example.ui.theme.MutedBlueText
 import com.example.ui.theme.NeonCyan
-import com.example.ui.theme.NeonCyanContainer
 import com.example.ui.theme.OutlineCyanGlow
 import com.example.ui.theme.OutlineCyanSubtle
 import com.example.ui.theme.SoftBlueText
@@ -195,9 +187,9 @@ fun PromoClipPanel(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Icon(Icons.Rounded.MovieCreation, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
+            CinemaIconWell(icon = Icons.Rounded.MovieCreation, tint = NeonCyan, size = 32.dp, iconSize = 17.dp)
             Text(
                 text = "1. Source",
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
@@ -205,23 +197,11 @@ fun PromoClipPanel(
             )
             Spacer(Modifier.weight(1f))
             PromoSourceMode.entries.forEach { mode ->
-                FilterChip(
+                CinemaChip(
+                    label = if (mode == PromoSourceMode.RECORDING_VIDEO) "Recording" else "Photos (${state.screenshotPaths.size})",
                     selected = state.sourceMode == mode,
                     onClick = { onSelectSourceMode(mode) },
-                    label = {
-                        Text(
-                            text = if (mode == PromoSourceMode.RECORDING_VIDEO) "Recording" else "Photos (${state.screenshotPaths.size})",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            maxLines = 1
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = ElectricBlueContainer,
-                        selectedLabelColor = NeonCyan
-                    ),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("promo_mode_${mode.name.lowercase()}")
+                    testTag = "promo_mode_${mode.name.lowercase()}"
                 )
             }
         }
@@ -229,38 +209,32 @@ fun PromoClipPanel(
         if (state.sourceMode == PromoSourceMode.RECORDING_VIDEO) {
             val recMeta = state.recordingVideoMeta
             if (recMeta == null) {
-                OutlinedButton(
+                CinemaSecondaryButton(
+                    text = "Screen Recording Video Upload",
+                    icon = Icons.Rounded.VideoLibrary,
                     onClick = {
                         recordingPicker.launch(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
                         )
                     },
-                    border = BorderStroke(1.dp, NeonCyan),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("promo_pick_recording_btn")
-                ) {
-                    Icon(Icons.Rounded.VideoLibrary, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Screen Recording Video Upload", style = MaterialTheme.typography.labelMedium, color = NeonCyan)
-                }
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "promo_pick_recording_btn"
+                )
             } else {
                 Surface(
                     color = DarkBlueCard,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.dp, OutlineCyanGlow),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Rounded.VideoLibrary, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(20.dp))
+                        CinemaIconWell(icon = Icons.Rounded.VideoLibrary, tint = NeonCyan, size = 34.dp, iconSize = 18.dp)
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = recMeta.displayName,
@@ -275,22 +249,25 @@ fun PromoClipPanel(
                                 color = SoftBlueText
                             )
                         }
-                        IconButton(
+                        CinemaIconButton(
+                            icon = Icons.Rounded.VideoLibrary,
+                            contentDescription = "Change Video",
                             onClick = {
                                 recordingPicker.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
                                 )
                             },
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(Icons.Rounded.VideoLibrary, contentDescription = "Change Video", tint = NeonCyan, modifier = Modifier.size(18.dp))
-                        }
-                        IconButton(
+                            size = 38.dp
+                        )
+                        CinemaIconButton(
+                            icon = Icons.Rounded.Close,
+                            contentDescription = "Remove Video",
                             onClick = onClearRecording,
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Remove Video", tint = SoftBlueText, modifier = Modifier.size(18.dp))
-                        }
+                            tint = ErrorCrimson,
+                            containerColor = ErrorCrimson.copy(alpha = 0.12f),
+                            borderColor = ErrorCrimson.copy(alpha = 0.45f),
+                            size = 38.dp
+                        )
                     }
                 }
             }
@@ -301,25 +278,13 @@ fun PromoClipPanel(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 RecordingSyncMode.entries.forEach { sync ->
-                    FilterChip(
+                    CinemaChip(
+                        label = sync.label,
                         selected = state.recordingSyncMode == sync,
                         onClick = { onSelectSyncMode(sync) },
-                        label = {
-                            Text(
-                                text = sync.label,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = NeonCyanContainer,
-                            selectedLabelColor = NeonCyan
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("promo_sync_${sync.name.lowercase()}")
+                        fillWidth = true,
+                        modifier = Modifier.weight(1f),
+                        testTag = "promo_sync_${sync.name.lowercase()}"
                     )
                 }
             }
@@ -342,24 +307,17 @@ fun PromoClipPanel(
                 )
             }
         } else {
-            OutlinedButton(
+            CinemaSecondaryButton(
+                text = "Screenshot ပုံများ ရွေးမည် (${state.screenshotPaths.size})",
+                icon = Icons.Rounded.AddPhotoAlternate,
                 onClick = {
                     screenshotPicker.launch(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                     )
                 },
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                border = BorderStroke(1.dp, NeonCyan),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("promo_pick_screenshots_btn")
-            ) {
-                Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Screenshot ပုံများ ရွေးမည် (${state.screenshotPaths.size})", style = MaterialTheme.typography.labelMedium, color = NeonCyan)
-            }
+                modifier = Modifier.fillMaxWidth(),
+                testTag = "promo_pick_screenshots_btn"
+            )
 
             if (state.screenshotPaths.isNotEmpty()) {
                 Row(
@@ -425,20 +383,20 @@ fun PromoClipPanel(
                                     horizontalArrangement = Arrangement.Center,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    IconButton(
+                                    CinemaIconButton(
+                                        icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                        contentDescription = "Move Left",
                                         onClick = { onMoveScreenshot(idx, idx - 1) },
                                         enabled = idx > 0,
-                                        modifier = Modifier.size(48.dp)
-                                    ) {
-                                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "Move Left", modifier = Modifier.size(18.dp))
-                                    }
-                                    IconButton(
+                                        size = 34.dp
+                                    )
+                                    CinemaIconButton(
+                                        icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = "Move Right",
                                         onClick = { onMoveScreenshot(idx, idx + 1) },
                                         enabled = idx < state.screenshotPaths.lastIndex,
-                                        modifier = Modifier.size(48.dp)
-                                    ) {
-                                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "Move Right", modifier = Modifier.size(18.dp))
-                                    }
+                                        size = 34.dp
+                                    )
                                 }
                             }
                         }
@@ -449,35 +407,24 @@ fun PromoClipPanel(
             // Transition Effect selector chips (4 effects)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 ClipTransitionEffect.entries.forEach { effect ->
-                    FilterChip(
+                    CinemaChip(
+                        label = effect.shortLabel,
                         selected = state.transitionEffect == effect,
                         onClick = { onSelectTransition(effect) },
-                        label = {
-                            Text(
-                                text = effect.shortLabel,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                maxLines = 1
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = ElectricBlueContainer,
-                            selectedLabelColor = NeonCyan
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("promo_effect_${effect.name.lowercase()}")
+                        fillWidth = true,
+                        modifier = Modifier.weight(1f),
+                        testTag = "promo_effect_${effect.name.lowercase()}"
                     )
                 }
             }
         }
 
-        HorizontalDivider(color = OutlineCyanSubtle)
+        CinemaGlowDivider(modifier = Modifier.padding(vertical = 2.dp))
 
-        // --- Section 2: Script -> Burmese Voiceover (Nara Mini v1) ---
+        // --- Section 2: Script -> Burmese Voiceover ---
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -485,10 +432,10 @@ fun PromoClipPanel(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
+                CinemaIconWell(icon = Icons.Rounded.GraphicEq, tint = NeonCyan, size = 32.dp, iconSize = 17.dp)
                 Text(
                     text = "2. Script → မြန်မာအသံ (${activeVoicePreset.displayName})",
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
@@ -497,18 +444,13 @@ fun PromoClipPanel(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            OutlinedButton(
+            CinemaSecondaryButton(
+                text = "Sample",
+                icon = Icons.Rounded.AutoAwesome,
                 onClick = onFillFreeScript,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                border = BorderStroke(1.dp, OutlineCyanGlow),
-                modifier = Modifier
-                    .height(48.dp)
-                    .testTag("promo_fill_script_btn")
-            ) {
-                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Sample Script", style = MaterialTheme.typography.labelSmall, color = NeonCyan)
-            }
+                horizontalPadding = 10.dp,
+                testTag = "promo_fill_script_btn"
+            )
         }
 
         // AI Viral TikTok Script Generator (Topic -> Script + Caption + Hashtags)
@@ -528,13 +470,8 @@ fun PromoClipPanel(
             minLines = 2,
             maxLines = 3,
             textStyle = MaterialTheme.typography.bodySmall.copy(color = TextWhite),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = NeonCyan,
-                unfocusedBorderColor = OutlineCyanGlow,
-                focusedContainerColor = DarkBlueCard,
-                unfocusedContainerColor = DarkBlueCard
-            ),
-            shape = RoundedCornerShape(10.dp),
+            colors = cinemaTextFieldColors(),
+            shape = RoundedCornerShape(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("promo_topic_input")
@@ -554,52 +491,28 @@ fun PromoClipPanel(
                 color = SoftBlueText
             )
             ContentTone.entries.forEach { tone ->
-                FilterChip(
+                CinemaChip(
+                    label = tone.shortLabel,
                     selected = state.contentTone == tone,
                     onClick = { onSelectTone(tone) },
-                    label = {
-                        Text(
-                            text = tone.shortLabel,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            maxLines = 1
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = NeonCyanContainer,
-                        selectedLabelColor = NeonCyan
-                    ),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("promo_tone_${tone.name.lowercase()}")
+                    testTag = "promo_tone_${tone.name.lowercase()}"
                 )
             }
         }
 
-        Button(
+        CinemaSecondaryButton(
+            text = if (state.isGeneratingScript) "AI Script ရေးနေသည်..." else "AI Script ရေးမည် (၁–၂ မိနစ်စာ)",
+            icon = Icons.Rounded.AutoAwesome,
             onClick = {
                 stopPreview()
                 onGenerateScript()
             },
-            enabled = !state.isGeneratingScript && state.topicPrompt.isNotBlank(),
-            colors = ButtonDefaults.buttonColors(containerColor = NeonCyanContainer, contentColor = NeonCyan),
-            border = BorderStroke(1.dp, NeonCyan),
-            shape = RoundedCornerShape(10.dp),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .testTag("promo_generate_script_btn")
-        ) {
-            if (state.isGeneratingScript) {
-                CircularProgressIndicator(modifier = Modifier.size(16.dp), color = NeonCyan, strokeWidth = 2.dp)
-                Spacer(Modifier.width(8.dp))
-                Text("AI Script ရေးနေသည်...", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
-            } else {
-                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("AI Script ရေးမည် (၁–၂ မိနစ်စာ)", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
-            }
-        }
+            enabled = state.topicPrompt.isNotBlank(),
+            loading = state.isGeneratingScript,
+            accentColor = NeonCyan,
+            modifier = Modifier.fillMaxWidth(),
+            testTag = "promo_generate_script_btn"
+        )
 
         if (state.scriptStatusText.isNotBlank()) {
             Text(
@@ -624,13 +537,8 @@ fun PromoClipPanel(
             minLines = 5,
             maxLines = 10,
             textStyle = MaterialTheme.typography.bodySmall.copy(color = TextWhite),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = NeonCyan,
-                unfocusedBorderColor = OutlineCyanGlow,
-                focusedContainerColor = DarkBlueCard,
-                unfocusedContainerColor = DarkBlueCard
-            ),
-            shape = RoundedCornerShape(10.dp),
+            colors = cinemaTextFieldColors(),
+            shape = RoundedCornerShape(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("promo_script_input")
@@ -638,36 +546,27 @@ fun PromoClipPanel(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Button(
+            CinemaPrimaryButton(
+                text = if (state.isGeneratingVoice) "အသံထုတ်နေ..." else "အသံထုတ်မည် (.wav)",
+                icon = Icons.Rounded.GraphicEq,
                 onClick = {
                     stopPreview()
                     onGenerateVoice()
                 },
-                enabled = !state.isGeneratingVoice && state.scriptText.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue, contentColor = Color.White),
-                shape = RoundedCornerShape(10.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp)
-                    .testTag("promo_generate_voice_btn")
-            ) {
-                if (state.isGeneratingVoice) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
-                    Spacer(Modifier.width(6.dp))
-                    Text("အသံထုတ်နေ...", style = MaterialTheme.typography.labelMedium)
-                } else {
-                    Icon(Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("အသံထုတ်မည် (.wav)", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                }
-            }
+                enabled = state.scriptText.isNotBlank(),
+                loading = state.isGeneratingVoice,
+                height = 48.dp,
+                modifier = Modifier.weight(1f),
+                testTag = "promo_generate_voice_btn"
+            )
 
             if (!state.voiceWavPath.isNullOrBlank() && File(state.voiceWavPath).exists()) {
-                IconButton(
+                CinemaIconButton(
+                    icon = if (isPlayingVoice) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                    contentDescription = if (isPlayingVoice) "Stop Voice Preview" else "Play Voice Preview",
                     onClick = {
                         if (isPlayingVoice) {
                             stopPreview()
@@ -686,29 +585,23 @@ fun PromoClipPanel(
                             }.onFailure { stopPreview() }
                         }
                     },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(NeonCyanContainer)
-                        .testTag("promo_play_voice_btn")
-                ) {
-                    Icon(
-                        imageVector = if (isPlayingVoice) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                        contentDescription = if (isPlayingVoice) "Stop Voice Preview" else "Play Voice Preview",
-                        tint = NeonCyan
-                    )
-                }
+                    tint = NeonCyan,
+                    containerColor = NeonCyan.copy(alpha = 0.14f),
+                    borderColor = NeonCyan.copy(alpha = 0.55f),
+                    size = 44.dp,
+                    testTag = "promo_play_voice_btn"
+                )
 
-                IconButton(
+                CinemaIconButton(
+                    icon = Icons.Rounded.Download,
+                    contentDescription = "Save Voice WAV",
                     onClick = onSaveVoiceWav,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(ElectricBlueContainer)
-                        .testTag("promo_save_wav_btn")
-                ) {
-                    Icon(Icons.Rounded.Download, contentDescription = "Save Voice WAV", tint = ElectricBlue)
-                }
+                    tint = EmeraldSuccess,
+                    containerColor = EmeraldSuccess.copy(alpha = 0.14f),
+                    borderColor = EmeraldSuccess.copy(alpha = 0.55f),
+                    size = 44.dp,
+                    testTag = "promo_save_wav_btn"
+                )
             }
         }
 
@@ -733,15 +626,10 @@ fun PromoClipPanel(
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             listOf(VideoAspectRatioOption.RATIO_9_16 to "9:16", VideoAspectRatioOption.RATIO_16_9 to "16:9").forEach { (opt, lbl) ->
-                FilterChip(
+                CinemaChip(
+                    label = lbl,
                     selected = state.aspectRatioOption == opt,
-                    onClick = { onSelectAspectRatio(opt) },
-                    label = { Text(lbl, style = MaterialTheme.typography.labelSmall) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = NeonCyanContainer,
-                        selectedLabelColor = NeonCyan
-                    ),
-                    modifier = Modifier.height(48.dp)
+                    onClick = { onSelectAspectRatio(opt) }
                 )
             }
             Spacer(Modifier.weight(1f))
@@ -749,7 +637,7 @@ fun PromoClipPanel(
             Switch(
                 checked = state.burnScriptCaptions,
                 onCheckedChange = onToggleCaptions,
-                colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = ElectricBlue),
+                colors = cinemaSwitchColors(),
                 modifier = Modifier.testTag("promo_captions_switch")
             )
         }
@@ -757,7 +645,7 @@ fun PromoClipPanel(
         // Custom Background Music (MP3/Audio) with Auto-Ducking under Burmese voice
         Surface(
             color = DarkBlueCard,
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(14.dp),
             border = BorderStroke(1.dp, if (!state.customBgmPath.isNullOrBlank()) NeonCyan.copy(alpha = 0.7f) else OutlineCyanSubtle),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -770,9 +658,9 @@ fun PromoClipPanel(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
+                    CinemaIconWell(icon = Icons.Rounded.MusicNote, tint = NeonCyan, size = 32.dp, iconSize = 16.dp)
                     Text(
                         text = if (state.customBgmName.isNotBlank()) state.customBgmName else "Background Music (MP3) မထည့်ရသေးပါ",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -781,29 +669,23 @@ fun PromoClipPanel(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    OutlinedButton(
+                    CinemaSecondaryButton(
+                        text = if (state.customBgmPath.isNullOrBlank()) "MP3 ရွေး" else "ပြောင်း",
                         onClick = { bgmPicker.launch(arrayOf("audio/*")) },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        border = BorderStroke(1.dp, OutlineCyanGlow),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("promo_pick_bgm_btn")
-                    ) {
-                        Text(
-                            text = if (state.customBgmPath.isNullOrBlank()) "MP3 ရွေး" else "ပြောင်း",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = NeonCyan
-                        )
-                    }
+                        horizontalPadding = 10.dp,
+                        testTag = "promo_pick_bgm_btn"
+                    )
                     if (!state.customBgmPath.isNullOrBlank()) {
-                        IconButton(
+                        CinemaIconButton(
+                            icon = Icons.Rounded.Close,
+                            contentDescription = "BGM ဖျက်ရန်",
                             onClick = onClearCustomBgm,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("promo_clear_bgm_btn")
-                        ) {
-                            Icon(Icons.Rounded.Close, contentDescription = "BGM ဖျက်ရန်", tint = SoftBlueText, modifier = Modifier.size(18.dp))
-                        }
+                            tint = ErrorCrimson,
+                            containerColor = ErrorCrimson.copy(alpha = 0.12f),
+                            borderColor = ErrorCrimson.copy(alpha = 0.45f),
+                            size = 38.dp,
+                            testTag = "promo_clear_bgm_btn"
+                        )
                     }
                 }
                 if (!state.customBgmPath.isNullOrBlank()) {
@@ -818,18 +700,20 @@ fun PromoClipPanel(
                             color = SoftBlueText,
                             modifier = Modifier.weight(1f)
                         )
-                        IconButton(
+                        CinemaIconButton(
+                            icon = Icons.Rounded.Remove,
+                            contentDescription = "BGM အသံလျှော့ရန်",
                             onClick = { onCustomBgmVolumeChange((state.customBgmVolume - 0.05f).coerceAtLeast(0.05f)) },
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(Icons.Rounded.Remove, contentDescription = "BGM အသံလျှော့ရန်", tint = TextWhite, modifier = Modifier.size(18.dp))
-                        }
-                        IconButton(
+                            tint = TextWhite,
+                            size = 34.dp
+                        )
+                        CinemaIconButton(
+                            icon = Icons.Rounded.Add,
+                            contentDescription = "BGM အသံတိုးရန်",
                             onClick = { onCustomBgmVolumeChange((state.customBgmVolume + 0.05f).coerceAtMost(0.80f)) },
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(Icons.Rounded.Add, contentDescription = "BGM အသံတိုးရန်", tint = NeonCyan, modifier = Modifier.size(18.dp))
-                        }
+                            tint = NeonCyan,
+                            size = 34.dp
+                        )
                     }
                 }
             }
@@ -838,7 +722,7 @@ fun PromoClipPanel(
         // Hook / Intro Title Card & Outro CTA Card
         Surface(
             color = DarkBlueCard,
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(14.dp),
             border = BorderStroke(1.dp, if (state.hookTitleEnabled || state.outroCtaEnabled) NeonCyan.copy(alpha = 0.7f) else OutlineCyanSubtle),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -851,9 +735,9 @@ fun PromoClipPanel(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Rounded.Title, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
+                    CinemaIconWell(icon = Icons.Rounded.Title, tint = NeonCyan, size = 30.dp, iconSize = 15.dp)
                     Text(
                         text = "Hook Intro (2s) Card",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -863,7 +747,7 @@ fun PromoClipPanel(
                     Switch(
                         checked = state.hookTitleEnabled,
                         onCheckedChange = onHookEnabledChange,
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = ElectricBlue),
+                        colors = cinemaSwitchColors(),
                         modifier = Modifier.testTag("promo_hook_switch")
                     )
                 }
@@ -874,11 +758,8 @@ fun PromoClipPanel(
                         placeholder = { Text("ပထမ ၂ စက္ကန့်မှာ ပြမယ့် ခေါင်းစဉ်...", style = MaterialTheme.typography.bodySmall, color = MutedBlueText) },
                         singleLine = true,
                         textStyle = MaterialTheme.typography.bodySmall.copy(color = TextWhite),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = NeonCyan,
-                            unfocusedBorderColor = OutlineCyanGlow
-                        ),
-                        shape = RoundedCornerShape(8.dp),
+                        colors = cinemaTextFieldColors(),
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("promo_hook_input")
@@ -887,9 +768,9 @@ fun PromoClipPanel(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
+                    CinemaIconWell(icon = Icons.Rounded.AutoAwesome, tint = NeonCyan, size = 30.dp, iconSize = 15.dp)
                     Text(
                         text = "Outro CTA (2.5s) Card",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -899,7 +780,7 @@ fun PromoClipPanel(
                     Switch(
                         checked = state.outroCtaEnabled,
                         onCheckedChange = onOutroEnabledChange,
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = ElectricBlue),
+                        colors = cinemaSwitchColors(),
                         modifier = Modifier.testTag("promo_outro_switch")
                     )
                 }
@@ -910,11 +791,8 @@ fun PromoClipPanel(
                         placeholder = { Text("ဥပမာ- Follow & Comment လုပ်ခဲ့ပါ!", style = MaterialTheme.typography.bodySmall, color = MutedBlueText) },
                         singleLine = true,
                         textStyle = MaterialTheme.typography.bodySmall.copy(color = TextWhite),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = NeonCyan,
-                            unfocusedBorderColor = OutlineCyanGlow
-                        ),
-                        shape = RoundedCornerShape(8.dp),
+                        colors = cinemaTextFieldColors(),
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("promo_outro_input")
@@ -929,7 +807,16 @@ fun PromoClipPanel(
         } else {
             state.screenshotPaths.isNotEmpty()
         }
-        Button(
+        CinemaCyanButton(
+            text = when {
+                state.isRenderingClip -> "${(state.clipRenderProgress * 100).toInt()}% • MP4 ထုတ်နေသည်..."
+                state.sourceMode == PromoSourceMode.RECORDING_VIDEO -> "အချိန်ကိုက် Video ထုတ်မည် (MP4)"
+                else -> "Clip Video ထုတ်မည် (MP4)"
+            },
+            icon = Icons.Rounded.MovieCreation,
+            enabled = canRender,
+            loading = state.isRenderingClip,
+            height = 52.dp,
             onClick = {
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
                     androidx.core.content.ContextCompat.checkSelfPermission(
@@ -942,49 +829,18 @@ fun PromoClipPanel(
                     onRenderClipVideo()
                 }
             },
-            enabled = !state.isRenderingClip && canRender,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = NeonCyan,
-                contentColor = Color(0xFF041320),
-                disabledContainerColor = DarkBlueCard,
-                disabledContentColor = SoftBlueText.copy(alpha = 0.55f)
-            ),
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(50.dp)
-                .testTag("promo_render_clip_btn")
-        ) {
-            if (state.isRenderingClip) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
-                    color = Color(0xFF041320),
-                    strokeWidth = 2.dp
-                )
-                Spacer(Modifier.width(8.dp))
-                Text("${(state.clipRenderProgress * 100).toInt()}% • MP4 ထုတ်နေသည်...", style = MaterialTheme.typography.labelMedium)
-            } else {
-                Icon(Icons.Rounded.MovieCreation, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = if (state.sourceMode == PromoSourceMode.RECORDING_VIDEO) {
-                        "အချိန်ကိုက် Video ထုတ်မည် (MP4)"
-                    } else {
-                        "Clip Video ထုတ်မည် (MP4)"
-                    },
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                )
-            }
-        }
+            modifier = Modifier.fillMaxWidth(),
+            testTag = "promo_render_clip_btn"
+        )
 
         if (state.isRenderingClip) {
             LinearProgressIndicator(
                 progress = { state.clipRenderProgress.coerceIn(0f, 1f) },
-                color = ElectricBlue,
-                trackColor = ElectricBlueContainer,
+                color = NeonCyan,
+                trackColor = DarkBlueHighest,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(6.dp)
+                    .height(7.dp)
                     .clip(RoundedCornerShape(4.dp))
             )
         }
@@ -998,43 +854,23 @@ fun PromoClipPanel(
         }
 
         if (state.isRenderingClip) {
-            OutlinedButton(
+            CinemaSecondaryButton(
+                text = "လက်ရှိ လုပ်ဆောင်မှု ကြည့်ရန် (${(state.clipRenderProgress * 100).toInt()}%)",
                 onClick = onViewLastResult,
-                border = BorderStroke(1.dp, NeonCyan),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("promo_view_progress_btn")
-            ) {
-                CircularProgressIndicator(modifier = Modifier.size(16.dp), color = NeonCyan, strokeWidth = 2.dp)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "လက်ရှိ လုပ်ဆောင်မှု ကြည့်ရန် (${(state.clipRenderProgress * 100).toInt()}%)",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    color = NeonCyan
-                )
-            }
+                loading = true,
+                accentColor = NeonCyan,
+                modifier = Modifier.fillMaxWidth(),
+                testTag = "promo_view_progress_btn"
+            )
         } else if (!state.outputClipMp4Path.isNullOrBlank() && File(state.outputClipMp4Path).exists()) {
-            OutlinedButton(
+            CinemaSecondaryButton(
+                text = "နောက်ဆုံး MP4 & Thumbnail ရလဒ် ကြည့်ရန် (${formatMs(state.outputClipDurationMs)})",
+                icon = Icons.Rounded.CheckCircle,
                 onClick = onViewLastResult,
-                border = BorderStroke(1.dp, EmeraldSuccess),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("promo_view_last_result_btn")
-            ) {
-                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = EmeraldSuccess, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = "နောက်ဆုံး MP4 & Thumbnail ရလဒ် ကြည့်ရန် (${formatMs(state.outputClipDurationMs)})",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = EmeraldSuccess,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+                accentColor = EmeraldSuccess,
+                modifier = Modifier.fillMaxWidth(),
+                testTag = "promo_view_last_result_btn"
+            )
         }
     }
 }

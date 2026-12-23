@@ -27,17 +27,16 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayCircleOutline
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
+import com.example.ui.components.CinemaIconButton
+import com.example.ui.components.CinemaPrimaryButton
+import com.example.ui.components.CinemaStatusBadge
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -194,22 +193,14 @@ fun ProjectsScreen(
                         textAlign = TextAlign.Center
                     )
                     Spacer(Modifier.height(2.dp))
-                    Button(
+                    CinemaPrimaryButton(
+                        text = "Studio သို့ သွားမည်",
+                        icon = Icons.Rounded.AddCircleOutline,
                         onClick = onCreateNew,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = ElectricBlue,
-                            contentColor = Color.White
-                        ),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("projects_empty_create_button")
-                    ) {
-                        Icon(Icons.Rounded.AddCircleOutline, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Studio သို့ သွားမည်", fontWeight = FontWeight.Bold)
-                    }
+                        height = 52.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "projects_empty_create_button"
+                    )
                 }
             }
         } else {
@@ -325,30 +316,11 @@ private fun ProjectItemCard(
                         color = SoftBlueText
                     )
                 }
-                Surface(
-                    color = badgeColor.copy(alpha = 0.14f),
-                    shape = RoundedCornerShape(9.dp),
-                    border = BorderStroke(0.9.dp, badgeColor.copy(alpha = 0.5f))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (job.errorMessage != null) Icons.Rounded.ErrorOutline else Icons.Rounded.CheckCircle,
-                            contentDescription = null,
-                            tint = badgeColor,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Text(
-                            text = statusText,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = badgeColor
-                        )
-                    }
-                }
+                CinemaStatusBadge(
+                    text = statusText,
+                    color = badgeColor,
+                    icon = if (job.errorMessage != null) Icons.Rounded.ErrorOutline else Icons.Rounded.CheckCircle
+                )
             }
 
             LinearProgressIndicator(
@@ -366,43 +338,24 @@ private fun ProjectItemCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Button(
+                CinemaPrimaryButton(
+                    text = if (job.isCompleted) "ပြန်ကြည့်မည်" else "ဆက်လုပ်မည်",
+                    icon = Icons.Rounded.PlayCircleOutline,
                     onClick = onOpen,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ElectricBlue,
-                        contentColor = Color.White
-                    ),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("open_project_${job.jobId}")
-                ) {
-                    Icon(Icons.Rounded.PlayCircleOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = if (job.isCompleted) "ပြန်ကြည့်မည်" else "ဆက်လုပ်မည်",
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
+                    height = 48.dp,
+                    testTag = "open_project_${job.jobId}"
+                )
 
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = ErrorCrimson.copy(alpha = 0.1f),
-                    border = BorderStroke(0.8.dp, OutlineCyanSubtle)
-                ) {
-                    IconButton(
-                        onClick = onDelete,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("delete_project_${job.jobId}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = "Project ဖျက်ရန်",
-                            tint = ErrorCrimson
-                        )
-                    }
-                }
+                CinemaIconButton(
+                    icon = Icons.Rounded.DeleteOutline,
+                    contentDescription = "Project ဖျက်ရန်",
+                    onClick = onDelete,
+                    tint = ErrorCrimson,
+                    containerColor = ErrorCrimson.copy(alpha = 0.12f),
+                    borderColor = ErrorCrimson.copy(alpha = 0.45f),
+                    size = 42.dp,
+                    testTag = "delete_project_${job.jobId}"
+                )
             }
         }
     }

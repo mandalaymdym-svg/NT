@@ -191,8 +191,7 @@ fun LivePreviewStage(
 
     Surface(
         color = DarkBlueSurface,
-        shadowElevation = 4.dp,
-        border = BorderStroke(1.dp, OutlineCyanGlow.copy(alpha = 0.7f)),
+        shadowElevation = 0.dp,
         modifier = modifier
             .fillMaxWidth()
             .testTag("sticky_live_preview")
@@ -200,12 +199,12 @@ fun LivePreviewStage(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 7.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // Main Preview Video Area — takes all remaining width so the video is as big & clear as possible.
@@ -221,9 +220,15 @@ fun LivePreviewStage(
                                 previewAspectRatio,
                                 matchHeightConstraintsFirst = previewAspectRatio < 1f
                             )
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(DeepNavy)
-                            .border(1.5.dp, NeonCyan.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(VideoViewportBg)
+                            .border(
+                                width = 1.4.dp,
+                                brush = Brush.linearGradient(
+                                    listOf(NeonCyan.copy(alpha = 0.72f), ElectricBlue.copy(alpha = 0.55f))
+                                ),
+                                shape = RoundedCornerShape(18.dp)
+                            )
                             .testTag("preview_video_viewport")
                     ) {
                         val stageW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
@@ -265,25 +270,17 @@ fun LivePreviewStage(
                                         color = NeonCyan
                                     )
                                 } else {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .clip(CircleShape)
-                                            .background(ElectricBlue.copy(alpha = 0.25f))
-                                            .border(1.dp, NeonCyan.copy(alpha = 0.6f), CircleShape),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.VideoLibrary,
-                                            contentDescription = "ဗီဒီယို ရွေးချယ်ရန်",
-                                            tint = NeonCyan,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                    Spacer(Modifier.height(6.dp))
+                                    CinemaIconWell(
+                                        icon = Icons.Rounded.VideoLibrary,
+                                        tint = NeonCyan,
+                                        size = 48.dp,
+                                        iconSize = 24.dp,
+                                        circular = true
+                                    )
+                                    Spacer(Modifier.height(8.dp))
                                     Text(
                                         text = "ဗီဒီယို Preview",
-                                        style = MaterialTheme.typography.labelLarge,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                         color = TextWhite,
                                         textAlign = TextAlign.Center
                                     )
@@ -627,10 +624,10 @@ fun LivePreviewStage(
                     }
                 }
 
-                // Ultra-Compact Side Strip (strictly narrow fixed width so Preview Video stays as HUGE as possible)
+                // Ultra-Compact Side Strip (compact fixed width so Preview Video stays huge while buttons fit crisply)
                 Column(
-                    modifier = Modifier.width(if (videoMeta != null) 78.dp else 94.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.width(if (videoMeta != null) 88.dp else 108.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
@@ -697,24 +694,14 @@ fun LivePreviewStage(
                             }
                         }
 
-                        OutlinedButton(
+                        CinemaSecondaryButton(
+                            text = "ပြောင်း",
                             onClick = onUploadClick,
-                            shape = RoundedCornerShape(9.dp),
-                            border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.7f)),
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("change_video_button")
-                        ) {
-                            Text(
-                                text = "ပြောင်း",
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                color = NeonCyan,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1
-                            )
-                        }
+                            height = 48.dp,
+                            horizontalPadding = 6.dp,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "change_video_button"
+                        )
                     } else {
                         Text(
                             text = "MP4/MOV\nMKV",
@@ -725,28 +712,16 @@ fun LivePreviewStage(
                             color = SoftBlueText,
                             textAlign = TextAlign.Center
                         )
-                        Button(
+                        CinemaPrimaryButton(
+                            text = if (isUploadingVideo) "ဖတ်နေ" else "ရွေးရန်",
                             onClick = onUploadClick,
                             enabled = !isUploadingVideo,
-                            shape = RoundedCornerShape(9.dp),
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = ElectricBlue,
-                                contentColor = Color.White
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("upload_video_button")
-                        ) {
-                            Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(3.dp))
-                            Text(
-                                if (isUploadingVideo) "ဖတ်နေ" else "ရွေးရန်",
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                maxLines = 1
-                            )
-                        }
+                            icon = Icons.Rounded.UploadFile,
+                            height = 48.dp,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "upload_video_button"
+                        )
                     }
                 }
             }

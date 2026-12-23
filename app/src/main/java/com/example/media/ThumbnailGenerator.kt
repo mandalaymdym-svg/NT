@@ -38,7 +38,8 @@ data class TikTokPackResult(
     val bestTimestampMs: Long,
     val bestTimestampsMs: List<Long> = listOf(bestTimestampMs),
     val caption: String,
-    val hashtags: List<String>
+    val hashtags: List<String>,
+    val postCaption: String = ""
 )
 
 object ThumbnailGenerator {
@@ -64,7 +65,8 @@ object ThumbnailGenerator {
                 bestTimestampMs = spread[1],
                 bestTimestampsMs = spread,
                 caption = fallbackTitle.take(48),
-                hashtags = normalizeHashtags(listOf("#Foryou", "#fyp", "#MyanmarRecap", "#MovieRecap", "#ဇာတ်လမ်းတို", "#မြန်မာဘာသာပြန်", "#MovieClip"))
+                hashtags = normalizeHashtags(listOf("#Foryou", "#fyp", "#MyanmarRecap", "#MovieRecap", "#ဇာတ်လမ်းတို", "#မြန်မာဘာသာပြန်", "#MovieClip")),
+                postCaption = "${fallbackTitle.take(48)}\nအဆုံးထိ ကြည့်ကြည့်ပါ ဘာဆက်ဖြစ်မလဲ။ ကြိုက်ရင် Like & Follow လုပ်ခဲ့ပါဦးနော်!"
             )
         }
 
@@ -107,12 +109,31 @@ object ThumbnailGenerator {
             .ifBlank { fallbackTitle }
 
         val storyTags = buildStoryHashtags(segments)
+        val fallbackPostCaption = buildFallbackPostCaption(conciseCaption, segments)
         return TikTokPackResult(
             bestTimestampMs = pickedTs.first(),
             bestTimestampsMs = pickedTs.take(4),
             caption = conciseCaption,
-            hashtags = normalizeHashtags(storyTags)
+            hashtags = normalizeHashtags(storyTags),
+            postCaption = fallbackPostCaption
         )
+    }
+
+    private fun buildFallbackPostCaption(hookLine: String, segments: List<TranscriptSegment>): String {
+        val opening = segments.firstOrNull { it.burmeseText.isNotBlank() }?.burmeseText?.trim().orEmpty()
+        val summaryLine = if (opening.isNotBlank() && opening != hookLine) {
+            opening.take(90).trimEnd()
+        } else {
+            ""
+        }
+        return buildString {
+            append(hookLine.ifBlank { "ဒီဇာတ်လမ်းလေးက တကယ်မိုက်တယ်!" })
+            if (summaryLine.isNotBlank()) {
+                append("\n")
+                append(summaryLine)
+            }
+            append("\nအဆုံးထိ ကြည့်ကြည့်ပါဦး၊ ဘယ်လိုထင်လဲ Comment မှာ ပြောခဲ့နော်!")
+        }
     }
 
     private fun buildStoryHashtags(segments: List<TranscriptSegment>): List<String> {

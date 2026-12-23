@@ -50,23 +50,12 @@ import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -82,6 +71,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
@@ -92,24 +82,35 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.model.APP_BRAND_NAME
 import com.example.model.APP_VERSION_LABEL
-import com.example.model.AppLanguage
-import com.example.model.AppStrings
 import com.example.model.ApiKeyField
 import com.example.model.ApiSettings
+import com.example.model.AppLanguage
+import com.example.model.AppStrings
 import com.example.model.LlmEngine
 import com.example.model.NaraVoicePreset
 import com.example.model.ProviderDiagnosticState
 import com.example.model.SubtitleFontFamily
 import com.example.model.VideoAspectRatioOption
 import com.example.model.VideoQualityOption
+import com.example.ui.components.CinemaChip
+import com.example.ui.components.CinemaDangerButton
+import com.example.ui.components.CinemaGlowDivider
+import com.example.ui.components.CinemaIconButton
+import com.example.ui.components.CinemaIconWell
+import com.example.ui.components.CinemaPrimaryButton
+import com.example.ui.components.CinemaSecondaryButton
+import com.example.ui.components.CinemaSectionCard
+import com.example.ui.components.cinemaSliderColors
+import com.example.ui.components.cinemaSwitchColors
+import com.example.ui.components.cinemaTextFieldColors
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.DarkBlueCard
+import com.example.ui.theme.DarkBlueHighest
 import com.example.ui.theme.DarkBlueSurface
 import com.example.ui.theme.DeepNavy
 import com.example.ui.theme.DeepNavyElevated
@@ -182,27 +183,22 @@ fun SettingsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
-                        .padding(start = if (onBack != null) 4.dp else 14.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
+                        .padding(start = if (onBack != null) 6.dp else 14.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         if (onBack != null) {
-                            IconButton(
+                            CinemaIconButton(
+                                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "နောက်သို့",
                                 onClick = onBack,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("settings_back_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = "နောက်သို့",
-                                    tint = NeonCyan
-                                )
-                            }
+                                testTag = "settings_back_button"
+                            )
                         }
                         Text(
                             text = strings.settingsTitle,
@@ -227,31 +223,23 @@ fun SettingsScreen(
                         )
                     }
                 }
-                HorizontalDivider(thickness = 0.75.dp, color = OutlineCyanSubtle)
+                CinemaGlowDivider()
             }
         },
         bottomBar = {
             if (selectedTab == SettingsTab.API_KEY) {
                 Column(modifier = Modifier.background(DeepNavyElevated)) {
-                    HorizontalDivider(thickness = 0.75.dp, color = OutlineCyanSubtle)
-                    Button(
+                    CinemaGlowDivider()
+                    CinemaPrimaryButton(
+                        text = strings.saveSettings,
+                        icon = Icons.Rounded.Save,
                         onClick = { onSaveSettings(draft) },
+                        height = 52.dp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp)
-                            .height(50.dp)
-                            .testTag("save_settings_button"),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue)
-                    ) {
-                        Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = strings.saveSettings,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        testTag = "save_settings_button"
+                    )
                 }
             }
         }
@@ -298,18 +286,13 @@ fun SettingsScreen(
 
             if (selectedTab == SettingsTab.USER) {
                 // User Profile Hero Card
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = DarkBlueCard),
-                    shape = RoundedCornerShape(20.dp),
-                    border = BorderStroke(1.dp, OutlineCyanGlow),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("settings_account_card")
+                CinemaSectionCard(
+                    borderColor = OutlineCyanGlow,
+                    containerColor = DarkBlueCard,
+                    contentPadding = PaddingValues(16.dp),
+                    verticalSpacing = 12.dp,
+                    modifier = Modifier.testTag("settings_account_card")
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -324,20 +307,13 @@ fun SettingsScreen(
                                         .clip(CircleShape)
                                 )
                             } else {
-                                Box(
-                                    modifier = Modifier
-                                        .size(60.dp)
-                                        .clip(CircleShape)
-                                        .background(ElectricBlue.copy(alpha = 0.2f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AccountCircle,
-                                        contentDescription = "Google Account",
-                                        tint = NeonCyan,
-                                        modifier = Modifier.size(40.dp)
-                                    )
-                                }
+                                CinemaIconWell(
+                                    icon = Icons.Rounded.AccountCircle,
+                                    tint = NeonCyan,
+                                    size = 60.dp,
+                                    iconSize = 38.dp,
+                                    circular = true
+                                )
                             }
                             Column(
                                 modifier = Modifier.weight(1f),
@@ -373,7 +349,7 @@ fun SettingsScreen(
                             }
                         }
 
-                        HorizontalDivider(color = OutlineCyanSubtle)
+                        CinemaGlowDivider()
 
                         // User ID row with Copy button
                         Row(
@@ -400,35 +376,21 @@ fun SettingsScreen(
                                 )
                             }
                             if (!userId.isNullOrBlank()) {
-                                OutlinedButton(
+                                CinemaSecondaryButton(
+                                    text = if (copiedUserId) {
+                                        if (strings.isEnglish) "Copied" else "ကူးပြီး"
+                                    } else {
+                                        if (strings.isEnglish) "Copy" else "ကူးယူ"
+                                    },
+                                    icon = if (copiedUserId) Icons.Rounded.CheckCircle else Icons.Rounded.ContentCopy,
+                                    accentColor = if (copiedUserId) EmeraldSuccess else NeonCyan,
+                                    horizontalPadding = 12.dp,
                                     onClick = {
                                         clipboard.setText(AnnotatedString(userId))
                                         copiedUserId = true
                                     },
-                                    shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(1.dp, OutlineCyanGlow),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .testTag("copy_user_id_button")
-                                ) {
-                                    Icon(
-                                        imageVector = if (copiedUserId) Icons.Rounded.CheckCircle else Icons.Rounded.ContentCopy,
-                                        contentDescription = "Copy User ID",
-                                        tint = if (copiedUserId) EmeraldSuccess else NeonCyan,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(
-                                        text = if (copiedUserId) {
-                                            if (strings.isEnglish) "Copied" else "ကူးပြီး"
-                                        } else {
-                                            if (strings.isEnglish) "Copy" else "ကူးယူ"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (copiedUserId) EmeraldSuccess else NeonCyan
-                                    )
-                                }
+                                    testTag = "copy_user_id_button"
+                                )
                             }
                         }
 
@@ -451,26 +413,21 @@ fun SettingsScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                    }
                 }
 
                 // Edit Profile Card
                 if (onSaveProfileName != null) {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, OutlineCyanGlow),
-                        modifier = Modifier.fillMaxWidth()
+                    CinemaSectionCard(
+                        borderColor = OutlineCyanGlow,
+                        containerColor = DarkBlueSurface,
+                        contentPadding = PaddingValues(14.dp),
+                        verticalSpacing = 10.dp
                     ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Rounded.Edit, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
+                                CinemaIconWell(icon = Icons.Rounded.Edit, tint = NeonCyan, size = 32.dp, iconSize = 16.dp)
                                 Text(
                                     text = if (strings.isEnglish) "Edit Profile" else "Profile ပြင်ဆင်ရန်",
                                     style = MaterialTheme.typography.titleSmall,
@@ -486,17 +443,11 @@ fun SettingsScreen(
                                     Text(if (strings.isEnglish) "Display Name" else "အသုံးပြုသူ အမည်")
                                 },
                                 singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("profile_name_input"),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = NeonCyan,
-                                    unfocusedBorderColor = OutlineCyanGlow,
-                                    focusedTextColor = TextWhite,
-                                    unfocusedTextColor = TextWhite,
-                                    focusedLabelColor = NeonCyan,
-                                    unfocusedLabelColor = SoftBlueText
-                                )
+                                colors = cinemaTextFieldColors()
                             )
 
                             if (!profileStatusMessage.isNullOrBlank()) {
@@ -507,47 +458,28 @@ fun SettingsScreen(
                                 )
                             }
 
-                            Button(
+                            CinemaPrimaryButton(
+                                text = if (strings.isEnglish) "Save Profile" else "Profile သိမ်းမည်",
+                                icon = Icons.Rounded.Save,
                                 onClick = { onSaveProfileName(nameDraft) },
-                                enabled = !isSavingProfile && nameDraft.trim().isNotEmpty(),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("save_profile_name_button")
-                            ) {
-                                if (isSavingProfile) {
-                                    CircularProgressIndicator(
-                                        color = TextWhite,
-                                        strokeWidth = 2.dp,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                } else {
-                                    Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                }
-                                Text(
-                                    text = if (strings.isEnglish) "Save Profile" else "Profile သိမ်းမည်",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
+                                enabled = nameDraft.trim().isNotEmpty(),
+                                loading = isSavingProfile,
+                                height = 48.dp,
+                                modifier = Modifier.fillMaxWidth(),
+                                testTag = "save_profile_name_button"
+                            )
                     }
                 }
 
                 // Language quick toggle inside User tab
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, OutlineCyanGlow)
+                CinemaSectionCard(
+                    borderColor = OutlineCyanGlow,
+                    containerColor = DarkBlueSurface,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    verticalSpacing = 0.dp
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -559,18 +491,14 @@ fun SettingsScreen(
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             AppLanguage.entries.forEach { lang ->
-                                FilterChip(
+                                CinemaChip(
+                                    label = lang.label,
                                     selected = currentSettings.appLanguage == lang,
                                     onClick = {
                                         draft = draft.copy(appLanguage = lang)
                                         onLanguageChange(lang)
                                     },
-                                    label = { Text(lang.label, style = MaterialTheme.typography.labelSmall) },
-                                    modifier = Modifier.testTag("user_app_language_${lang.name}"),
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = ElectricBlueContainer,
-                                        selectedLabelColor = NeonCyan
-                                    )
+                                    testTag = "user_app_language_${lang.name}"
                                 )
                             }
                         }
@@ -578,16 +506,14 @@ fun SettingsScreen(
                 }
 
                 // Brand Identity Card
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(1.dp, OutlineCyanGlow),
-                    modifier = Modifier.fillMaxWidth()
+                CinemaSectionCard(
+                    borderColor = OutlineCyanGlow,
+                    containerColor = DarkBlueSurface,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                    verticalSpacing = 0.dp
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -639,42 +565,26 @@ fun SettingsScreen(
                 }
 
                 if (onSignOut != null) {
-                    OutlinedButton(
+                    CinemaDangerButton(
+                        text = if (strings.isEnglish) "Sign Out" else "အကောင့်မှ ထွက်မည် (Sign Out)",
+                        icon = Icons.AutoMirrored.Rounded.Logout,
                         onClick = onSignOut,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, ErrorCrimson.copy(alpha = 0.7f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("sign_out_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Logout,
-                            contentDescription = "Sign Out",
-                            tint = ErrorCrimson,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (strings.isEnglish) "Sign Out" else "အကောင့်မှ ထွက်မည် (Sign Out)",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = ErrorCrimson,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
+                        height = 50.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "sign_out_button"
+                    )
                 }
             } else {
 
             // 0. App Language Selector (Myanmar / English)
-            Card(
-                colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, OutlineCyanGlow)
+            CinemaSectionCard(
+                borderColor = OutlineCyanGlow,
+                containerColor = DarkBlueSurface,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                verticalSpacing = 0.dp
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -686,332 +596,289 @@ fun SettingsScreen(
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         AppLanguage.entries.forEach { lang ->
-                            FilterChip(
+                            CinemaChip(
+                                label = lang.label,
                                 selected = currentSettings.appLanguage == lang,
                                 onClick = {
                                     draft = draft.copy(appLanguage = lang)
                                     onLanguageChange(lang)
                                 },
-                                label = { Text(lang.label, style = MaterialTheme.typography.labelSmall) },
-                                modifier = Modifier.testTag("app_language_${lang.name}"),
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = ElectricBlueContainer,
-                                    selectedLabelColor = NeonCyan
-                                )
+                                testTag = "app_language_${lang.name}"
                             )
                         }
                     }
                 }
             }
 
-            // 1. Nara Mini v1 Real Voices (No Male/Female picker)
-            Card(
-                colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, OutlineCyanGlow)
+            // 1. Real Voices (No Male/Female picker)
+            CinemaSectionCard(
+                borderColor = OutlineCyanGlow,
+                containerColor = DarkBlueSurface,
+                contentPadding = PaddingValues(14.dp),
+                verticalSpacing = 10.dp
             ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
-                        Text(
-                            text = "မြန်မာအသံ ရွေးချယ်ရန်",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = TextWhite,
-                            fontWeight = FontWeight.Bold
+                    CinemaIconWell(icon = Icons.Rounded.RecordVoiceOver, tint = NeonCyan, size = 32.dp, iconSize = 16.dp)
+                    Text(
+                        text = "မြန်မာအသံ ရွေးချယ်ရန်",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = TextWhite,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    NaraVoicePreset.entries.forEach { preset ->
+                        CinemaChip(
+                            label = preset.displayName,
+                            selected = draft.naraVoicePreset == preset,
+                            onClick = {
+                                draft = draft.copy(
+                                    naraVoicePreset = preset,
+                                    voiceGender = preset.gender
+                                )
+                            },
+                            testTag = "nara_voice_${preset.voiceId}"
                         )
                     }
+                }
 
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        NaraVoicePreset.entries.forEach { preset ->
-                            FilterChip(
-                                selected = draft.naraVoicePreset == preset,
-                                onClick = {
-                                    draft = draft.copy(
-                                        naraVoicePreset = preset,
-                                        voiceGender = preset.gender
-                                    )
-                                },
-                                label = { Text(preset.displayName, style = MaterialTheme.typography.labelSmall) },
-                                modifier = Modifier.testTag("nara_voice_${preset.voiceId}"),
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = ElectricBlueContainer,
-                                    selectedLabelColor = NeonCyan
-                                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("အမြန်နှုန်း", style = MaterialTheme.typography.labelSmall, color = SoftBlueText)
+                            Text(
+                                text = String.format(Locale.US, "%.2fx", draft.speakingSpeed.coerceIn(0.80f, 1.25f)),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = NeonCyan
                             )
                         }
+                        Slider(
+                            value = draft.speakingSpeed.coerceIn(0.80f, 1.25f),
+                            onValueChange = { spd -> draft = draft.copy(speakingSpeed = spd) },
+                            valueRange = 0.80f..1.25f,
+                            modifier = Modifier
+                                .height(26.dp)
+                                .testTag("speaking_speed_slider"),
+                            colors = cinemaSliderColors()
+                        )
                     }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text("အမြန်နှုန်း", style = MaterialTheme.typography.labelSmall, color = SoftBlueText)
-                                Text(
-                                    text = String.format(Locale.US, "%.2fx", draft.speakingSpeed.coerceIn(0.80f, 1.25f)),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = NeonCyan
-                                )
-                            }
-                            Slider(
-                                value = draft.speakingSpeed.coerceIn(0.80f, 1.25f),
-                                onValueChange = { spd -> draft = draft.copy(speakingSpeed = spd) },
-                                valueRange = 0.80f..1.25f,
-                                modifier = Modifier
-                                    .height(26.dp)
-                                    .testTag("speaking_speed_slider"),
-                                colors = SliderDefaults.colors(thumbColor = NeonCyan, activeTrackColor = ElectricBlue)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("အသံအကျယ်", style = MaterialTheme.typography.labelSmall, color = SoftBlueText)
+                            Text(
+                                text = "${(draft.voiceVolume * 100).toInt()}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = NeonCyan
                             )
                         }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text("အသံအကျယ်", style = MaterialTheme.typography.labelSmall, color = SoftBlueText)
-                                Text(
-                                    text = "${(draft.voiceVolume * 100).toInt()}%",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = NeonCyan
-                                )
-                            }
-                            Slider(
-                                value = draft.voiceVolume.coerceIn(0f, 1f),
-                                onValueChange = { vol -> draft = draft.copy(voiceVolume = vol) },
-                                valueRange = 0f..1f,
-                                modifier = Modifier
-                                    .height(26.dp)
-                                    .testTag("voice_volume_slider"),
-                                colors = SliderDefaults.colors(thumbColor = NeonCyan, activeTrackColor = ElectricBlue)
-                            )
-                        }
+                        Slider(
+                            value = draft.voiceVolume.coerceIn(0f, 1f),
+                            onValueChange = { vol -> draft = draft.copy(voiceVolume = vol) },
+                            valueRange = 0f..1f,
+                            modifier = Modifier
+                                .height(26.dp)
+                                .testTag("voice_volume_slider"),
+                            colors = cinemaSliderColors()
+                        )
                     }
                 }
             }
 
             // 2. Compact Subtitle Defaults
-            Card(
-                colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, OutlineCyanGlow)
+            CinemaSectionCard(
+                borderColor = OutlineCyanGlow,
+                containerColor = DarkBlueSurface,
+                contentPadding = PaddingValues(14.dp),
+                verticalSpacing = 10.dp
             ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(Icons.Rounded.Subtitles, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
-                            Text(
-                                text = "Subtitle ပုံသေ",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = TextWhite,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Switch(
-                            checked = draft.subtitleEnabled,
-                            onCheckedChange = { draft = draft.copy(subtitleEnabled = it) },
-                            modifier = Modifier.testTag("subtitle_enabled_switch")
-                        )
-                    }
-
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        SubtitleFontFamily.entries.forEach { fontFamily ->
-                            FilterChip(
-                                selected = draft.subtitleFont == fontFamily,
-                                onClick = { draft = draft.copy(subtitleFont = fontFamily) },
-                                label = { Text(fontFamily.label, style = MaterialTheme.typography.labelSmall) },
-                                modifier = Modifier.testTag("subtitle_font_${fontFamily.name}"),
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = ElectricBlueContainer,
-                                    selectedLabelColor = NeonCyan
-                                )
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text("အရွယ်", style = MaterialTheme.typography.labelSmall, color = SoftBlueText)
-                                Text(
-                                    text = "${draft.subtitleSizeSp.toInt()}sp",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = NeonCyan
-                                )
-                            }
-                            Slider(
-                                value = draft.subtitleSizeSp.coerceIn(14f, 36f),
-                                onValueChange = { sz -> draft = draft.copy(subtitleSizeSp = sz) },
-                                valueRange = 14f..36f,
-                                modifier = Modifier
-                                    .height(26.dp)
-                                    .testTag("settings_subtitle_size_slider"),
-                                colors = SliderDefaults.colors(thumbColor = NeonCyan, activeTrackColor = ElectricBlue)
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text("အမြင့်နေရာ", style = MaterialTheme.typography.labelSmall, color = SoftBlueText)
-                                Text(
-                                    text = "${(draft.subtitleVerticalPosition * 100).toInt()}%",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = NeonCyan
-                                )
-                            }
-                            Slider(
-                                value = draft.subtitleVerticalPosition.coerceIn(0.08f, 0.92f),
-                                onValueChange = { pos -> draft = draft.copy(subtitleVerticalPosition = pos) },
-                                valueRange = 0.08f..0.92f,
-                                modifier = Modifier
-                                    .height(26.dp)
-                                    .testTag("settings_subtitle_vertical_slider"),
-                                colors = SliderDefaults.colors(thumbColor = NeonCyan, activeTrackColor = ElectricBlue)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 3. Compact Video Output Defaults
-            Card(
-                colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, OutlineCyanGlow)
-            ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Rounded.AspectRatio, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
+                        CinemaIconWell(icon = Icons.Rounded.Subtitles, tint = NeonCyan, size = 32.dp, iconSize = 16.dp)
                         Text(
-                            text = "Video Output ပုံသေ",
+                            text = "Subtitle ပုံသေ",
                             style = MaterialTheme.typography.titleSmall,
                             color = TextWhite,
                             fontWeight = FontWeight.Bold
                         )
                     }
+                    Switch(
+                        checked = draft.subtitleEnabled,
+                        onCheckedChange = { draft = draft.copy(subtitleEnabled = it) },
+                        colors = cinemaSwitchColors(),
+                        modifier = Modifier.testTag("subtitle_enabled_switch")
+                    )
+                }
 
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        VideoAspectRatioOption.entries.forEach { ratio ->
-                            FilterChip(
-                                selected = draft.videoAspectRatio == ratio,
-                                onClick = { draft = draft.copy(videoAspectRatio = ratio) },
-                                label = { Text(ratio.label, style = MaterialTheme.typography.labelSmall) },
-                                modifier = Modifier.testTag("aspect_ratio_${ratio.name}"),
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = ElectricBlueContainer,
-                                    selectedLabelColor = NeonCyan
-                                )
-                            )
-                        }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    SubtitleFontFamily.entries.forEach { fontFamily ->
+                        CinemaChip(
+                            label = fontFamily.label,
+                            selected = draft.subtitleFont == fontFamily,
+                            onClick = { draft = draft.copy(subtitleFont = fontFamily) },
+                            testTag = "subtitle_font_${fontFamily.name}"
+                        )
                     }
+                }
 
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        VideoQualityOption.entries.forEach { q ->
-                            FilterChip(
-                                selected = draft.videoQuality == q,
-                                onClick = { draft = draft.copy(videoQuality = q) },
-                                label = { Text(q.label, style = MaterialTheme.typography.labelSmall) },
-                                modifier = Modifier.testTag("video_quality_${q.name}"),
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = ElectricBlueContainer,
-                                    selectedLabelColor = NeonCyan
-                                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("အရွယ်", style = MaterialTheme.typography.labelSmall, color = SoftBlueText)
+                            Text(
+                                text = "${draft.subtitleSizeSp.toInt()}sp",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = NeonCyan
                             )
                         }
+                        Slider(
+                            value = draft.subtitleSizeSp.coerceIn(14f, 36f),
+                            onValueChange = { sz -> draft = draft.copy(subtitleSizeSp = sz) },
+                            valueRange = 14f..36f,
+                            modifier = Modifier
+                                .height(26.dp)
+                                .testTag("settings_subtitle_size_slider"),
+                            colors = cinemaSliderColors()
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("အမြင့်နေရာ", style = MaterialTheme.typography.labelSmall, color = SoftBlueText)
+                            Text(
+                                text = "${(draft.subtitleVerticalPosition * 100).toInt()}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = NeonCyan
+                            )
+                        }
+                        Slider(
+                            value = draft.subtitleVerticalPosition.coerceIn(0.08f, 0.92f),
+                            onValueChange = { pos -> draft = draft.copy(subtitleVerticalPosition = pos) },
+                            valueRange = 0.08f..0.92f,
+                            modifier = Modifier
+                                .height(26.dp)
+                                .testTag("settings_subtitle_vertical_slider"),
+                            colors = cinemaSliderColors()
+                        )
+                    }
+                }
+            }
+
+            // 3. Compact Video Output Defaults
+            CinemaSectionCard(
+                borderColor = OutlineCyanGlow,
+                containerColor = DarkBlueSurface,
+                contentPadding = PaddingValues(14.dp),
+                verticalSpacing = 8.dp
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CinemaIconWell(icon = Icons.Rounded.AspectRatio, tint = NeonCyan, size = 32.dp, iconSize = 16.dp)
+                    Text(
+                        text = "Video Output ပုံသေ",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = TextWhite,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    VideoAspectRatioOption.entries.forEach { ratio ->
+                        CinemaChip(
+                            label = ratio.label,
+                            selected = draft.videoAspectRatio == ratio,
+                            onClick = { draft = draft.copy(videoAspectRatio = ratio) },
+                            testTag = "aspect_ratio_${ratio.name}"
+                        )
+                    }
+                }
+
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    VideoQualityOption.entries.forEach { q ->
+                        CinemaChip(
+                            label = q.label,
+                            selected = draft.videoQuality == q,
+                            onClick = { draft = draft.copy(videoQuality = q) },
+                            testTag = "video_quality_${q.name}"
+                        )
                     }
                 }
             }
 
             // 4. Simplified API Key Vault (Compact Inline Rows)
-            Card(
-                colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, OutlineCyanGlow)
+            CinemaSectionCard(
+                borderColor = OutlineCyanGlow,
+                containerColor = DarkBlueSurface,
+                contentPadding = PaddingValues(14.dp),
+                verticalSpacing = 10.dp
             ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.Lock, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
-                            Text(
-                                text = strings.apiVaultTitle,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = TextWhite,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = { onTestConnections(draft) },
-                            enabled = !diagnosticState.isTesting,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.65f)),
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("test_connections_button")
-                        ) {
-                            if (diagnosticState.isTesting) {
-                                CircularProgressIndicator(modifier = Modifier.size(14.dp), color = NeonCyan, strokeWidth = 2.dp)
-                            } else {
-                                Icon(Icons.Rounded.NetworkCheck, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(strings.testConnections, style = MaterialTheme.typography.labelSmall, color = NeonCyan)
-                            }
-                        }
+                        CinemaIconWell(icon = Icons.Rounded.Lock, tint = NeonCyan, size = 32.dp, iconSize = 16.dp)
+                        Text(
+                            text = strings.apiVaultTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextWhite,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
+                    CinemaSecondaryButton(
+                        text = strings.testConnections,
+                        icon = Icons.Rounded.NetworkCheck,
+                        onClick = { onTestConnections(draft) },
+                        loading = diagnosticState.isTesting,
+                        accentColor = NeonCyan,
+                        horizontalPadding = 10.dp,
+                        testTag = "test_connections_button"
+                    )
+                }
 
                     if (missingProviders.isNotEmpty()) {
                         Surface(
@@ -1092,40 +959,26 @@ fun SettingsScreen(
                         )
                     }
 
-                    HorizontalDivider(color = OutlineCyanSubtle)
+                    CinemaGlowDivider()
 
-                    OutlinedButton(
+                    CinemaSecondaryButton(
+                        text = if (showVaultInputs) strings.apiVaultClose else strings.apiVaultOpen,
+                        icon = Icons.Rounded.Key,
                         onClick = { showVaultInputs = !showVaultInputs },
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, OutlineCyanGlow),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("toggle_secure_vault_button")
-                    ) {
-                        Icon(Icons.Rounded.Key, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = if (showVaultInputs) strings.apiVaultClose else strings.apiVaultOpen,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = NeonCyan,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
+                        accentColor = NeonCyan,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "toggle_secure_vault_button"
+                    )
 
                     AnimatedVisibility(visible = showVaultInputs) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 LlmEngine.entries.forEach { engine ->
-                                    FilterChip(
+                                    CinemaChip(
+                                        label = engine.label,
                                         selected = draft.llmEngine == engine,
                                         onClick = { draft = draft.copy(llmEngine = engine) },
-                                        label = { Text(engine.label, style = MaterialTheme.typography.labelSmall) },
-                                        modifier = Modifier.testTag("llm_engine_${engine.name}"),
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = ElectricBlueContainer,
-                                            selectedLabelColor = NeonCyan
-                                        )
+                                        testTag = "llm_engine_${engine.name}"
                                     )
                                 }
                             }
@@ -1237,18 +1090,17 @@ fun SettingsScreen(
                             )
                         }
                     }
-                }
             }
 
             // 5. Compact Transparency Note
-            Card(
-                colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, OutlineCyanSubtle),
+            CinemaSectionCard(
+                borderColor = OutlineCyanSubtle,
+                containerColor = DarkBlueSurface,
+                contentPadding = PaddingValues(12.dp),
+                verticalSpacing = 0.dp,
                 modifier = Modifier.testTag("api_usage_transparency_card")
             ) {
                 Row(
-                    modifier = Modifier.padding(10.dp),
                     verticalAlignment = Alignment.Top,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -1281,10 +1133,10 @@ private fun SettingsTabCard(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(14.dp),
-        color = if (selected) ElectricBlueContainer else DarkBlueSurface,
+        color = if (selected) ElectricBlue else Color.White,
         border = BorderStroke(
-            width = if (selected) 1.5.dp else 1.dp,
-            color = if (selected) NeonCyan else OutlineCyanGlow
+            width = 1.dp,
+            color = if (selected) ElectricBlue else OutlineCyanGlow
         ),
         modifier = modifier
             .heightIn(min = 72.dp)
@@ -1297,20 +1149,12 @@ private fun SettingsTabCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (selected) ElectricBlue.copy(alpha = 0.25f) else DarkBlueCard),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = title,
-                    tint = if (selected) NeonCyan else SoftBlueText,
-                    modifier = Modifier.size(19.dp)
-                )
-            }
+            CinemaIconWell(
+                icon = icon,
+                tint = if (selected) Color.White else SoftBlueText,
+                size = 36.dp,
+                iconSize = 19.dp
+            )
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -1318,7 +1162,7 @@ private fun SettingsTabCard(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleSmall,
-                    color = if (selected) NeonCyan else TextWhite,
+                    color = if (selected) Color.White else TextWhite,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1326,7 +1170,7 @@ private fun SettingsTabCard(
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.labelSmall,
-                    color = SoftBlueText,
+                    color = if (selected) Color.White.copy(alpha = 0.85f) else SoftBlueText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1433,27 +1277,18 @@ private fun CompactApiKeyRow(
                 singleLine = true,
                 visualTransformation = if (keyVisible) VisualTransformation.None else PasswordVisualTransformation(),
                 trailingIcon = {
-                    IconButton(
+                    CinemaIconButton(
+                        icon = if (keyVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                        contentDescription = if (keyVisible) "ဖုံးကွယ်ရန်" else "ကြည့်ရန်",
                         onClick = { keyVisible = !keyVisible },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag(visibilityTag)
-                    ) {
-                        Icon(
-                            imageVector = if (keyVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                            contentDescription = if (keyVisible) "ဖုံးကွယ်ရန်" else "ကြည့်ရန်",
-                            tint = NeonCyan,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                        containerColor = DarkBlueHighest.copy(alpha = 0.55f),
+                        borderColor = OutlineCyanSubtle,
+                        size = 34.dp,
+                        testTag = visibilityTag
+                    )
                 },
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = NeonCyan,
-                    unfocusedBorderColor = OutlineCyanGlow,
-                    focusedTextColor = TextWhite,
-                    unfocusedTextColor = TextWhite
-                ),
-                shape = RoundedCornerShape(8.dp),
+                colors = cinemaTextFieldColors(),
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag(inputTag)
@@ -1464,52 +1299,36 @@ private fun CompactApiKeyRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Button(
+                CinemaPrimaryButton(
+                    text = if (isSaved) "Update" else "Save",
                     onClick = onSave,
                     enabled = value.isNotBlank(),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                    shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag(saveTag)
-                ) {
-                    Text(
-                        text = if (isSaved) "Update" else "Save",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                    height = 48.dp,
+                    modifier = Modifier.weight(1f),
+                    testTag = saveTag
+                )
 
-                OutlinedButton(
+                CinemaSecondaryButton(
+                    text = "Test",
                     onClick = onTest,
                     enabled = allowTestWhenEmpty || value.isNotBlank(),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.65f)),
-                    modifier = Modifier
-                        .weight(0.8f)
-                        .height(48.dp)
-                        .testTag(testTagName)
-                ) {
-                    Text("Test", style = MaterialTheme.typography.labelSmall, color = NeonCyan)
-                }
+                    accentColor = NeonCyan,
+                    horizontalPadding = 10.dp,
+                    modifier = Modifier.weight(0.8f),
+                    testTag = testTagName
+                )
 
-                IconButton(
+                CinemaIconButton(
+                    icon = Icons.Rounded.DeleteOutline,
+                    contentDescription = "ဖျက်မည်",
                     onClick = onDelete,
                     enabled = isSaved || value.isNotBlank(),
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag(deleteTag)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = "ဖျက်မည်",
-                        tint = if (isSaved || value.isNotBlank()) ErrorCrimson else SoftBlueText.copy(alpha = 0.4f),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                    tint = ErrorCrimson,
+                    containerColor = ErrorCrimson.copy(alpha = 0.12f),
+                    borderColor = ErrorCrimson.copy(alpha = 0.45f),
+                    size = 42.dp,
+                    testTag = deleteTag
+                )
             }
         }
     }

@@ -324,6 +324,7 @@ class VoiceoverUiRobolectricTest {
             renderStage = RenderStage.COMPLETED,
             renderProgress = 1.0f,
             thumbnailCaption = "ဒီအခန်းက အရမ်းမိုက်တယ်",
+            thumbnailPostCaption = "မယုံနိုင်စရာ ဇာတ်လမ်းလှည့်ကွက်ကြီး!\nအဆုံးထိ ကြည့်ကြည့်ပါနော်",
             thumbnailHashtagsText = "#Foryou #fyp #MyanmarRecap #PlotTwist",
             exportResult = RecapExportResult(
                 jobId = "job_final",
@@ -373,9 +374,16 @@ class VoiceoverUiRobolectricTest {
         assertTrue(captionEdited.contains("!"))
         composeTestRule.onNodeWithTag("download_thumbnail_button").performScrollTo().assertIsDisplayed()
 
-        // Story-Matched Hashtags + Copy All
+        // Story-Aware TikTok Caption + Hashtags + Combined Copy All
         composeTestRule.onNodeWithTag("tiktok_hashtags_card").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("tiktok_post_caption_input").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("tiktok_hashtags_input").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("copy_hashtags_button").performScrollTo().assertIsDisplayed().performClick()
+        val clipboard = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+            .getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        val copied = clipboard.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+        assertTrue(copied.contains("မယုံနိုင်စရာ"))
+        assertTrue(copied.contains("#PlotTwist"))
     }
 
     @Test

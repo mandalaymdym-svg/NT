@@ -93,8 +93,15 @@ import com.example.model.VideoAspectRatioOption
 import com.example.model.VideoQualityOption
 import com.example.model.WatermarkConfig
 import com.example.model.WatermarkFontWeight
+import com.example.ui.components.CinemaChip
+import com.example.ui.components.CinemaGlowDivider
+import com.example.ui.components.CinemaIconButton
+import com.example.ui.components.CinemaPrimaryButton
+import com.example.ui.components.CinemaSecondaryButton
+import com.example.ui.components.cinemaTextFieldColors
 import com.example.ui.components.LivePreviewStage
 import com.example.ui.theme.DarkBlueCard
+import com.example.ui.theme.DarkBlueHighest
 import com.example.ui.theme.DarkBlueSurface
 import com.example.ui.theme.DeepNavy
 import com.example.ui.theme.DeepNavyElevated
@@ -208,53 +215,43 @@ fun StudioHomeScreen(
                         }
                     }
 
-                    IconButton(
+                    CinemaIconButton(
+                        icon = Icons.Rounded.Settings,
+                        contentDescription = "Settings ဖွင့်ရန်",
                         onClick = onOpenSettings,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("open_settings_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Settings,
-                            contentDescription = "Settings ဖွင့်ရန်",
-                            tint = NeonCyan
-                        )
-                    }
+                        testTag = "open_settings_button"
+                    )
                 }
-                HorizontalDivider(thickness = 0.75.dp, color = OutlineCyanSubtle)
+                CinemaGlowDivider()
             }
         },
         bottomBar = {
             Column(modifier = Modifier.background(DeepNavyElevated)) {
-                HorizontalDivider(thickness = 0.75.dp, color = OutlineCyanSubtle)
+                CinemaGlowDivider()
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (uiState.hasRecoverableJob) {
-                        OutlinedButton(
+                        CinemaSecondaryButton(
+                            text = if (uiState.isProcessing) "လက်ရှိလုပ်ဆောင်နေမှု ကြည့်ရန်" else "နောက်ဆုံး MP4 ရလဒ် ကြည့်ရန်",
                             onClick = onResumeActiveJob,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.6f)),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("resume_job_button")
-                        ) {
-                            Icon(Icons.Rounded.History, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = if (uiState.isProcessing) "လက်ရှိလုပ်ဆောင်နေမှု ကြည့်ရန်" else "နောက်ဆုံး MP4 ရလဒ် ကြည့်ရန်",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = NeonCyan
-                            )
-                        }
+                            icon = Icons.Rounded.History,
+                            height = 48.dp,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "resume_job_button"
+                        )
                     }
 
-                    Button(
+                    val s = com.example.model.AppStrings.of(apiSettings.appLanguage)
+                    CinemaPrimaryButton(
+                        text = if (uiState.videoMeta == null) {
+                            s.selectVideoFirst
+                        } else {
+                            "${s.startRecap} (${formatMs(uiState.videoMeta.durationMs)} • ${uiState.overlayConfig.qualityOption.label})"
+                        },
                         onClick = {
                             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
                                 androidx.core.content.ContextCompat.checkSelfPermission(
@@ -268,33 +265,12 @@ fun StudioHomeScreen(
                             }
                         },
                         enabled = uiState.videoMeta != null && !uiState.isUploadingVideo,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("start_recap_button"),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = ElectricBlue,
-                            contentColor = Color.White,
-                            disabledContainerColor = DarkBlueCard,
-                            disabledContentColor = SoftBlueText.copy(alpha = 0.6f)
-                        )
-                    ) {
-                        val s = com.example.model.AppStrings.of(apiSettings.appLanguage)
-                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = if (uiState.videoMeta == null) {
-                                s.selectVideoFirst
-                            } else {
-                                "${s.startRecap} (${formatMs(uiState.videoMeta.durationMs)} • ${uiState.overlayConfig.qualityOption.label})"
-                            },
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                        icon = Icons.Rounded.AutoAwesome,
+                        height = 52.dp,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "start_recap_button"
+                    )
                 }
             }
         }
@@ -321,21 +297,21 @@ fun StudioHomeScreen(
                 onBlurResized = { w, h -> onUpdateBlur { it.copy(widthFraction = w, heightFraction = h) } }
             )
 
-            HorizontalDivider(color = OutlineCyanGlow)
+            CinemaGlowDivider()
 
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 val s = com.example.model.AppStrings.of(apiSettings.appLanguage)
                 // Compact 4-across tool tabs (Subtitle, Blur, Output, Mark)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     StudioToolTabPill(
                         title = s.tabSubtitle,
@@ -378,8 +354,8 @@ fun StudioHomeScreen(
                 AnimatedVisibility(visible = uiState.activeToolTab != null) {
                     Card(
                         colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                        shape = RoundedCornerShape(12.dp),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                        shape = RoundedCornerShape(18.dp),
                         border = BorderStroke(1.dp, OutlineCyanGlow),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -409,40 +385,35 @@ fun StudioHomeScreen(
                 }
 
                 // Translation Tone Selector (applies to AI Burmese movie dialogue translation)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = DarkBlueSurface,
+                    border = BorderStroke(1.dp, OutlineCyanSubtle),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = "ဘာသာပြန် လေသံ:",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = SoftBlueText
-                    )
-                    ContentTone.entries.forEach { tone ->
-                        FilterChip(
-                            selected = apiSettings.contentTone == tone,
-                            onClick = { onSelectTone(tone) },
-                            label = {
-                                Text(
-                                    text = tone.shortLabel,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    maxLines = 1
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = NeonCyanContainer,
-                                selectedLabelColor = NeonCyan
-                            ),
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("studio_tone_${tone.name.lowercase()}")
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "ဘာသာပြန် လေသံ:",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = SoftBlueText
                         )
+                        ContentTone.entries.forEach { tone ->
+                            CinemaChip(
+                                label = tone.shortLabel,
+                                selected = apiSettings.contentTone == tone,
+                                onClick = { onSelectTone(tone) },
+                                testTag = "studio_tone_${tone.name.lowercase()}"
+                            )
+                        }
                     }
                 }
-
             }
         }
     }
@@ -456,34 +427,39 @@ private fun StudioToolTabPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        onClick = onClick,
-        modifier = modifier.height(50.dp),
-        shape = RoundedCornerShape(11.dp),
-        color = if (selected) ElectricBlueContainer else DarkBlueCard,
-        border = BorderStroke(
-            width = if (selected) 1.5.dp else 1.dp,
-            color = if (selected) NeonCyan else OutlineCyanGlow
-        )
+    val shape = RoundedCornerShape(14.dp)
+    Box(
+        modifier = modifier
+            .height(56.dp)
+            .clip(shape)
+            .then(
+                if (selected) {
+                    Modifier.background(ElectricBlue)
+                } else {
+                    Modifier
+                        .background(Color.White)
+                        .border(1.dp, OutlineCyanGlow, shape)
+                }
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 4.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.Center,
+            verticalArrangement = Arrangement.spacedBy(3.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = title,
-                tint = if (selected) NeonCyan else SoftBlueText,
-                modifier = Modifier.size(17.dp)
+                tint = if (selected) Color.White else SoftBlueText,
+                modifier = Modifier.size(19.dp)
             )
             Text(
                 text = title,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) NeonCyan else TextWhite,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                color = if (selected) Color.White else TextWhite,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -775,33 +751,25 @@ private fun VideoOutputControlsPanel(
     onUpdate: (VideoAspectRatioOption, VideoQualityOption) -> Unit
 ) {
     Column(
-        modifier = Modifier.padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        modifier = Modifier.padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text("Video Ratio & Quality", style = MaterialTheme.typography.labelLarge, color = NeonCyan, fontWeight = FontWeight.Bold)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             VideoAspectRatioOption.entries.forEach { option ->
-                FilterChip(
+                CinemaChip(
+                    label = option.label,
                     selected = aspectRatioOption == option,
                     onClick = { onUpdate(option, qualityOption) },
-                    label = { Text(option.label, style = MaterialTheme.typography.labelSmall) },
-                    modifier = Modifier.testTag("studio_aspect_${option.name}"),
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = ElectricBlueContainer,
-                        selectedLabelColor = NeonCyan
-                    )
+                    testTag = "studio_aspect_${option.name}"
                 )
             }
             VideoQualityOption.entries.forEach { q ->
-                FilterChip(
+                CinemaChip(
+                    label = q.label,
                     selected = qualityOption == q,
                     onClick = { onUpdate(aspectRatioOption, q) },
-                    label = { Text(q.label, style = MaterialTheme.typography.labelSmall) },
-                    modifier = Modifier.testTag("studio_quality_${q.name}"),
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = ElectricBlueContainer,
-                        selectedLabelColor = NeonCyan
-                    )
+                    testTag = "studio_quality_${q.name}"
                 )
             }
         }
@@ -843,15 +811,8 @@ private fun WatermarkControlsPanel(
                 label = { Text("Watermark စာသား", style = MaterialTheme.typography.labelSmall) },
                 singleLine = true,
                 textStyle = MaterialTheme.typography.labelMedium.copy(color = TextWhite),
-                shape = RoundedCornerShape(10.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = NeonCyan,
-                    unfocusedBorderColor = OutlineCyanGlow,
-                    focusedTextColor = TextWhite,
-                    unfocusedTextColor = TextWhite,
-                    focusedLabelColor = NeonCyan,
-                    unfocusedLabelColor = SoftBlueText
-                ),
+                shape = RoundedCornerShape(14.dp),
+                colors = cinemaTextFieldColors(),
                 modifier = Modifier
                     .weight(1f)
                     .testTag("watermark_name_input")
@@ -859,7 +820,7 @@ private fun WatermarkControlsPanel(
 
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(44.dp)
                     .clip(CircleShape)
                     .background(DeepNavy)
                     .border(1.5.dp, if (logoFile != null) NeonCyan else OutlineCyanGlow, CircleShape)
@@ -878,41 +839,29 @@ private fun WatermarkControlsPanel(
                         imageVector = Icons.Rounded.AddPhotoAlternate,
                         contentDescription = "Logo ရွေးရန်",
                         tint = NeonCyan,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
             }
 
-            Button(
+            CinemaPrimaryButton(
+                text = if (logoFile == null) "Logo" else "ပြောင်း",
                 onClick = onPickLogo,
-                shape = RoundedCornerShape(9.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
-                modifier = Modifier
-                    .height(48.dp)
-                    .testTag("pick_logo_button")
-            ) {
-                Text(
-                    text = if (logoFile == null) "Logo" else "ပြောင်း",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold
-                )
-            }
+                height = 48.dp,
+                shape = RoundedCornerShape(13.dp),
+                testTag = "pick_logo_button"
+            )
 
             if (logoFile != null) {
-                IconButton(
+                CinemaIconButton(
+                    icon = Icons.Rounded.Close,
+                    contentDescription = "Logo ဖယ်ရှားရန်",
                     onClick = onClearLogo,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("clear_logo_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Logo ဖယ်ရှားရန်",
-                        tint = ErrorCrimson,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+                    tint = ErrorCrimson,
+                    containerColor = ErrorCrimson.copy(alpha = 0.12f),
+                    borderColor = ErrorCrimson.copy(alpha = 0.45f),
+                    testTag = "clear_logo_button"
+                )
             }
         }
 
@@ -1045,19 +994,19 @@ private fun CompactStepper(
 ) {
     Surface(
         color = DarkBlueCard,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, OutlineCyanSubtle),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, OutlineCyanGlow.copy(alpha = 0.7f)),
         modifier = modifier.then(if (tag != null) Modifier.testTag(tag) else Modifier)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 2.dp),
+                .padding(horizontal = 6.dp, vertical = 5.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
                 color = SoftBlueText,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -1073,24 +1022,24 @@ private fun CompactStepper(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(28.dp)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(DeepNavy)
-                            .border(1.dp, OutlineCyanGlow, RoundedCornerShape(7.dp)),
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(DarkBlueHighest)
+                            .border(1.dp, OutlineCyanGlow, RoundedCornerShape(10.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Remove,
                             contentDescription = "$label လျှော့မည်",
                             tint = NeonCyan,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                 }
                 Text(
                     text = valueText,
                     style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.ExtraBold,
                     color = TextWhite,
                     textAlign = TextAlign.Center,
                     maxLines = 1
@@ -1101,8 +1050,8 @@ private fun CompactStepper(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(28.dp)
-                            .clip(RoundedCornerShape(7.dp))
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(10.dp))
                             .background(ElectricBlue),
                         contentAlignment = Alignment.Center
                     ) {
@@ -1110,7 +1059,7 @@ private fun CompactStepper(
                             imageVector = Icons.Rounded.Add,
                             contentDescription = "$label တိုးမည်",
                             tint = Color.White,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                 }
@@ -1137,19 +1086,19 @@ private fun Grid9PositionPicker(
 
     Surface(
         color = DarkBlueCard,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, OutlineCyanSubtle),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, OutlineCyanGlow.copy(alpha = 0.7f)),
         modifier = modifier
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 4.dp, horizontal = 2.dp),
+                .padding(vertical = 6.dp, horizontal = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
                 text = "$title • ${selected.label}",
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
                 color = SoftBlueText,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -1158,6 +1107,7 @@ private fun Grid9PositionPicker(
                 Row(horizontalArrangement = Arrangement.Center) {
                     rowItems.forEach { pos ->
                         val isSelected = selected == pos
+                        val cellShape = RoundedCornerShape(9.dp)
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
@@ -1167,13 +1117,16 @@ private fun Grid9PositionPicker(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(if (isSelected) ElectricBlue else DeepNavy)
-                                    .border(
-                                        width = if (isSelected) 1.5.dp else 0.8.dp,
-                                        color = if (isSelected) NeonCyan else OutlineCyanGlow.copy(alpha = 0.6f),
-                                        shape = RoundedCornerShape(7.dp)
+                                    .size(34.dp)
+                                    .clip(cellShape)
+                                    .then(
+                                        if (isSelected) {
+                                            Modifier.background(ElectricBlue)
+                                        } else {
+                                            Modifier
+                                                .background(DarkBlueSurface)
+                                                .border(1.dp, OutlineCyanGlow, cellShape)
+                                        }
                                     ),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -1198,6 +1151,7 @@ private fun MiniToggleChip(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val pillShape = RoundedCornerShape(10.dp)
     Box(
         modifier = Modifier
             .minimumInteractiveComponentSize()
@@ -1206,21 +1160,24 @@ private fun MiniToggleChip(
     ) {
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(7.dp))
-                .background(if (checked) ElectricBlueContainer else DeepNavy)
-                .border(
-                    width = if (checked) 1.2.dp else 0.8.dp,
-                    color = if (checked) NeonCyan else OutlineCyanSubtle,
-                    shape = RoundedCornerShape(7.dp)
+                .clip(pillShape)
+                .then(
+                    if (checked) {
+                        Modifier.background(ElectricBlue)
+                    } else {
+                        Modifier
+                            .background(Color.White)
+                            .border(1.dp, OutlineCyanGlow, pillShape)
+                    }
                 )
-                .padding(horizontal = 8.dp, vertical = 4.dp),
+                .padding(horizontal = 10.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                fontWeight = if (checked) FontWeight.Bold else FontWeight.Normal,
-                color = if (checked) NeonCyan else SoftBlueText,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                fontWeight = if (checked) FontWeight.Bold else FontWeight.SemiBold,
+                color = if (checked) Color.White else TextWhite,
                 maxLines = 1
             )
         }
@@ -1251,18 +1208,31 @@ private fun ColorSwatchCircle(
     ) {
         Box(
             modifier = Modifier
-                .size(24.dp)
+                .size(if (selected) 30.dp else 26.dp)
                 .clip(CircleShape)
-                .background(if (isTransparent) NeonCyanContainer else Color(colorArgb))
                 .border(
-                    width = if (selected) 2.2.dp else 1.dp,
-                    color = if (selected) NeonCyan else OutlineCyanGlow,
+                    width = if (selected) 2.dp else 0.dp,
+                    color = if (selected) NeonCyan else Color.Transparent,
                     shape = CircleShape
-                ),
+                )
+                .padding(if (selected) 2.5.dp else 0.dp),
             contentAlignment = Alignment.Center
         ) {
-            if (isTransparent) {
-                Text("Ø", style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp), color = NeonCyan)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape)
+                    .background(if (isTransparent) NeonCyanContainer else Color(colorArgb))
+                    .border(
+                        width = 1.dp,
+                        color = if (isTransparent) NeonCyan.copy(alpha = 0.6f) else OutlineCyanGlow,
+                        shape = CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                if (isTransparent) {
+                    Text("Ø", style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold), color = NeonCyan)
+                }
             }
         }
     }

@@ -39,21 +39,13 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -81,10 +73,19 @@ import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import com.example.model.PromoClipState
 import com.example.model.VideoAspectRatioOption
+import com.example.ui.components.CinemaGlowDivider
+import com.example.ui.components.CinemaIconButton
+import com.example.ui.components.CinemaIconWell
+import com.example.ui.components.CinemaPrimaryButton
+import com.example.ui.components.CinemaSecondaryButton
+import com.example.ui.components.CinemaSectionCard
+import com.example.ui.components.CinemaStatusBadge
+import com.example.ui.components.CinemaSuccessButton
+import com.example.ui.components.cinemaTextFieldColors
 import com.example.ui.theme.DarkBlueCard
 import com.example.ui.theme.DarkBlueSurface
 import com.example.ui.theme.DeepNavy
-import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.DeepNavyElevated
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.MutedBlueText
 import com.example.ui.theme.NeonCyan
@@ -104,6 +105,7 @@ fun ScriptResultScreen(
     onSaveClipToGallery: () -> Unit,
     onSelectThumbnailCandidate: (String) -> Unit,
     onThumbnailCaptionChange: (String) -> Unit,
+    onPostCaptionChange: (String) -> Unit = {},
     onHashtagsChange: (String) -> Unit,
     onRegenerateThumbnail: () -> Unit,
     onSaveThumbnail: () -> Unit,
@@ -136,35 +138,26 @@ fun ScriptResultScreen(
         containerColor = DeepNavy,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            Surface(
-                color = DarkBlueSurface,
-                shadowElevation = 2.dp,
-                border = BorderStroke(0.5.dp, OutlineCyanSubtle)
-            ) {
+            Column(modifier = Modifier.background(DeepNavyElevated)) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
-                        .padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    IconButton(
+                    CinemaIconButton(
+                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "နောက်သို့",
                         onClick = onBack,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("script_result_back_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "နောက်သို့",
-                            tint = NeonCyan
-                        )
-                    }
+                        testTag = "script_result_back_btn"
+                    )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "ရလဒ် • Clip Video",
                             style = MaterialTheme.typography.titleMedium,
-                            color = NeonCyan,
+                            color = TextWhite,
                             fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -178,25 +171,21 @@ fun ScriptResultScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(
+                    CinemaIconButton(
+                        icon = Icons.Rounded.Settings,
+                        contentDescription = "Settings ဖွင့်ရန်",
                         onClick = onOpenSettings,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("script_result_settings_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Settings,
-                            contentDescription = "Settings ဖွင့်ရန်",
-                            tint = NeonCyan
-                        )
-                    }
+                        testTag = "script_result_settings_btn"
+                    )
                 }
+                CinemaGlowDivider()
             }
         }
     ) { innerPadding ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .background(Brush.verticalGradient(listOf(DeepNavy, DarkBlueSurface.copy(alpha = 0.45f), DeepNavy)))
                 .padding(innerPadding),
             contentAlignment = Alignment.TopCenter
         ) {
@@ -209,18 +198,12 @@ fun ScriptResultScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // --- Card 1: Playable Clip Video MP4 + Save ---
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.7f)),
-                    modifier = Modifier.fillMaxWidth()
+                CinemaSectionCard(
+                    borderColor = EmeraldSuccess.copy(alpha = 0.68f),
+                    containerColor = DarkBlueSurface,
+                    contentPadding = PaddingValues(14.dp),
+                    verticalSpacing = 10.dp
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -228,9 +211,9 @@ fun ScriptResultScreen(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Rounded.MovieCreation, contentDescription = null, tint = EmeraldSuccess, modifier = Modifier.size(18.dp))
+                                CinemaIconWell(icon = Icons.Rounded.MovieCreation, tint = EmeraldSuccess, size = 32.dp, iconSize = 17.dp)
                                 Text(
                                     text = "1. Clip Video (MP4)",
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
@@ -238,17 +221,10 @@ fun ScriptResultScreen(
                                 )
                             }
                             if (state.outputClipDurationMs > 0L) {
-                                Surface(
-                                    color = EmeraldSuccess.copy(alpha = 0.16f),
-                                    shape = RoundedCornerShape(8.dp)
-                                ) {
-                                    Text(
-                                        text = formatMs(state.outputClipDurationMs),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = EmeraldSuccess,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                    )
-                                }
+                                CinemaStatusBadge(
+                                    text = formatMs(state.outputClipDurationMs),
+                                    color = EmeraldSuccess
+                                )
                             }
                         }
 
@@ -321,34 +297,22 @@ fun ScriptResultScreen(
                                 }
                             }
 
-                            Button(
+                            CinemaSuccessButton(
+                                text = if (state.savedClipGalleryUri != null) {
+                                    "Gallery ထဲ သိမ်းပြီးပါပြီ (${formatMs(state.outputClipDurationMs)})"
+                                } else {
+                                    "Gallery ထဲ သိမ်းမည် (MP4)"
+                                },
+                                icon = if (state.savedClipGalleryUri != null) Icons.Rounded.CheckCircle else Icons.Rounded.Download,
                                 onClick = onSaveClipToGallery,
-                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess, contentColor = Color.White),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("promo_save_mp4_btn")
-                            ) {
-                                Icon(
-                                    imageVector = if (state.savedClipGalleryUri != null) Icons.Rounded.CheckCircle else Icons.Rounded.Download,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = if (state.savedClipGalleryUri != null) {
-                                        "Gallery ထဲ သိမ်းပြီးပါပြီ (${formatMs(state.outputClipDurationMs)})"
-                                    } else {
-                                        "Gallery ထဲ သိမ်းမည် (MP4)"
-                                    },
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                                )
-                            }
+                                modifier = Modifier.fillMaxWidth(),
+                                testTag = "promo_save_mp4_btn"
+                            )
 
                             // Direct Share row (zero Gallery hunt: TikTok / Facebook / Telegram / More)
                             val shareCaption = buildString {
-                                if (state.thumbnailCaption.isNotBlank()) append(state.thumbnailCaption.trim())
+                                val mainCap = state.postCaption.ifBlank { state.thumbnailCaption }.trim()
+                                if (mainCap.isNotBlank()) append(mainCap)
                                 if (state.hashtagsText.isNotBlank()) {
                                     if (isNotEmpty()) append("\n\n")
                                     append(state.hashtagsText.trim())
@@ -358,7 +322,11 @@ fun ScriptResultScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                OutlinedButton(
+                                CinemaSecondaryButton(
+                                    text = "Share",
+                                    icon = Icons.Rounded.Share,
+                                    accentColor = NeonCyan,
+                                    horizontalPadding = 8.dp,
                                     onClick = {
                                         com.example.util.ShareHelper.shareMediaFile(
                                             context = context,
@@ -368,19 +336,13 @@ fun ScriptResultScreen(
                                             chooserTitle = "MP4 Share လုပ်ရန်"
                                         )
                                     },
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                                    border = BorderStroke(1.dp, NeonCyan),
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .testTag("promo_share_mp4_btn")
-                                ) {
-                                    Icon(Icons.Rounded.Share, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Share", style = MaterialTheme.typography.labelSmall, color = NeonCyan, maxLines = 1)
-                                }
-                                OutlinedButton(
+                                    modifier = Modifier.weight(1.15f),
+                                    testTag = "promo_share_mp4_btn"
+                                )
+                                CinemaSecondaryButton(
+                                    text = "TikTok",
+                                    accentColor = SoftBlueText,
+                                    horizontalPadding = 6.dp,
                                     onClick = {
                                         com.example.util.ShareHelper.shareMediaFile(
                                             context = context,
@@ -394,17 +356,13 @@ fun ScriptResultScreen(
                                             )
                                         )
                                     },
-                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
-                                    border = BorderStroke(1.dp, OutlineCyanGlow),
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .testTag("promo_share_tiktok_btn")
-                                ) {
-                                    Text("TikTok", style = MaterialTheme.typography.labelSmall, color = TextWhite, maxLines = 1)
-                                }
-                                OutlinedButton(
+                                    modifier = Modifier.weight(1f),
+                                    testTag = "promo_share_tiktok_btn"
+                                )
+                                CinemaSecondaryButton(
+                                    text = "FB",
+                                    accentColor = SoftBlueText,
+                                    horizontalPadding = 6.dp,
                                     onClick = {
                                         com.example.util.ShareHelper.shareMediaFile(
                                             context = context,
@@ -415,17 +373,13 @@ fun ScriptResultScreen(
                                             preferredPackages = listOf(com.example.util.ShareHelper.PKG_FACEBOOK)
                                         )
                                     },
-                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
-                                    border = BorderStroke(1.dp, OutlineCyanGlow),
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .testTag("promo_share_facebook_btn")
-                                ) {
-                                    Text("FB", style = MaterialTheme.typography.labelSmall, color = TextWhite, maxLines = 1)
-                                }
-                                OutlinedButton(
+                                    modifier = Modifier.weight(0.85f),
+                                    testTag = "promo_share_facebook_btn"
+                                )
+                                CinemaSecondaryButton(
+                                    text = "TG",
+                                    accentColor = SoftBlueText,
+                                    horizontalPadding = 6.dp,
                                     onClick = {
                                         com.example.util.ShareHelper.shareMediaFile(
                                             context = context,
@@ -436,16 +390,9 @@ fun ScriptResultScreen(
                                             preferredPackages = listOf(com.example.util.ShareHelper.PKG_TELEGRAM)
                                         )
                                     },
-                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
-                                    border = BorderStroke(1.dp, OutlineCyanGlow),
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .testTag("promo_share_telegram_btn")
-                                ) {
-                                    Text("TG", style = MaterialTheme.typography.labelSmall, color = TextWhite, maxLines = 1)
-                                }
+                                    modifier = Modifier.weight(0.85f),
+                                    testTag = "promo_share_telegram_btn"
+                                )
                             }
                         } else {
                             Text(
@@ -454,22 +401,15 @@ fun ScriptResultScreen(
                                 color = SoftBlueText
                             )
                         }
-                    }
                 }
 
                 // --- Card 2: 9:16 TikTok Thumbnail & Editable Top-Center Caption ---
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, OutlineCyanGlow),
-                    modifier = Modifier.fillMaxWidth()
+                CinemaSectionCard(
+                    borderColor = OutlineCyanGlow,
+                    containerColor = DarkBlueSurface,
+                    contentPadding = PaddingValues(14.dp),
+                    verticalSpacing = 10.dp
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -477,10 +417,10 @@ fun ScriptResultScreen(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
+                                CinemaIconWell(icon = Icons.Rounded.AutoAwesome, tint = NeonCyan, size = 32.dp, iconSize = 17.dp)
                                 Text(
                                     text = "2. TikTok Thumbnail (9:16) & Caption",
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
@@ -489,19 +429,15 @@ fun ScriptResultScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            OutlinedButton(
+                            CinemaSecondaryButton(
+                                text = "ပြန်ထုတ်",
+                                icon = Icons.Rounded.Refresh,
                                 onClick = onRegenerateThumbnail,
                                 enabled = !state.isGeneratingThumbnail && mp4File != null,
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                border = BorderStroke(1.dp, OutlineCyanGlow),
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("promo_regen_thumb_btn")
-                            ) {
-                                Icon(Icons.Rounded.Refresh, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("ပြန်ထုတ်", style = MaterialTheme.typography.labelSmall, color = NeonCyan)
-                            }
+                                loading = state.isGeneratingThumbnail,
+                                horizontalPadding = 10.dp,
+                                testTag = "promo_regen_thumb_btn"
+                            )
                         }
 
                         if (state.isGeneratingThumbnail) {
@@ -633,47 +569,30 @@ fun ScriptResultScreen(
                             minLines = 1,
                             maxLines = 2,
                             textStyle = MaterialTheme.typography.bodySmall.copy(color = TextWhite),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = NeonCyan,
-                                unfocusedBorderColor = OutlineCyanGlow,
-                                focusedContainerColor = DarkBlueCard,
-                                unfocusedContainerColor = DarkBlueCard
-                            ),
-                            shape = RoundedCornerShape(10.dp),
+                            colors = cinemaTextFieldColors(),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("promo_thumb_caption_input")
                         )
 
-                        Button(
+                        CinemaPrimaryButton(
+                            text = when {
+                                state.isSavingThumbnail -> "Thumbnail သိမ်းနေ..."
+                                state.savedThumbnailUri != null -> "Thumbnail သိမ်းပြီးပါပြီ (9:16)"
+                                else -> "Download Thumbnail (9:16)"
+                            },
+                            icon = if (state.savedThumbnailUri != null) Icons.Rounded.CheckCircle else Icons.Rounded.Download,
                             onClick = onSaveThumbnail,
-                            enabled = !state.isSavingThumbnail && state.thumbnailRawFramePath.isNotBlank(),
-                            colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue, contentColor = Color.White),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("promo_download_thumb_btn")
-                        ) {
-                            if (state.isSavingThumbnail) {
-                                CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
-                                Spacer(Modifier.width(8.dp))
-                                Text("Thumbnail သိမ်းနေ...", style = MaterialTheme.typography.labelMedium)
-                            } else {
-                                Icon(
-                                    imageVector = if (state.savedThumbnailUri != null) Icons.Rounded.CheckCircle else Icons.Rounded.Download,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = if (state.savedThumbnailUri != null) "Thumbnail သိမ်းပြီးပါပြီ (9:16)" else "Download Thumbnail (9:16)",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                                )
-                            }
-                        }
+                            enabled = state.thumbnailRawFramePath.isNotBlank(),
+                            loading = state.isSavingThumbnail,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "promo_download_thumb_btn"
+                        )
 
-                        OutlinedButton(
+                        CinemaSecondaryButton(
+                            text = "Share Thumbnail (9:16)",
+                            icon = Icons.Rounded.Share,
                             onClick = {
                                 onPrepareThumbnailForShare(state.thumbnailRawFramePath, state.thumbnailCaption) { outFile ->
                                     val target = outFile ?: state.thumbnailRawFramePath.takeIf { it.isNotBlank() }?.let { File(it) }
@@ -689,104 +608,99 @@ fun ScriptResultScreen(
                                 }
                             },
                             enabled = state.thumbnailRawFramePath.isNotBlank(),
-                            border = BorderStroke(1.dp, NeonCyan),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("promo_share_thumb_btn")
-                        ) {
-                            Icon(Icons.Rounded.Share, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Share Thumbnail (9:16)", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = NeonCyan)
-                        }
-                    }
+                            accentColor = NeonCyan,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "promo_share_thumb_btn"
+                        )
                 }
 
-                // --- Card 3: TikTok Hashtags + Copy All ---
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = DarkBlueSurface),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, OutlineCyanGlow),
-                    modifier = Modifier.fillMaxWidth()
+                // --- Card 3: TikTok Caption (above) + Hashtags (below) + Combined Copy All ---
+                CinemaSectionCard(
+                    borderColor = OutlineCyanGlow,
+                    containerColor = DarkBlueSurface,
+                    contentPadding = PaddingValues(14.dp),
+                    verticalSpacing = 10.dp
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
                         Text(
-                            text = "3. TikTok Hashtags",
+                            text = "3. TikTok Caption & Hashtags",
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                             color = TextWhite
                         )
 
                         OutlinedTextField(
+                            value = state.postCaption,
+                            onValueChange = {
+                                copiedHashtags = false
+                                onPostCaptionChange(it)
+                            },
+                            label = {
+                                Text("TikTok Caption (AI ဇာတ်လမ်းသုံးသပ်)", style = MaterialTheme.typography.labelSmall, color = SoftBlueText)
+                            },
+                            placeholder = {
+                                Text("AI ရေးပေးသော Caption ကို ပြင်ရေးနိုင်ပါသည်...", style = MaterialTheme.typography.bodySmall, color = MutedBlueText)
+                            },
+                            minLines = 3,
+                            maxLines = 5,
+                            textStyle = MaterialTheme.typography.bodySmall.copy(color = TextWhite),
+                            colors = cinemaTextFieldColors(),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("promo_post_caption_input")
+                        )
+
+                        OutlinedTextField(
                             value = state.hashtagsText,
-                            onValueChange = onHashtagsChange,
+                            onValueChange = {
+                                copiedHashtags = false
+                                onHashtagsChange(it)
+                            },
+                            label = {
+                                Text("TikTok Hashtags", style = MaterialTheme.typography.labelSmall, color = SoftBlueText)
+                            },
                             placeholder = {
                                 Text("#Foryou #fyp #MyanmarTikTok ...", style = MaterialTheme.typography.bodySmall, color = MutedBlueText)
                             },
                             minLines = 2,
                             maxLines = 4,
                             textStyle = MaterialTheme.typography.bodySmall.copy(color = NeonCyan),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = NeonCyan,
-                                unfocusedBorderColor = OutlineCyanGlow,
-                                focusedContainerColor = DarkBlueCard,
-                                unfocusedContainerColor = DarkBlueCard
-                            ),
-                            shape = RoundedCornerShape(10.dp),
+                            colors = cinemaTextFieldColors(),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("promo_hashtags_input")
                         )
 
-                        OutlinedButton(
+                        val combinedCopyText = buildString {
+                            if (state.postCaption.isNotBlank()) append(state.postCaption.trim())
+                            if (state.hashtagsText.isNotBlank()) {
+                                if (isNotEmpty()) append("\n\n")
+                                append(state.hashtagsText.trim())
+                            }
+                        }
+                        CinemaPrimaryButton(
+                            text = if (copiedHashtags) "Caption + Hashtags ကူးပြီးပါပြီ!" else "Copy All (Caption + Hashtags)",
+                            icon = if (copiedHashtags) Icons.Rounded.CheckCircle else Icons.Rounded.ContentCopy,
                             onClick = {
-                                if (state.hashtagsText.isNotBlank()) {
-                                    clipboardManager.setText(AnnotatedString(state.hashtagsText.trim()))
+                                if (combinedCopyText.isNotEmpty()) {
+                                    clipboardManager.setText(AnnotatedString(combinedCopyText))
                                     copiedHashtags = true
                                 }
                             },
-                            enabled = state.hashtagsText.isNotBlank(),
-                            border = BorderStroke(1.dp, if (copiedHashtags) EmeraldSuccess else NeonCyan),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("promo_copy_hashtags_btn")
-                        ) {
-                            Icon(
-                                imageVector = if (copiedHashtags) Icons.Rounded.CheckCircle else Icons.Rounded.ContentCopy,
-                                contentDescription = null,
-                                tint = if (copiedHashtags) EmeraldSuccess else NeonCyan,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = if (copiedHashtags) "Hashtags Copy ကူးပြီးပါပြီ!" else "Copy All Hashtags",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = if (copiedHashtags) EmeraldSuccess else NeonCyan
-                            )
-                        }
-                    }
+                            enabled = combinedCopyText.isNotEmpty(),
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "promo_copy_hashtags_btn"
+                        )
                 }
 
-                OutlinedButton(
+                CinemaSecondaryButton(
+                    text = "Script သို့ ပြန်သွားပြီး ပြင်မည်",
+                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
                     onClick = onBack,
-                    border = BorderStroke(1.dp, OutlineCyanGlow),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("script_result_edit_again_btn")
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Script သို့ ပြန်သွားပြီး ပြင်မည်", color = NeonCyan, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
-                }
+                    accentColor = NeonCyan,
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "script_result_edit_again_btn"
+                )
             }
         }
     }

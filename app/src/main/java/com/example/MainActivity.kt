@@ -7,22 +7,27 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoGraph
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MovieFilter
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -35,11 +40,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -70,17 +84,20 @@ import com.example.ui.screens.ScriptProcessingScreen
 import com.example.ui.screens.ScriptResultScreen
 import com.example.ui.screens.ScriptScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.components.CinemaGlowDivider
 import com.example.ui.screens.StudioHomeScreen
 import com.example.ui.theme.DarkBlueCard
 import com.example.ui.theme.DarkBlueSurface
 import com.example.ui.theme.DeepNavy
 import com.example.ui.theme.DeepNavyElevated
+import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ElectricBlueContainer
 import com.example.ui.theme.NTRecapTheme
 import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.OutlineCyanGlow
 import com.example.ui.theme.OutlineCyanSubtle
 import com.example.ui.theme.SoftBlueText
+import com.example.ui.theme.TextWhite
 import com.example.viewmodel.StudioViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
@@ -91,8 +108,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+            statusBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
         )
         setContent {
             NTRecapTheme {
@@ -254,17 +271,18 @@ private fun StudioShell(
         bottomBar = {
             Column(
                 modifier = Modifier
+                    .fillMaxWidth()
                     .background(DeepNavyElevated)
                     .navigationBarsPadding()
             ) {
-                HorizontalDivider(
-                    thickness = 0.75.dp,
-                    color = OutlineCyanSubtle
-                )
-                NavigationBar(
-                    containerColor = DeepNavyElevated,
-                    tonalElevation = 0.dp,
-                    modifier = Modifier.testTag("main_bottom_navigation")
+                CinemaGlowDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .testTag("main_bottom_navigation"),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     AppTab.entries.forEach { tab ->
                         val icon = when (tab) {
@@ -277,32 +295,43 @@ private fun StudioShell(
                         val tabTitle = strings.tabLabel(tab)
                         val isSelected = currentRoute == tab.route ||
                             (tab == AppTab.SCRIPT && (currentRoute == ROUTE_SCRIPT_PROCESSING || currentRoute == ROUTE_SCRIPT_RESULT))
-                        NavigationBarItem(
-                            selected = isSelected,
-                            onClick = { navigateToTab(tab) },
-                            icon = {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = tabTitle
+                        val pillShape = RoundedCornerShape(12.dp)
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 52.dp)
+                                .clip(pillShape)
+                                .semantics { selected = isSelected }
+                                .then(
+                                    if (isSelected) {
+                                        Modifier.background(ElectricBlueContainer.copy(alpha = 0.72f))
+                                    } else {
+                                        Modifier
+                                    }
                                 )
-                            },
-                            label = {
-                                Text(
-                                    text = tabTitle,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = NeonCyan,
-                                selectedTextColor = NeonCyan,
-                                indicatorColor = ElectricBlueContainer,
-                                unselectedIconColor = SoftBlueText.copy(alpha = 0.78f),
-                                unselectedTextColor = SoftBlueText.copy(alpha = 0.78f)
-                            ),
-                            modifier = Modifier.testTag("nav_tab_${tab.route}")
-                        )
+                                .clickable(role = Role.Tab, onClick = { navigateToTab(tab) })
+                                .padding(horizontal = 4.dp, vertical = 6.dp)
+                                .testTag("nav_tab_${tab.route}"),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = tabTitle,
+                                tint = if (isSelected) ElectricBlue else SoftBlueText,
+                                modifier = Modifier.size(21.dp)
+                            )
+                            Text(
+                                text = tabTitle,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = if (isSelected) ElectricBlue else SoftBlueText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -376,6 +405,7 @@ private fun StudioShell(
                     onDownloadVideo = studioViewModel::downloadVideoToGallery,
                     onGoToStudio = { navigateToTab(AppTab.STUDIO) },
                     onThumbnailCaptionChange = studioViewModel::updateThumbnailCaption,
+                    onPostCaptionChange = studioViewModel::updateThumbnailPostCaption,
                     onHashtagsChange = studioViewModel::updateThumbnailHashtagsText,
                     onSelectThumbnailCandidate = studioViewModel::selectThumbnailCandidate,
                     onRegenerateThumbnail = { studioViewModel.generateTikTokThumbnailAndHashtags(forceRegenerate = true) },
@@ -483,6 +513,7 @@ private fun StudioShell(
                     onSaveClipToGallery = studioViewModel::savePromoClipToGallery,
                     onSelectThumbnailCandidate = studioViewModel::selectPromoThumbnailCandidate,
                     onThumbnailCaptionChange = studioViewModel::updatePromoThumbnailCaption,
+                    onPostCaptionChange = studioViewModel::updatePromoPostCaption,
                     onHashtagsChange = studioViewModel::updatePromoHashtagsText,
                     onRegenerateThumbnail = { studioViewModel.generatePromoThumbnailAndHashtags() },
                     onSaveThumbnail = studioViewModel::savePromoThumbnailToGallery,

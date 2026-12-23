@@ -443,6 +443,7 @@ data class ScriptDraft(
     val topicPrompt: String = "",
     val scriptText: String = "",
     val thumbnailCaption: String = "",
+    val postCaption: String = "",
     val hashtagsText: String = "",
     val tone: ContentTone = ContentTone.STANDARD,
     val hookTitleEnabled: Boolean = false,
@@ -459,6 +460,7 @@ data class ScriptDraft(
         put("topicPrompt", topicPrompt)
         put("scriptText", scriptText)
         put("thumbnailCaption", thumbnailCaption)
+        put("postCaption", postCaption)
         put("hashtagsText", hashtagsText)
         put("tone", tone.name)
         put("hookTitleEnabled", hookTitleEnabled)
@@ -481,6 +483,7 @@ data class ScriptDraft(
                     topicPrompt = o.optString("topicPrompt", ""),
                     scriptText = o.optString("scriptText", ""),
                     thumbnailCaption = o.optString("thumbnailCaption", ""),
+                    postCaption = o.optString("postCaption", ""),
                     hashtagsText = o.optString("hashtagsText", ""),
                     tone = ContentTone.fromName(o.optString("tone")),
                     hookTitleEnabled = o.optBoolean("hookTitleEnabled", false),
@@ -556,6 +559,7 @@ data class PromoClipState(
     val savedClipGalleryUri: String? = null,
     val savedWavPathLabel: String? = null,
     val thumbnailCaption: String = "",
+    val postCaption: String = "",
     val hashtagsText: String = "",
     val thumbnailCandidatePaths: List<String> = emptyList(),
     val thumbnailRawFramePath: String = "",
@@ -614,7 +618,7 @@ enum class PipelineStepType(val label: String, val subtitle: String) {
     TRANSLATE("မြန်မာဘာသာ ပြောင်းလဲခြင်း", "Gemini / Groq ဖြင့် နေ့စဉ်သုံး မြန်မာ Unicode စကားပြော ပြောင်းနေသည်"),
     VOICEOVER("မြန်မာအသံ ထုတ်လုပ်ခြင်း", "မြန်မာအသံ ဖန်တီးနေသည်"),
     SYNC_TIMELINE("စာတန်းထိုး ပြင်ဆင်ခြင်း", "တကယ့် Audio Duration ဖြင့် Timeline နှင့် Timing တိုက်စစ်နေသည်"),
-    PREPARE_RENDER("ဗီဒီယို Render အတွက် ပြင်ဆင်ခြင်း", "Dialogue ဖျောက်ပြီး BGM/SFX + မြန်မာအသံ Pipeline ပြင်ဆင်နေသည်")
+    PREPARE_RENDER("ဗီဒီယို Render နှင့် TikTok အချက်အလက် ထုတ်လုပ်ခြင်း", "MP4 ပေါင်းစည်းခြင်း၊ 9:16 Thumbnail၊ AI Caption နှင့် Hashtags အပြီးသတ်နေသည်")
 }
 
 enum class PipelineStepStatus {

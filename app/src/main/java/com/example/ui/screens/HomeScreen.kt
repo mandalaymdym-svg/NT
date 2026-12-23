@@ -31,17 +31,17 @@ import androidx.compose.material.icons.rounded.MovieCreation
 import androidx.compose.material.icons.rounded.PlayLesson
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import com.example.ui.components.CinemaIconWell
+import com.example.ui.components.CinemaPrimaryButton
+import com.example.ui.components.CinemaSecondaryButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -116,7 +116,7 @@ fun HomeScreen(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .matchParentSize()
-                        .alpha(0.55f)
+                        .alpha(0.10f)
                 )
                 Box(
                     modifier = Modifier
@@ -124,9 +124,9 @@ fun HomeScreen(
                         .background(
                             Brush.horizontalGradient(
                                 colorStops = arrayOf(
-                                    0.0f to DeepNavy.copy(alpha = 0.94f),
-                                    0.58f to DarkBlueSurface.copy(alpha = 0.80f),
-                                    1.0f to DeepNavy.copy(alpha = 0.48f)
+                                    0.0f to Color.White.copy(alpha = 0.96f),
+                                    0.6f to Color(0xFFF0F6FF).copy(alpha = 0.92f),
+                                    1.0f to Color(0xFFE0EEFF).copy(alpha = 0.85f)
                                 )
                             )
                         )
@@ -138,8 +138,8 @@ fun HomeScreen(
                             Brush.verticalGradient(
                                 colorStops = arrayOf(
                                     0.0f to Color.Transparent,
-                                    0.65f to DeepNavy.copy(alpha = 0.35f),
-                                    1.0f to DeepNavy.copy(alpha = 0.88f)
+                                    0.72f to Color.White.copy(alpha = 0.35f),
+                                    1.0f to Color.White.copy(alpha = 0.85f)
                                 )
                             )
                         )
@@ -254,30 +254,14 @@ fun HomeScreen(
 
                     Spacer(Modifier.height(4.dp))
 
-                    Button(
+                    CinemaPrimaryButton(
+                        text = strings.createNewRecap,
+                        icon = Icons.Rounded.AddCircleOutline,
                         onClick = onCreateRecapClick,
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = ElectricBlue,
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("home_create_recap_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AddCircleOutline,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = strings.createNewRecap,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                        height = 54.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "home_create_recap_button"
+                    )
                 }
             }
         }
@@ -365,21 +349,13 @@ fun HomeScreen(
                         )
                     }
                     if (!keysReady) {
-                        OutlinedButton(
+                        CinemaSecondaryButton(
+                            text = if (strings.isEnglish) "Add Key" else "Key ထည့်မည်",
                             onClick = onOpenSettingsClick,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.7f)),
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("home_open_api_settings_button")
-                        ) {
-                            Text(
-                                text = if (strings.isEnglish) "Add Key" else "Key ထည့်မည်",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = AmberWarning,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
+                            accentColor = AmberWarning,
+                            horizontalPadding = 12.dp,
+                            testTag = "home_open_api_settings_button"
+                        )
                     }
                 }
 
@@ -611,21 +587,12 @@ private fun HomeShortcutTile(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = accentColor.copy(alpha = 0.16f),
-                border = BorderStroke(0.8.dp, accentColor.copy(alpha = 0.35f)),
-                modifier = Modifier.size(40.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = accentColor,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
+            CinemaIconWell(
+                icon = icon,
+                tint = accentColor,
+                size = 42.dp,
+                iconSize = 21.dp
+            )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
