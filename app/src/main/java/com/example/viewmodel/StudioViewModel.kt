@@ -871,15 +871,15 @@ class StudioViewModel(
                 _diagnosticState.update {
                     it.copy(
                         proxyConnected = if (savedUrl.isBlank()) null else true,
-                        proxyStatus = if (savedUrl.isBlank()) "မသတ်မှတ်ထားပါ (Direct)" else "သိမ်းဆည်းပြီး • Test ဖြင့် စစ်ဆေးပါ"
+                        proxyStatus = if (savedUrl.isBlank()) "Optional" else "Ready"
                     )
                 }
                 _uiState.update {
                     it.copy(
                         userNotice = if (savedUrl.isBlank()) {
-                            "Cloudflare Worker URL ကို ဖယ်ရှားလိုက်ပါပြီ (Direct)"
+                            "Cloudflare Worker URL ကို ဖယ်ရှားလိုက်ပါပြီ"
                         } else {
-                            "Cloudflare Worker URL သိမ်းဆည်းပြီးပါပြီ (VPN မပါဘဲ သုံးနိုင်ပါပြီ)"
+                            "Cloudflare Worker URL သိမ်းဆည်းပြီးပါပြီ"
                         }
                     )
                 }
@@ -895,13 +895,13 @@ class StudioViewModel(
         val trimmed = rawUrl.trim()
         if (trimmed.isEmpty()) {
             _diagnosticState.update {
-                it.copy(proxyConnected = false, proxyStatus = "Cloudflare Worker URL ထည့်သွင်းပါ")
+                it.copy(proxyConnected = false, proxyStatus = "URL ထည့်သွင်းပါ")
             }
             return
         }
         viewModelScope.launch {
             _diagnosticState.update {
-                it.copy(isTesting = true, proxyStatus = "Cloudflare Worker စစ်ဆေးနေသည်...")
+                it.copy(isTesting = true, proxyStatus = "စစ်ဆေးနေသည်...")
             }
             val res = runCatching { apiClient.testProxyConnection(trimmed) }
             _diagnosticState.update {
@@ -909,7 +909,7 @@ class StudioViewModel(
                     isTesting = false,
                     proxyConnected = res.isSuccess,
                     proxyStatus = res.fold(
-                        onSuccess = { msg -> msg },
+                        onSuccess = { "Ready" },
                         onFailure = { err -> err.message?.takeIf { s -> s.isNotBlank() } ?: "ချိတ်ဆက်၍ မရပါ" }
                     )
                 )
@@ -927,7 +927,7 @@ class StudioViewModel(
                 _diagnosticState.update {
                     it.copy(
                         isTesting = true,
-                        proxyStatus = if (testProxy.isNotBlank()) "Cloudflare Worker စစ်ဆေးနေသည်..." else "မသတ်မှတ်ထားပါ (Direct)",
+                        proxyStatus = if (testProxy.isNotBlank()) "စစ်ဆေးနေသည်..." else "Optional",
                         groqStatus = if (creds.groqPrimaryKey.isNotBlank()) "စစ်ဆေးနေသည်..." else "Key မထည့်ရသေးပါ",
                         geminiStatus = if (creds.geminiKey.isNotBlank()) "စစ်ဆေးနေသည်..." else "Key မထည့်ရသေးပါ",
                         assemblyStatus = if (creds.assemblyAiKey.isNotBlank()) "စစ်ဆေးနေသည်..." else "Key မထည့်ရသေးပါ",
@@ -963,9 +963,9 @@ class StudioViewModel(
                         isTesting = false,
                         proxyConnected = proxyRes?.isSuccess,
                         proxyStatus = proxyRes?.fold(
-                            onSuccess = { s -> s },
+                            onSuccess = { "Ready" },
                             onFailure = { e -> e.message?.takeIf { m -> m.isNotBlank() } ?: "ချိတ်ဆက်၍ မရပါ" }
-                        ) ?: "မသတ်မှတ်ထားပါ (Direct)",
+                        ) ?: "Optional",
                     groqConnected = groqRes?.isSuccess,
                     groqStatus = groqRes?.fold(
                         onSuccess = { s -> s },

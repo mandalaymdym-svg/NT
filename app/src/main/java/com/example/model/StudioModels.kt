@@ -211,7 +211,7 @@ data class ProviderDiagnosticState(
     val naraConnected: Boolean? = null,
     val naraStatus: String = "အသင့်ဖြစ်ပါပြီ",
     val proxyConnected: Boolean? = null,
-    val proxyStatus: String = "မသတ်မှတ်ထားပါ (Direct)",
+    val proxyStatus: String = "Optional",
     val isTesting: Boolean = false
 )
 

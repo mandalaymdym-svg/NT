@@ -339,7 +339,7 @@ class RecapApiClient(
                 if (json?.optBoolean("ok", false) != true) {
                     throw IllegalStateException("Cloudflare Worker URL မမှန်ကန်ပါ (health check မအောင်မြင်ပါ)။")
                 }
-                "ချိတ်ဆက်ပြီး • No-VPN Relay အသင့်ဖြစ်ပါပြီ"
+                "Ready"
             }
         } catch (e: Exception) {
             throw IllegalStateException(e.message?.takeIf { it.isNotBlank() } ?: "Cloudflare Worker ချိတ်ဆက်မှု မအောင်မြင်ပါ။", e)
