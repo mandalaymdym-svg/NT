@@ -148,7 +148,9 @@ class SettingsRepository(
             videoQuality = quality,
             appLanguage = AppLanguage.fromCode(prefs[keyAppLanguage]),
             contentTone = com.example.model.ContentTone.fromName(prefs[keyContentTone]),
-            cloudflareWorkerUrl = prefs[keyCloudflareWorkerUrl].orEmpty()
+            cloudflareWorkerUrl = prefs[keyCloudflareWorkerUrl]
+                ?.takeIf { it.isNotBlank() }
+                ?: com.example.model.DEFAULT_CLOUDFLARE_WORKER_URL
         )
     }
 

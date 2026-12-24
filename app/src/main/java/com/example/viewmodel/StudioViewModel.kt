@@ -135,7 +135,9 @@ class StudioViewModel(
         viewModelScope.launch {
             settingsRepo.apiSettingsFlow.collect { latest ->
                 _apiSettings.value = latest
-                apiClient.setProxyBaseUrl(latest.cloudflareWorkerUrl)
+                apiClient.setProxyBaseUrl(
+                    latest.cloudflareWorkerUrl.ifBlank { com.example.model.DEFAULT_CLOUDFLARE_WORKER_URL }
+                )
             }
         }
         viewModelScope.launch {
@@ -861,83 +863,25 @@ class StudioViewModel(
         }
     }
 
-    fun saveCloudflareWorkerUrl(rawUrl: String) {
-        viewModelScope.launch {
-            runCatching {
-                settingsRepo.saveCloudflareWorkerUrl(rawUrl)
-            }.onSuccess { savedUrl ->
-                apiClient.setProxyBaseUrl(savedUrl)
-                _apiSettings.update { it.copy(cloudflareWorkerUrl = savedUrl) }
-                _diagnosticState.update {
-                    it.copy(
-                        proxyConnected = if (savedUrl.isBlank()) null else true,
-                        proxyStatus = if (savedUrl.isBlank()) "Optional" else "Ready"
-                    )
-                }
-                _uiState.update {
-                    it.copy(
-                        userNotice = if (savedUrl.isBlank()) {
-                            "Cloudflare Worker URL ကို ဖယ်ရှားလိုက်ပါပြီ"
-                        } else {
-                            "Cloudflare Worker URL သိမ်းဆည်းပြီးပါပြီ"
-                        }
-                    )
-                }
-            }.onFailure { err ->
-                val msg = err.message ?: "Cloudflare Worker URL မမှန်ကန်ပါ။"
-                _diagnosticState.update { it.copy(proxyConnected = false, proxyStatus = msg) }
-                _uiState.update { it.copy(userNotice = msg) }
-            }
-        }
-    }
-
-    fun testCloudflareWorkerUrl(rawUrl: String) {
-        val trimmed = rawUrl.trim()
-        if (trimmed.isEmpty()) {
-            _diagnosticState.update {
-                it.copy(proxyConnected = false, proxyStatus = "URL ထည့်သွင်းပါ")
-            }
-            return
-        }
-        viewModelScope.launch {
-            _diagnosticState.update {
-                it.copy(isTesting = true, proxyStatus = "စစ်ဆေးနေသည်...")
-            }
-            val res = runCatching { apiClient.testProxyConnection(trimmed) }
-            _diagnosticState.update {
-                it.copy(
-                    isTesting = false,
-                    proxyConnected = res.isSuccess,
-                    proxyStatus = res.fold(
-                        onSuccess = { "Ready" },
-                        onFailure = { err -> err.message?.takeIf { s -> s.isNotBlank() } ?: "ချိတ်ဆက်၍ မရပါ" }
-                    )
-                )
-            }
-        }
-    }
-
     fun testProviderConnections(draftSettings: ApiSettings) {
         viewModelScope.launch {
             val savedProxy = _apiSettings.value.cloudflareWorkerUrl
-            val testProxy = draftSettings.cloudflareWorkerUrl.trim()
+                .ifBlank { com.example.model.DEFAULT_CLOUDFLARE_WORKER_URL }
+            val activeProxy = draftSettings.cloudflareWorkerUrl
+                .trim()
+                .ifBlank { com.example.model.DEFAULT_CLOUDFLARE_WORKER_URL }
             try {
-                apiClient.setProxyBaseUrl(testProxy)
+                apiClient.setProxyBaseUrl(activeProxy)
                 val creds = settingsRepo.resolveBackendCredentials(draftSettings)
                 _diagnosticState.update {
                     it.copy(
                         isTesting = true,
-                        proxyStatus = if (testProxy.isNotBlank()) "စစ်ဆေးနေသည်..." else "Optional",
                         groqStatus = if (creds.groqPrimaryKey.isNotBlank()) "စစ်ဆေးနေသည်..." else "Key မထည့်ရသေးပါ",
                         geminiStatus = if (creds.geminiKey.isNotBlank()) "စစ်ဆေးနေသည်..." else "Key မထည့်ရသေးပါ",
                         assemblyStatus = if (creds.assemblyAiKey.isNotBlank()) "စစ်ဆေးနေသည်..." else "Key မထည့်ရသေးပါ",
                         naraStatus = "မြန်မာအသံ စနစ် စစ်ဆေးနေသည်..."
                     )
                 }
-
-                val proxyRes = if (testProxy.isNotBlank()) {
-                    runCatching { apiClient.testProxyConnection(testProxy) }
-                } else null
 
                 val groqRes = if (creds.groqPrimaryKey.isNotBlank()) {
                     runCatching { apiClient.testGroqConnection(creds.groqPrimaryKey) }
@@ -961,37 +905,32 @@ class StudioViewModel(
                 _diagnosticState.update {
                     it.copy(
                         isTesting = false,
-                        proxyConnected = proxyRes?.isSuccess,
-                        proxyStatus = proxyRes?.fold(
-                            onSuccess = { "Ready" },
-                            onFailure = { e -> e.message?.takeIf { m -> m.isNotBlank() } ?: "ချိတ်ဆက်၍ မရပါ" }
-                        ) ?: "Optional",
-                    groqConnected = groqRes?.isSuccess,
-                    groqStatus = groqRes?.fold(
-                        onSuccess = { s -> s },
-                        onFailure = { e -> RecapApiClient.redactSecrets(e.message, creds.groqPrimaryKey).ifBlank { "မအောင်မြင်ပါ" } }
-                    ) ?: "Key မထည့်ရသေးပါ — Settings တွင် ထည့်သွင်းပါ",
-                    geminiConnected = geminiRes?.isSuccess,
-                    geminiStatus = geminiRes?.fold(
-                        onSuccess = { s -> s },
-                        onFailure = { e -> RecapApiClient.redactSecrets(e.message, creds.geminiKey).ifBlank { "မအောင်မြင်ပါ" } }
-                    ) ?: "Key မထည့်ရသေးပါ",
-                    assemblyConnected = asmRes?.isSuccess,
-                    assemblyStatus = asmRes?.fold(
-                        onSuccess = { s -> s },
-                        onFailure = { e -> RecapApiClient.redactSecrets(e.message, creds.assemblyAiKey).ifBlank { "မအောင်မြင်ပါ" } }
-                    ) ?: if (creds.groqPrimaryKey.isNotBlank() || creds.geminiKey.isNotBlank()) {
-                        "Optional (Backup အဆင်သင့်)"
-                    } else {
-                        "Key မထည့်ရသေးပါ — Settings တွင် ထည့်သွင်းပါ"
-                    },
-                    naraConnected = naraRes.isSuccess,
-                    naraStatus = naraRes.fold(
-                        onSuccess = { s -> s },
-                        onFailure = { e -> RecapApiClient.redactSecrets(e.message, creds.huggingFaceToken).ifBlank { "မြန်မာအသံ စနစ် မရနိုင်ပါ" } }
+                        groqConnected = groqRes?.isSuccess,
+                        groqStatus = groqRes?.fold(
+                            onSuccess = { s -> s },
+                            onFailure = { e -> RecapApiClient.redactSecrets(e.message, creds.groqPrimaryKey).ifBlank { "မအောင်မြင်ပါ" } }
+                        ) ?: "Key မထည့်ရသေးပါ — Settings တွင် ထည့်သွင်းပါ",
+                        geminiConnected = geminiRes?.isSuccess,
+                        geminiStatus = geminiRes?.fold(
+                            onSuccess = { s -> s },
+                            onFailure = { e -> RecapApiClient.redactSecrets(e.message, creds.geminiKey).ifBlank { "မအောင်မြင်ပါ" } }
+                        ) ?: "Key မထည့်ရသေးပါ",
+                        assemblyConnected = asmRes?.isSuccess,
+                        assemblyStatus = asmRes?.fold(
+                            onSuccess = { s -> s },
+                            onFailure = { e -> RecapApiClient.redactSecrets(e.message, creds.assemblyAiKey).ifBlank { "မအောင်မြင်ပါ" } }
+                        ) ?: if (creds.groqPrimaryKey.isNotBlank() || creds.geminiKey.isNotBlank()) {
+                            "Optional (Backup အဆင်သင့်)"
+                        } else {
+                            "Key မထည့်ရသေးပါ — Settings တွင် ထည့်သွင်းပါ"
+                        },
+                        naraConnected = naraRes.isSuccess,
+                        naraStatus = naraRes.fold(
+                            onSuccess = { s -> s },
+                            onFailure = { e -> RecapApiClient.redactSecrets(e.message, creds.huggingFaceToken).ifBlank { "မြန်မာအသံ စနစ် မရနိုင်ပါ" } }
+                        )
                     )
-                )
-            }
+                }
             } finally {
                 apiClient.setProxyBaseUrl(savedProxy)
             }

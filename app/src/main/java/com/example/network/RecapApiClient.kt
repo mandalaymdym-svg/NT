@@ -53,7 +53,7 @@ class RecapApiClient(
     private val naraSpaceCooldownUntilMs = ConcurrentHashMap<String, Long>()
     private val lastWorkingGeminiModel = ConcurrentHashMap<String, String>()
     private val lastWorkingGroqModel = ConcurrentHashMap<String, String>()
-    private val proxyBaseUrl = AtomicReference("")
+    private val proxyBaseUrl = AtomicReference(com.example.model.DEFAULT_CLOUDFLARE_WORKER_URL)
 
     fun setProxyBaseUrl(rawUrl: String) {
         val normalized = rawUrl.trim()
@@ -303,7 +303,7 @@ class RecapApiClient(
         private fun formatHttpProviderError(providerName: String, code: Int, detail: String, keyUsed: String): String {
             val safeDetail = redactSecrets(detail, keyUsed).take(160)
             if (isRegionBlockedMessage(safeDetail)) {
-                return "$providerName ($code): လက်ရှိ Network/ဒေသမှ တိုက်ရိုက်ချိတ်ဆက်ခွင့် ကန့်သတ်ထားပါသည်။ Settings တွင် Cloudflare Worker URL ထည့်ပါ သို့မဟုတ် VPN ချိတ်ဆက်ပြီး ပြန်စမ်းပါ။"
+                return "$providerName ($code): လက်ရှိ Network/ဒေသမှ ချိတ်ဆက်ခွင့် ကန့်သတ်ထားပါသည်။ ခဏစောင့်ပြီး ပြန်စမ်းပါ။"
             }
             return when (code) {
                 401, 403 -> "$providerName ($code): မိမိ၏ API Key မမှန်ကန်ပါ သို့မဟုတ် ခွင့်ပြုချက် မရှိပါ။"

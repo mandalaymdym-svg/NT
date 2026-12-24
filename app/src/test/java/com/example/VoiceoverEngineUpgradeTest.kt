@@ -418,8 +418,8 @@ class VoiceoverEngineUpgradeTest {
                 val req = chain.request()
                 val url = req.url.toString()
                 val json = when {
-                    url.contains("api.groq.com") -> """{"data":[{"id":"llama-3.3-70b-versatile"}]}"""
-                    url.contains("api.assemblyai.com") -> """{"transcripts":[]}"""
+                    url.startsWith("${com.example.model.DEFAULT_CLOUDFLARE_WORKER_URL}/groq/") -> """{"data":[{"id":"llama-3.3-70b-versatile"}]}"""
+                    url.startsWith("${com.example.model.DEFAULT_CLOUDFLARE_WORKER_URL}/assemblyai/") -> """{"transcripts":[]}"""
                     url.contains("gradio_api/info") -> """{"named_endpoints":{"/generate_full":{}}}"""
                     else -> error("Unexpected URL: $url")
                 }

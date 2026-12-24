@@ -6,6 +6,7 @@ const val APP_BRAND_NAME = "NT Recap"
 val APP_VERSION_LABEL: String
     get() = "v${com.example.BuildConfig.VERSION_NAME} (#${com.example.BuildConfig.VERSION_CODE})"
 const val NARA_MINI_MODEL_ID = "YeeNyunn/nara-mini-v1"
+const val DEFAULT_CLOUDFLARE_WORKER_URL = "https://ntrecap.naunttoe-one-minute-recap.workers.dev"
 
 const val ROUTE_SETTINGS = "settings"
 const val ROUTE_PROCESSING = "processing"
@@ -210,8 +211,6 @@ data class ProviderDiagnosticState(
     val assemblyStatus: String = "စစ်ဆေးမထားပါ",
     val naraConnected: Boolean? = null,
     val naraStatus: String = "အသင့်ဖြစ်ပါပြီ",
-    val proxyConnected: Boolean? = null,
-    val proxyStatus: String = "Optional",
     val isTesting: Boolean = false
 )
 
@@ -238,7 +237,7 @@ data class ApiSettings(
     val videoQuality: VideoQualityOption = VideoQualityOption.FHD_1080P,
     val appLanguage: AppLanguage = AppLanguage.MYANMAR,
     val contentTone: ContentTone = ContentTone.STANDARD,
-    val cloudflareWorkerUrl: String = ""
+    val cloudflareWorkerUrl: String = DEFAULT_CLOUDFLARE_WORKER_URL
 ) {
     fun activeGroqKey(): String = groqKey1.trim().ifBlank { groqKey2.trim() }
 
