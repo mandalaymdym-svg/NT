@@ -52,19 +52,45 @@ class RecapApiClient(
     private val lastHealthyNaraSpace = AtomicReference<String?>(null)
     private val naraSpaceCooldownUntilMs = ConcurrentHashMap<String, Long>()
     private val lastWorkingGeminiModel = ConcurrentHashMap<String, String>()
+    private val lastWorkingGroqModel = ConcurrentHashMap<String, String>()
+    private val proxyBaseUrl = AtomicReference("")
+
+    fun setProxyBaseUrl(rawUrl: String) {
+        val normalized = rawUrl.trim()
+        if (normalized.isEmpty()) {
+            proxyBaseUrl.set("")
+            return
+        }
+        val valid = runCatching { normalizeProxyBaseUrl(normalized) }.getOrDefault("")
+        proxyBaseUrl.set(valid)
+    }
+
+    fun currentProxyBaseUrl(): String = proxyBaseUrl.get()
 
     companion object {
         const val NARA_PRIMARY_SPACE_URL = "https://ethanaung1-nara-tts.hf.space"
         const val NARA_MIRROR_SPACE_URL = "https://hugging-apps-nara-mini-v1-tts.hf.space"
         private const val NARA_SPACE_COOLDOWN_MS = 60_000L
-        private const val TRANSLATION_CHUNK_SIZE = 12
-        private const val TRANSLATION_MAX_CONCURRENCY = 3
+        private const val TRANSLATION_CHUNK_SIZE = 18
+        private const val TRANSLATION_MAX_CONCURRENCY = 2
+        private const val GROQ_TRANSLATION_CONCURRENCY = 1
+        private const val GROQ_CHUNK_PACING_MS = 450L
+        private const val MAX_RETRY_AFTER_WAIT_MS = 6_000L
 
         val DEFAULT_GEMINI_MODELS = listOf(
+            "gemini-3.8-flash",
             "gemini-3.5-flash-lite",
             "gemini-3.5-flash",
-            "gemini-2.5-flash",
-            "gemini-2.0-flash"
+            "gemini-2.5-flash"
+        )
+
+        val DEFAULT_GROQ_MODELS = listOf(
+            "openai/gpt-oss-120b",
+            "openai/gpt-oss-20b",
+            "qwen/qwen3-32b",
+            "meta-llama/llama-4-scout-17b-16e-instruct",
+            "llama-3.3-70b-versatile",
+            "llama-3.1-8b-instant"
         )
 
         private val BLOCKED_LOCAL_HOSTS = setOf("localhost", "127.0.0.1", "0.0.0.0", "::1", "10.0.2.2")
@@ -143,6 +169,57 @@ class RecapApiClient(
             }.getOrDefault("default")
         }
 
+        private val RELAY_ORIGIN_MAP = listOf(
+            "https://generativelanguage.googleapis.com/" to "/gemini/",
+            "https://api.groq.com/" to "/groq/",
+            "https://api.assemblyai.com/" to "/assemblyai/"
+        )
+
+        private fun isPrivateOrLoopbackHost(rawHost: String): Boolean {
+            val host = rawHost.lowercase(Locale.US).trim('[', ']')
+            if (host.isBlank() || host in BLOCKED_LOCAL_HOSTS || host.endsWith(".local")) return true
+            val ipv4 = Regex("""^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$""").matchEntire(host)
+            if (ipv4 != null) {
+                val a = ipv4.groupValues[1].toIntOrNull() ?: return true
+                val b = ipv4.groupValues[2].toIntOrNull() ?: return true
+                if (a == 0 || a == 10 || a == 127) return true
+                if (a == 169 && b == 254) return true
+                if (a == 192 && b == 168) return true
+                if (a == 172 && b in 16..31) return true
+            }
+            return false
+        }
+
+        fun normalizeProxyBaseUrl(rawUrl: String): String {
+            val trimmed = rawUrl.trim().trimEnd('/')
+            require(trimmed.startsWith("https://", ignoreCase = true)) {
+                "Cloudflare Worker URL သည် https:// ဖြင့် စတင်ရပါမည်။"
+            }
+            val parsed = runCatching { java.net.URI(trimmed) }.getOrNull()
+                ?: throw IllegalArgumentException("Cloudflare Worker URL ပုံစံ မမှန်ကန်ပါ။")
+            require(parsed.userInfo.isNullOrEmpty() && parsed.query.isNullOrEmpty() && parsed.fragment.isNullOrEmpty()) {
+                "Cloudflare Worker URL တွင် query သို့မဟုတ် credentials မပါဝင်ရပါ။"
+            }
+            val host = parsed.host?.lowercase(Locale.US).orEmpty()
+            require(!isPrivateOrLoopbackHost(host)) {
+                "Localhost သို့မဟုတ် Private Network URL ကို ခွင့်မပြုပါ။"
+            }
+            return trimmed
+        }
+
+        internal fun rewriteUrlWithProxy(directUrl: String, proxyBase: String): String {
+            val cleanDirect = validateHttpsUrl(directUrl)
+            val cleanProxy = proxyBase.trim().trimEnd('/')
+            if (cleanProxy.isEmpty()) return cleanDirect
+            val validProxy = normalizeProxyBaseUrl(cleanProxy)
+            for ((origin, routePrefix) in RELAY_ORIGIN_MAP) {
+                if (cleanDirect.startsWith(origin, ignoreCase = true)) {
+                    return validProxy + routePrefix + cleanDirect.substring(origin.length)
+                }
+            }
+            return cleanDirect
+        }
+
         fun validateHttpsUrl(rawUrl: String): String {
             val trimmed = rawUrl.trim().trimEnd('/')
             require(trimmed.startsWith("https://", ignoreCase = true)) {
@@ -150,7 +227,7 @@ class RecapApiClient(
             }
             val parsed = runCatching { java.net.URI(trimmed) }.getOrNull()
             val host = parsed?.host?.lowercase(Locale.US).orEmpty()
-            require(host.isNotBlank() && host !in BLOCKED_LOCAL_HOSTS) {
+            require(!isPrivateOrLoopbackHost(host)) {
                 "Localhost သို့မဟုတ် မမှန်ကန်သော Server URL ကို ခွင့်မပြုပါ။"
             }
             return trimmed
@@ -204,13 +281,68 @@ class RecapApiClient(
             - Output valid JSON with pure Myanmar Unicode spoken dialogue ONLY.
         """.trimIndent()
 
+        private fun isRegionBlockedMessage(detail: String): Boolean {
+            val lower = detail.lowercase(Locale.US)
+            return lower.contains("location is not supported") ||
+                lower.contains("not available in your country") ||
+                lower.contains("country, region, or territory") ||
+                lower.contains("access denied") && lower.contains("region") ||
+                lower.contains("geo") && lower.contains("restrict")
+        }
+
+        private fun parseRetryAfterMs(headerValue: String?): Long? {
+            val trimmed = headerValue?.trim().orEmpty()
+            if (trimmed.isEmpty()) return null
+            val asSeconds = trimmed.toDoubleOrNull()
+            if (asSeconds != null && asSeconds > 0.0) {
+                return (asSeconds * 1000.0).toLong().coerceIn(500L, MAX_RETRY_AFTER_WAIT_MS)
+            }
+            return null
+        }
+
         private fun formatHttpProviderError(providerName: String, code: Int, detail: String, keyUsed: String): String {
             val safeDetail = redactSecrets(detail, keyUsed).take(160)
+            if (isRegionBlockedMessage(safeDetail)) {
+                return "$providerName ($code): လက်ရှိ Network/ဒေသမှ တိုက်ရိုက်ချိတ်ဆက်ခွင့် ကန့်သတ်ထားပါသည်။ Settings တွင် Cloudflare Worker URL ထည့်ပါ သို့မဟုတ် VPN ချိတ်ဆက်ပြီး ပြန်စမ်းပါ။"
+            }
             return when (code) {
                 401, 403 -> "$providerName ($code): မိမိ၏ API Key မမှန်ကန်ပါ သို့မဟုတ် ခွင့်ပြုချက် မရှိပါ။"
-                429 -> "$providerName (429): မိမိ၏ API Quota / Rate Limit ပြည့်သွားပါသည်။"
+                429 -> "$providerName (429): မိမိ၏ API Quota / Rate Limit ပြည့်သွားပါသည်။ ခဏစောင့်ပြီး ပြန်စမ်းပါ သို့မဟုတ် Settings တွင် အခြား Key/Engine ပြောင်းပါ။"
                 else -> "$providerName ($code): $safeDetail"
             }
+        }
+    }
+
+    private class ProviderHttpException(
+        val code: Int,
+        message: String,
+        val retryAfterMs: Long? = null
+    ) : IllegalStateException(message)
+
+    private fun resolveApiUrl(directUrl: String): String {
+        return rewriteUrlWithProxy(directUrl, proxyBaseUrl.get())
+    }
+
+    suspend fun testProxyConnection(rawProxyUrl: String): String = withContext(Dispatchers.IO) {
+        val cleanProxy = normalizeProxyBaseUrl(rawProxyUrl)
+        val req = Request.Builder()
+            .url("$cleanProxy/health")
+            .get()
+            .build()
+        try {
+            client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException("Cloudflare Worker (${resp.code}): ချိတ်ဆက်၍ မရပါ။")
+                }
+                val json = runCatching { JSONObject(raw) }.getOrNull()
+                if (json?.optBoolean("ok", false) != true) {
+                    throw IllegalStateException("Cloudflare Worker URL မမှန်ကန်ပါ (health check မအောင်မြင်ပါ)။")
+                }
+                "ချိတ်ဆက်ပြီး • No-VPN Relay အသင့်ဖြစ်ပါပြီ"
+            }
+        } catch (e: Exception) {
+            throw IllegalStateException(e.message?.takeIf { it.isNotBlank() } ?: "Cloudflare Worker ချိတ်ဆက်မှု မအောင်မြင်ပါ။", e)
         }
     }
 
@@ -220,7 +352,7 @@ class RecapApiClient(
     suspend fun testGroqConnection(apiKey: String): String = withContext(Dispatchers.IO) {
         val key = apiKey.trim()
         if (key.isEmpty()) throw IllegalArgumentException("Groq ကိုယ်ပိုင် API Key ထည့်သွင်းထားခြင်း မရှိပါ။")
-        val url = validateHttpsUrl("https://api.groq.com/openai/v1/models")
+        val url = resolveApiUrl("https://api.groq.com/openai/v1/models")
         val req = Request.Builder()
             .url(url)
             .header("Authorization", "Bearer $key")
@@ -242,7 +374,7 @@ class RecapApiClient(
     suspend fun testGeminiConnection(apiKey: String): String = withContext(Dispatchers.IO) {
         val key = apiKey.trim()
         if (key.isEmpty()) throw IllegalArgumentException("Gemini ကိုယ်ပိုင် API Key ထည့်သွင်းထားခြင်း မရှိပါ။")
-        val url = validateHttpsUrl("https://generativelanguage.googleapis.com/v1beta/models")
+        val url = resolveApiUrl("https://generativelanguage.googleapis.com/v1beta/models")
         val req = Request.Builder()
             .url(url)
             .header("x-goog-api-key", key)
@@ -264,7 +396,7 @@ class RecapApiClient(
     suspend fun testAssemblyAiConnection(apiKey: String): String = withContext(Dispatchers.IO) {
         val key = apiKey.trim()
         if (key.isEmpty()) throw IllegalArgumentException("AssemblyAI ကိုယ်ပိုင် API Key ထည့်သွင်းထားခြင်း မရှိပါ။")
-        val url = validateHttpsUrl("https://api.assemblyai.com/v2/transcript?limit=1")
+        val url = resolveApiUrl("https://api.assemblyai.com/v2/transcript?limit=1")
         val req = Request.Builder()
             .url(url)
             .header("Authorization", key)
@@ -325,7 +457,7 @@ class RecapApiClient(
 
         onStatus("AssemblyAI သို့ အသံဖိုင် (${audioFile.length() / 1024} KB) ပေးပို့နေသည်...")
         val uploadReq = Request.Builder()
-            .url(validateHttpsUrl("https://api.assemblyai.com/v2/upload"))
+            .url(resolveApiUrl("https://api.assemblyai.com/v2/upload"))
             .header("Authorization", key)
             .post(audioFile.asRequestBody("application/octet-stream".toMediaType()))
             .build()
@@ -345,7 +477,7 @@ class RecapApiClient(
             put("language_detection", true)
         }
         val createReq = Request.Builder()
-            .url("https://api.assemblyai.com/v2/transcript")
+            .url(resolveApiUrl("https://api.assemblyai.com/v2/transcript"))
             .header("Authorization", key)
             .post(createPayload.toString().toRequestBody("application/json".toMediaType()))
             .build()
@@ -362,7 +494,7 @@ class RecapApiClient(
         for (attempt in 0 until 120) {
             delay(if (attempt < 5) 1200L else 2000L)
             val pollReq = Request.Builder()
-                .url("https://api.assemblyai.com/v2/transcript/$transcriptId")
+                .url(resolveApiUrl("https://api.assemblyai.com/v2/transcript/$transcriptId"))
                 .header("Authorization", key)
                 .get()
                 .build()
@@ -415,7 +547,7 @@ class RecapApiClient(
             .build()
 
         val req = Request.Builder()
-            .url(validateHttpsUrl("https://api.groq.com/openai/v1/audio/transcriptions"))
+            .url(resolveApiUrl("https://api.groq.com/openai/v1/audio/transcriptions"))
             .header("Authorization", "Bearer $key")
             .post(body)
             .build()
@@ -509,7 +641,7 @@ class RecapApiClient(
             if (!triedModels.add(modelId)) continue
 
             val req = Request.Builder()
-                .url(validateHttpsUrl("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent"))
+                .url(resolveApiUrl("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent"))
                 .header("x-goog-api-key", key)
                 .post(payload.toString().toRequestBody("application/json".toMediaType()))
                 .build()
@@ -622,7 +754,7 @@ class RecapApiClient(
         if (segments.isEmpty() && transcriptId.isNotBlank() && apiKey.isNotBlank()) {
             onStatus("စာကြောင်းအချိန်မှတ်တမ်းများ ရယူနေသည်...")
             val sentencesReq = Request.Builder()
-                .url("https://api.assemblyai.com/v2/transcript/$transcriptId/sentences")
+                .url(resolveApiUrl("https://api.assemblyai.com/v2/transcript/$transcriptId/sentences"))
                 .header("Authorization", apiKey)
                 .get()
                 .build()
@@ -745,7 +877,13 @@ class RecapApiClient(
         tone: com.example.model.ContentTone = com.example.model.ContentTone.STANDARD
     ): List<TranscriptSegment> = withContext(Dispatchers.IO) {
         val key = apiKey.trim()
-        translateSegmentsChunked(segments, durationMs, tone) { prompt ->
+        translateSegmentsChunked(
+            segments = segments,
+            durationMs = durationMs,
+            tone = tone,
+            maxConcurrency = GROQ_TRANSLATION_CONCURRENCY,
+            interChunkDelayMs = GROQ_CHUNK_PACING_MS
+        ) { prompt ->
             executeGroqWithModelFallback(
                 apiKey = key,
                 systemPrompt = EVERYDAY_SPOKEN_BURMESE_SYSTEM_PROMPT,
@@ -810,25 +948,41 @@ class RecapApiClient(
         segments: List<TranscriptSegment>,
         durationMs: Long,
         tone: com.example.model.ContentTone = com.example.model.ContentTone.STANDARD,
+        maxConcurrency: Int = TRANSLATION_MAX_CONCURRENCY,
+        interChunkDelayMs: Long = 0L,
         invokeModel: suspend (userPrompt: String) -> String
     ): List<TranscriptSegment> = coroutineScope {
         if (segments.isEmpty()) return@coroutineScope emptyList()
         val chunks = segments.chunked(TRANSLATION_CHUNK_SIZE)
-        val semaphore = Semaphore(TRANSLATION_MAX_CONCURRENCY)
+        val effectiveConcurrency = maxConcurrency.coerceAtLeast(1)
+        val semaphore = Semaphore(effectiveConcurrency)
 
-        // Pass 1: translate compact chunks concurrently for faster throughput & fewer skipped lines.
+        // Pass 1: translate compact chunks (sequentially when rate-limit sensitive, or bounded parallel).
         val translatedMap = ConcurrentHashMap<Int, String>()
-        chunks.map { chunk ->
-            async {
-                semaphore.withPermit {
-                    val raw = invokeModel(buildTranslationPrompt(chunk, durationMs, tone))
-                    val parsed = parseTranslatedMap(raw, chunk)
-                    parsed.forEach { (idx, text) ->
-                        if (text.isNotBlank()) translatedMap[idx] = text
-                    }
+        if (effectiveConcurrency == 1) {
+            chunks.forEachIndexed { idx, chunk ->
+                if (idx > 0 && interChunkDelayMs > 0L) {
+                    delay(interChunkDelayMs)
+                }
+                val raw = invokeModel(buildTranslationPrompt(chunk, durationMs, tone))
+                val parsed = parseTranslatedMap(raw, chunk)
+                parsed.forEach { (segIdx, text) ->
+                    if (text.isNotBlank()) translatedMap[segIdx] = text
                 }
             }
-        }.awaitAll()
+        } else {
+            chunks.map { chunk ->
+                async {
+                    semaphore.withPermit {
+                        val raw = invokeModel(buildTranslationPrompt(chunk, durationMs, tone))
+                        val parsed = parseTranslatedMap(raw, chunk)
+                        parsed.forEach { (idx, text) ->
+                            if (text.isNotBlank()) translatedMap[idx] = text
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
 
         var merged = segments.map { seg ->
             val mm = translatedMap[seg.index].orEmpty()
@@ -838,9 +992,10 @@ class RecapApiClient(
         // Pass 2: strictly retry any missing or non-Burmese dialogue lines so nothing stays untranslated.
         val missed = findUntranslatedSegments(segments, merged)
         if (missed.isNotEmpty()) {
-            missed.chunked(8).map { retryChunk ->
+            missed.chunked(10).map { retryChunk ->
                 async {
                     semaphore.withPermit {
+                        if (interChunkDelayMs > 0L) delay(interChunkDelayMs)
                         runCatching {
                             val retryPrompt = buildTranslationPrompt(retryChunk, durationMs, tone) +
                                 "\n\nCRITICAL RETRY: Every segment above MUST be translated into pure Myanmar Unicode script (မြန်မာစာ). Do NOT return English."
@@ -1145,7 +1300,7 @@ class RecapApiClient(
         Return strictly valid JSON ONLY.
     """.trimIndent()
 
-    private fun executeGeminiWithModelFallback(
+    private suspend fun executeGeminiWithModelFallback(
         apiKey: String,
         systemPrompt: String,
         userPrompt: String
@@ -1155,10 +1310,13 @@ class RecapApiClient(
         }
         val keyHash = hashKeyScope(apiKey)
         val queue = ArrayDeque<String>()
-        lastWorkingGeminiModel[keyHash]?.let { queue.addLast(it) }
+        lastWorkingGeminiModel[keyHash]
+            ?.takeUnless { it.startsWith("gemini-2.0") || it.startsWith("gemini-1.") }
+            ?.let { queue.addLast(it) }
         DEFAULT_GEMINI_MODELS.forEach { if (!queue.contains(it)) queue.addLast(it) }
 
         var lastError: Exception? = null
+        var bestNon404Error: Exception? = null
         var discoveredAccountModels = false
         val triedModels = mutableSetOf<String>()
 
@@ -1166,14 +1324,29 @@ class RecapApiClient(
             val modelId = queue.removeFirst().removePrefix("models/").trim()
             if (!triedModels.add(modelId)) continue
 
-            val result = tryGeminiGenerateContent(
+            val disableThinking = shouldDisableThinking(modelId)
+            var result = tryGeminiGenerateContent(
                 apiKey = apiKey,
                 modelId = modelId,
                 systemPrompt = systemPrompt,
                 userPrompt = userPrompt,
                 useJsonMime = true,
-                disableThinking = shouldDisableThinking(modelId)
+                disableThinking = disableThinking
             )
+            // Retry once on transient 429/5xx with short backoff
+            val firstErr = result.exceptionOrNull()
+            if (firstErr is ProviderHttpException && firstErr.code in listOf(429, 500, 502, 503, 504)) {
+                val waitMs = firstErr.retryAfterMs ?: if (firstErr.code == 429) 1_800L else 1_200L
+                delay(waitMs.coerceAtMost(MAX_RETRY_AFTER_WAIT_MS))
+                result = tryGeminiGenerateContent(
+                    apiKey = apiKey,
+                    modelId = modelId,
+                    systemPrompt = systemPrompt,
+                    userPrompt = userPrompt,
+                    useJsonMime = true,
+                    disableThinking = disableThinking
+                )
+            }
             if (result.isSuccess) {
                 lastWorkingGeminiModel[keyHash] = modelId
                 return result.getOrThrow()
@@ -1182,8 +1355,26 @@ class RecapApiClient(
             val err = result.exceptionOrNull()!!
             lastError = err as? Exception ?: IllegalStateException(err.message)
             val msg = err.message.orEmpty()
+            val httpCode = (err as? ProviderHttpException)?.code
 
-            if (msg.contains("(400)") && !msg.contains("model", ignoreCase = true) && !msg.contains("API key", ignoreCase = true)) {
+            if (httpCode == 400 || (msg.contains("(400)") && !msg.contains("API key", ignoreCase = true))) {
+                if (isRegionBlockedMessage(msg) || msg.contains("ဒေသမှ တိုက်ရိုက်ချိတ်ဆက်ခွင့်")) {
+                    throw lastError
+                }
+                if (disableThinking) {
+                    val retryNoThink = tryGeminiGenerateContent(
+                        apiKey = apiKey,
+                        modelId = modelId,
+                        systemPrompt = systemPrompt,
+                        userPrompt = userPrompt,
+                        useJsonMime = true,
+                        disableThinking = false
+                    )
+                    if (retryNoThink.isSuccess) {
+                        lastWorkingGeminiModel[keyHash] = modelId
+                        return retryNoThink.getOrThrow()
+                    }
+                }
                 val retryPlain = tryGeminiGenerateContent(
                     apiKey = apiKey,
                     modelId = modelId,
@@ -1198,41 +1389,43 @@ class RecapApiClient(
                 }
             }
 
-            if (msg.contains("(401)") || msg.contains("(403)") || msg.contains("API key not valid", ignoreCase = true)) {
+            if (httpCode == 401 || httpCode == 403 || msg.contains("(401)") || msg.contains("(403)") ||
+                msg.contains("API key not valid", ignoreCase = true) ||
+                msg.contains("ဒေသမှ တိုက်ရိုက်ချိတ်ဆက်ခွင့်")
+            ) {
                 throw lastError
             }
 
-            if (msg.contains("(429)")) {
-                // Rate limits can apply per-model; discover and try another Flash model before giving up.
-                if (!discoveredAccountModels) {
-                    discoveredAccountModels = true
-                    fetchAvailableGeminiFlashModels(apiKey).forEach { avail ->
-                        if (!triedModels.contains(avail) && !queue.contains(avail)) queue.addLast(avail)
-                    }
-                }
-                continue
-            }
-
-            val isDeprecatedOrMissing = msg.contains("(404)") ||
+            val isDeprecatedOrMissing = httpCode == 404 ||
+                msg.contains("(404)") ||
                 msg.contains("not found", ignoreCase = true) ||
                 msg.contains("not supported", ignoreCase = true) ||
                 msg.contains("no longer available", ignoreCase = true)
+
+            if (!isDeprecatedOrMissing) {
+                bestNon404Error = lastError
+            }
+
             if (isDeprecatedOrMissing && lastWorkingGeminiModel[keyHash] == modelId) {
                 lastWorkingGeminiModel.remove(keyHash)
             }
-            if (!discoveredAccountModels && isDeprecatedOrMissing) {
+
+            if (!discoveredAccountModels && (isDeprecatedOrMissing || httpCode == 429 || msg.contains("(429)"))) {
                 discoveredAccountModels = true
-                fetchAvailableGeminiFlashModels(apiKey).forEach { avail ->
-                    if (!triedModels.contains(avail) && !queue.contains(avail)) queue.addLast(avail)
-                }
+                fetchAvailableGeminiFlashModels(apiKey)
+                    .filterNot { it.startsWith("gemini-2.0") || it.startsWith("gemini-1.") }
+                    .forEach { avail ->
+                        if (!triedModels.contains(avail) && !queue.contains(avail)) queue.addLast(avail)
+                    }
             }
         }
-        throw lastError ?: IllegalStateException("Gemini ဘာသာပြန်ဆိုမှု မအောင်မြင်ပါ။")
+        throw bestNon404Error ?: lastError ?: IllegalStateException("Gemini ဘာသာပြန်ဆိုမှု မအောင်မြင်ပါ။")
     }
 
     private fun shouldDisableThinking(modelId: String): Boolean {
         val lower = modelId.lowercase(Locale.US)
-        return lower.contains("2.5-flash") || lower.contains("3.5-flash") || lower.contains("3.0-flash")
+        return lower.contains("2.5-flash") || lower.contains("3.0-flash") ||
+            lower.contains("3.5-flash") || lower.contains("3.8-flash")
     }
 
     private fun tryGeminiGenerateContent(
@@ -1262,7 +1455,7 @@ class RecapApiClient(
                 }
             })
         }
-        val url = validateHttpsUrl("https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent")
+        val url = resolveApiUrl("https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent")
         val req = Request.Builder()
             .url(url)
             .header("x-goog-api-key", apiKey)
@@ -1273,7 +1466,11 @@ class RecapApiClient(
             client.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    throw IllegalStateException(formatHttpProviderError("Gemini LLM", resp.code, extractErrorMsg(raw, apiKey), apiKey))
+                    throw ProviderHttpException(
+                        code = resp.code,
+                        message = formatHttpProviderError("Gemini LLM", resp.code, extractErrorMsg(raw, apiKey), apiKey),
+                        retryAfterMs = parseRetryAfterMs(resp.header("Retry-After"))
+                    )
                 }
                 val candidates = JSONObject(raw).optJSONArray("candidates")
                 val firstParts = candidates?.optJSONObject(0)
@@ -1298,7 +1495,7 @@ class RecapApiClient(
     private fun fetchAvailableGeminiFlashModels(apiKey: String): List<String> {
         return runCatching {
             val req = Request.Builder()
-                .url(validateHttpsUrl("https://generativelanguage.googleapis.com/v1beta/models"))
+                .url(resolveApiUrl("https://generativelanguage.googleapis.com/v1beta/models"))
                 .header("x-goog-api-key", apiKey)
                 .get()
                 .build()
@@ -1324,51 +1521,78 @@ class RecapApiClient(
         }.getOrDefault(emptyList())
     }
 
-    private fun executeGroqWithModelFallback(
+    private suspend fun executeGroqWithModelFallback(
         apiKey: String,
         systemPrompt: String,
         userPrompt: String,
         useJsonMode: Boolean
     ): String {
-        val candidateModels = linkedSetOf(
-            "llama-3.3-70b-versatile",
-            "meta-llama/llama-4-scout-17b-16e-instruct",
-            "qwen/qwen3-32b",
-            "llama-3.1-8b-instant"
-        )
+        val keyHash = hashKeyScope(apiKey)
+        val queue = ArrayDeque<String>()
+        lastWorkingGroqModel[keyHash]?.let { queue.addLast(it) }
+        DEFAULT_GROQ_MODELS.forEach { if (!queue.contains(it)) queue.addLast(it) }
+
         var lastError: Exception? = null
+        var bestNon404Error: Exception? = null
         var discoveredAccountModels = false
         val triedModels = mutableSetOf<String>()
-        val queue = ArrayDeque(candidateModels)
 
         while (queue.isNotEmpty()) {
             val modelId = queue.removeFirst()
             if (!triedModels.add(modelId)) continue
 
-            val result = tryGroqChatCompletion(apiKey, modelId, systemPrompt, userPrompt, useJsonMode)
-            if (result.isSuccess) return result.getOrThrow()
+            var result = tryGroqChatCompletion(apiKey, modelId, systemPrompt, userPrompt, useJsonMode)
+            val firstErr = result.exceptionOrNull()
+            // Retry once on transient 429/5xx with Retry-After / short backoff before rotating models.
+            if (firstErr is ProviderHttpException && firstErr.code in listOf(429, 500, 502, 503, 504)) {
+                val waitMs = firstErr.retryAfterMs ?: if (firstErr.code == 429) 1_600L else 1_100L
+                delay(waitMs.coerceAtMost(MAX_RETRY_AFTER_WAIT_MS))
+                result = tryGroqChatCompletion(apiKey, modelId, systemPrompt, userPrompt, useJsonMode)
+            }
+            if (result.isSuccess) {
+                lastWorkingGroqModel[keyHash] = modelId
+                return result.getOrThrow()
+            }
 
             val err = result.exceptionOrNull()!!
             lastError = err as? Exception ?: IllegalStateException(err.message)
             val msg = err.message.orEmpty()
+            val httpCode = (err as? ProviderHttpException)?.code
 
-            if (msg.contains("(400)") && useJsonMode && !msg.contains("model", ignoreCase = true)) {
+            if (httpCode == 400 && useJsonMode && !msg.contains("model", ignoreCase = true)) {
                 val retryNoJson = tryGroqChatCompletion(apiKey, modelId, systemPrompt, userPrompt, false)
-                if (retryNoJson.isSuccess) return retryNoJson.getOrThrow()
+                if (retryNoJson.isSuccess) {
+                    lastWorkingGroqModel[keyHash] = modelId
+                    return retryNoJson.getOrThrow()
+                }
             }
 
-            if (msg.contains("(401)") || msg.contains("(403)") || msg.contains("(429)")) {
+            if (httpCode == 401 || httpCode == 403 || msg.contains("(401)") || msg.contains("(403)") ||
+                msg.contains("ဒေသမှ တိုက်ရိုက်ချိတ်ဆက်ခွင့်")
+            ) {
                 throw lastError
             }
 
-            if (!discoveredAccountModels && (msg.contains("(404)") || msg.contains("does not exist", ignoreCase = true))) {
+            val isDeprecatedOrMissing = httpCode == 404 || msg.contains("(404)") ||
+                msg.contains("does not exist", ignoreCase = true) ||
+                msg.contains("decommissioned", ignoreCase = true)
+
+            if (!isDeprecatedOrMissing) {
+                bestNon404Error = lastError
+            } else if (lastWorkingGroqModel[keyHash] == modelId) {
+                lastWorkingGroqModel.remove(keyHash)
+            }
+
+            // On 404 OR 429, discover live active Groq chat models and continue trying alternate models
+            // since Groq rate limits apply per model.
+            if (!discoveredAccountModels && (isDeprecatedOrMissing || httpCode == 429 || msg.contains("(429)"))) {
                 discoveredAccountModels = true
                 fetchAvailableGroqChatModels(apiKey).forEach { avail ->
-                    if (!triedModels.contains(avail)) queue.addLast(avail)
+                    if (!triedModels.contains(avail) && !queue.contains(avail)) queue.addLast(avail)
                 }
             }
         }
-        throw lastError ?: IllegalStateException("Groq ဘာသာပြန်ဆိုမှု မအောင်မြင်ပါ။")
+        throw bestNon404Error ?: lastError ?: IllegalStateException("Groq ဘာသာပြန်ဆိုမှု မအောင်မြင်ပါ။")
     }
 
     private fun tryGroqChatCompletion(
@@ -1396,7 +1620,7 @@ class RecapApiClient(
             })
         }
         val req = Request.Builder()
-            .url("https://api.groq.com/openai/v1/chat/completions")
+            .url(resolveApiUrl("https://api.groq.com/openai/v1/chat/completions"))
             .header("Authorization", "Bearer $apiKey")
             .post(payload.toString().toRequestBody("application/json".toMediaType()))
             .build()
@@ -1405,7 +1629,11 @@ class RecapApiClient(
             client.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    throw IllegalStateException(formatHttpProviderError("Groq LLM", resp.code, extractErrorMsg(raw, apiKey), apiKey))
+                    throw ProviderHttpException(
+                        code = resp.code,
+                        message = formatHttpProviderError("Groq LLM", resp.code, extractErrorMsg(raw, apiKey), apiKey),
+                        retryAfterMs = parseRetryAfterMs(resp.header("Retry-After"))
+                    )
                 }
                 JSONObject(raw)
                     .getJSONArray("choices")
@@ -1419,7 +1647,7 @@ class RecapApiClient(
     private fun fetchAvailableGroqChatModels(apiKey: String): List<String> {
         return runCatching {
             val req = Request.Builder()
-                .url("https://api.groq.com/openai/v1/models")
+                .url(resolveApiUrl("https://api.groq.com/openai/v1/models"))
                 .header("Authorization", "Bearer $apiKey")
                 .get()
                 .build()
@@ -2184,7 +2412,7 @@ class RecapApiClient(
                 }
 
                 val req = Request.Builder()
-                    .url(validateHttpsUrl("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent"))
+                    .url(resolveApiUrl("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent"))
                     .header("x-goog-api-key", key)
                     .post(payload.toString().toRequestBody("application/json".toMediaType()))
                     .build()

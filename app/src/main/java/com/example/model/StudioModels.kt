@@ -210,6 +210,8 @@ data class ProviderDiagnosticState(
     val assemblyStatus: String = "စစ်ဆေးမထားပါ",
     val naraConnected: Boolean? = null,
     val naraStatus: String = "အသင့်ဖြစ်ပါပြီ",
+    val proxyConnected: Boolean? = null,
+    val proxyStatus: String = "မသတ်မှတ်ထားပါ (Direct)",
     val isTesting: Boolean = false
 )
 
@@ -235,7 +237,8 @@ data class ApiSettings(
     val videoAspectRatio: VideoAspectRatioOption = VideoAspectRatioOption.ORIGINAL,
     val videoQuality: VideoQualityOption = VideoQualityOption.FHD_1080P,
     val appLanguage: AppLanguage = AppLanguage.MYANMAR,
-    val contentTone: ContentTone = ContentTone.STANDARD
+    val contentTone: ContentTone = ContentTone.STANDARD,
+    val cloudflareWorkerUrl: String = ""
 ) {
     fun activeGroqKey(): String = groqKey1.trim().ifBlank { groqKey2.trim() }
 

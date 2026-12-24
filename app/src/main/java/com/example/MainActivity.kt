@@ -597,6 +597,8 @@ private fun StudioShell(
                     onSaveSingleKey = studioViewModel::saveSingleApiKey,
                     onDeleteApiKey = studioViewModel::deleteApiKey,
                     onTestSingleProvider = studioViewModel::testSingleProviderConnection,
+                    onSaveWorkerUrl = studioViewModel::saveCloudflareWorkerUrl,
+                    onTestWorkerUrl = studioViewModel::testCloudflareWorkerUrl,
                     onLanguageChange = studioViewModel::updateAppLanguage,
                     onBack = { navController.popBackStack() },
                     userId = com.example.auth.formatShortUserId(currentUser.uid),

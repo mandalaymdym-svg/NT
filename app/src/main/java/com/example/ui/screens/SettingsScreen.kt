@@ -139,6 +139,8 @@ fun SettingsScreen(
     onSaveSingleKey: (ApiKeyField, String) -> Unit = { _, _ -> },
     onDeleteApiKey: (ApiKeyField) -> Unit = {},
     onTestSingleProvider: (ApiKeyField, String) -> Unit = { _, _ -> },
+    onSaveWorkerUrl: (String) -> Unit = {},
+    onTestWorkerUrl: (String) -> Unit = {},
     onLanguageChange: (AppLanguage) -> Unit = {},
     onBack: (() -> Unit)? = null,
     userId: String? = null,
@@ -928,6 +930,77 @@ fun SettingsScreen(
                             connected = diagnosticState.groqConnected ?: if (draft.activeGroqKey().isNotBlank()) true else null,
                             tag = "groq_status"
                         )
+                        ProviderStatusRow(
+                            name = "Cloudflare Relay (No-VPN)",
+                            status = diagnosticState.proxyConnected?.let { diagnosticState.proxyStatus }
+                                ?: if (draft.cloudflareWorkerUrl.isNotBlank()) "Ready" else "Direct",
+                            connected = diagnosticState.proxyConnected ?: if (draft.cloudflareWorkerUrl.isNotBlank()) true else null,
+                            tag = "proxy_status"
+                        )
+                    }
+
+                    CinemaGlowDivider()
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Cloudflare Worker URL (VPN မပါဘဲ သုံးရန်)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextWhite,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "https://your-worker.workers.dev ပုံစံ ထည့်ပါ (မထည့်ပါက Direct ချိတ်ဆက်မည်)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SoftBlueText
+                        )
+                        OutlinedTextField(
+                            value = draft.cloudflareWorkerUrl,
+                            onValueChange = { draft = draft.copy(cloudflareWorkerUrl = it) },
+                            placeholder = { Text("https://nt-recap-relay.yourname.workers.dev") },
+                            singleLine = true,
+                            colors = cinemaTextFieldColors(),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("cloudflare_worker_url_input")
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CinemaPrimaryButton(
+                                text = if (currentSettings.cloudflareWorkerUrl.isNotBlank()) "Update" else "Save",
+                                onClick = { onSaveWorkerUrl(draft.cloudflareWorkerUrl) },
+                                enabled = draft.cloudflareWorkerUrl.isNotBlank(),
+                                height = 48.dp,
+                                modifier = Modifier.weight(1f),
+                                testTag = "save_worker_url_button"
+                            )
+                            CinemaSecondaryButton(
+                                text = "Test",
+                                onClick = { onTestWorkerUrl(draft.cloudflareWorkerUrl) },
+                                enabled = draft.cloudflareWorkerUrl.isNotBlank(),
+                                accentColor = NeonCyan,
+                                horizontalPadding = 10.dp,
+                                modifier = Modifier.weight(0.8f),
+                                testTag = "test_worker_url_button"
+                            )
+                            CinemaIconButton(
+                                icon = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Worker URL ဖျက်မည်",
+                                onClick = {
+                                    draft = draft.copy(cloudflareWorkerUrl = "")
+                                    onSaveWorkerUrl("")
+                                },
+                                enabled = currentSettings.cloudflareWorkerUrl.isNotBlank() || draft.cloudflareWorkerUrl.isNotBlank(),
+                                tint = ErrorCrimson,
+                                containerColor = ErrorCrimson.copy(alpha = 0.12f),
+                                borderColor = ErrorCrimson.copy(alpha = 0.45f),
+                                size = 42.dp,
+                                testTag = "delete_worker_url_button"
+                            )
+                        }
                     }
 
                     CinemaGlowDivider()

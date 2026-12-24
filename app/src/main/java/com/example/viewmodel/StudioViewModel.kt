@@ -135,6 +135,7 @@ class StudioViewModel(
         viewModelScope.launch {
             settingsRepo.apiSettingsFlow.collect { latest ->
                 _apiSettings.value = latest
+                apiClient.setProxyBaseUrl(latest.cloudflareWorkerUrl)
             }
         }
         viewModelScope.launch {
@@ -148,7 +149,16 @@ class StudioViewModel(
             }
         }
         viewModelScope.launch {
-            val savedWatermark = settingsRepo.savedWatermarkConfigFlow.first()
+            val savedSubtitle = runCatching { settingsRepo.savedSubtitleConfigFlow.first() }.getOrNull()
+            val savedBlur = runCatching { settingsRepo.savedBlurConfigFlow.first() }.getOrDefault(BlurOverlayConfig())
+            val savedCopyrightSafe = runCatching { settingsRepo.savedCopyrightSafeConfigFlow.first() }
+                .getOrDefault(com.example.model.CopyrightSafeConfig())
+            val rawSavedWatermark = settingsRepo.savedWatermarkConfigFlow.first()
+            val validWmLogoPath = rawSavedWatermark.logoImagePath.takeIf { it.isNotBlank() && File(it).exists() }.orEmpty()
+            val savedWatermark = rawSavedWatermark.copy(
+                logoImagePath = validWmLogoPath,
+                logoEnabled = rawSavedWatermark.logoEnabled && validWmLogoPath.isNotBlank()
+            )
             val currentCfg = settingsRepo.apiSettingsFlow.first()
             val savedAudioMix = 0f
             val savedDraft = runCatching { settingsRepo.scriptDraftFlow.first() }.getOrNull()
@@ -176,15 +186,18 @@ class StudioViewModel(
                 } else {
                     state.promoClipState.copy(contentTone = currentCfg.contentTone)
                 }
+                val restoredSubtitle = savedSubtitle ?: state.overlayConfig.subtitleConfig.copy(
+                    enabled = currentCfg.subtitleEnabled,
+                    fontFamily = currentCfg.subtitleFont,
+                    fontSizeSp = currentCfg.subtitleSizeSp,
+                    verticalPosition = currentCfg.subtitleVerticalPosition
+                )
                 state.copy(
                     overlayConfig = state.overlayConfig.copy(
-                        subtitleConfig = state.overlayConfig.subtitleConfig.copy(
-                            enabled = currentCfg.subtitleEnabled,
-                            fontFamily = currentCfg.subtitleFont,
-                            fontSizeSp = currentCfg.subtitleSizeSp,
-                            verticalPosition = currentCfg.subtitleVerticalPosition
-                        ),
+                        subtitleConfig = restoredSubtitle,
+                        blurConfig = savedBlur,
                         watermarkConfig = savedWatermark,
+                        copyrightSafeConfig = savedCopyrightSafe,
                         originalAudioMixLevel = savedAudioMix,
                         voiceVolumeLevel = currentCfg.voiceVolume,
                         aspectRatioOption = currentCfg.videoAspectRatio,
@@ -509,7 +522,10 @@ class StudioViewModel(
     }
 
     private var subtitlePersistJob: kotlinx.coroutines.Job? = null
+    private var blurPersistJob: kotlinx.coroutines.Job? = null
+    private var copyrightSafePersistJob: kotlinx.coroutines.Job? = null
     private var watermarkPersistJob: kotlinx.coroutines.Job? = null
+    private var outputPersistJob: kotlinx.coroutines.Job? = null
 
     fun updateSubtitleConfig(transform: (SubtitleConfig) -> SubtitleConfig) {
         var latestSub: SubtitleConfig? = null
@@ -521,36 +537,52 @@ class StudioViewModel(
             )
         }
         val toPersist = latestSub ?: return
-        subtitlePersistJob?.cancel()
-        subtitlePersistJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            kotlinx.coroutines.delay(350L)
-            val updatedSettings = _apiSettings.value.copy(
+        _apiSettings.update {
+            it.copy(
                 subtitleEnabled = toPersist.enabled,
                 subtitleFont = toPersist.fontFamily,
                 subtitleSizeSp = toPersist.fontSizeSp,
                 subtitleVerticalPosition = toPersist.verticalPosition
             )
-            settingsRepo.saveApiSettings(updatedSettings)
+        }
+        subtitlePersistJob?.cancel()
+        subtitlePersistJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            kotlinx.coroutines.delay(180L)
+            settingsRepo.saveSubtitleConfig(toPersist)
         }
     }
 
     fun updateBlurConfig(transform: (BlurOverlayConfig) -> BlurOverlayConfig) {
+        var latestBlur: BlurOverlayConfig? = null
         _uiState.update { state ->
+            val updated = transform(state.overlayConfig.blurConfig)
+            latestBlur = updated
             state.copy(
-                overlayConfig = state.overlayConfig.copy(
-                    blurConfig = transform(state.overlayConfig.blurConfig)
-                )
+                overlayConfig = state.overlayConfig.copy(blurConfig = updated)
             )
+        }
+        val toPersist = latestBlur ?: return
+        blurPersistJob?.cancel()
+        blurPersistJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            kotlinx.coroutines.delay(180L)
+            settingsRepo.saveBlurConfig(toPersist)
         }
     }
 
     fun updateCopyrightSafeConfig(transform: (com.example.model.CopyrightSafeConfig) -> com.example.model.CopyrightSafeConfig) {
+        var latestCs: com.example.model.CopyrightSafeConfig? = null
         _uiState.update { state ->
+            val updated = transform(state.overlayConfig.copyrightSafeConfig)
+            latestCs = updated
             state.copy(
-                overlayConfig = state.overlayConfig.copy(
-                    copyrightSafeConfig = transform(state.overlayConfig.copyrightSafeConfig)
-                )
+                overlayConfig = state.overlayConfig.copy(copyrightSafeConfig = updated)
             )
+        }
+        val toPersist = latestCs ?: return
+        copyrightSafePersistJob?.cancel()
+        copyrightSafePersistJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            kotlinx.coroutines.delay(180L)
+            settingsRepo.saveCopyrightSafeConfig(toPersist)
         }
     }
 
@@ -570,7 +602,7 @@ class StudioViewModel(
         val toPersist = latestWm ?: return
         watermarkPersistJob?.cancel()
         watermarkPersistJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            kotlinx.coroutines.delay(350L)
+            kotlinx.coroutines.delay(180L)
             settingsRepo.saveWatermarkConfig(toPersist)
         }
     }
@@ -618,19 +650,22 @@ class StudioViewModel(
         quality: VideoQualityOption
     ) {
         _uiState.update { state ->
-            viewModelScope.launch {
-                val updatedSettings = apiSettings.value.copy(
-                    videoAspectRatio = aspectRatio,
-                    videoQuality = quality
-                )
-                settingsRepo.saveApiSettings(updatedSettings)
-            }
             state.copy(
                 overlayConfig = state.overlayConfig.copy(
                     aspectRatioOption = aspectRatio,
                     qualityOption = quality
                 )
             )
+        }
+        _apiSettings.update {
+            it.copy(
+                videoAspectRatio = aspectRatio,
+                videoQuality = quality
+            )
+        }
+        outputPersistJob?.cancel()
+        outputPersistJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            settingsRepo.saveVideoOutputOptions(aspectRatio, quality)
         }
     }
 
@@ -656,16 +691,19 @@ class StudioViewModel(
     ) {
         viewModelScope.launch {
             settingsRepo.saveApiSettings(newSettings)
+            var mergedSubtitle: SubtitleConfig? = null
             _uiState.update { state ->
+                val updatedSub = state.overlayConfig.subtitleConfig.copy(
+                    enabled = newSettings.subtitleEnabled,
+                    fontFamily = newSettings.subtitleFont,
+                    fontSizeSp = newSettings.subtitleSizeSp,
+                    verticalPosition = newSettings.subtitleVerticalPosition
+                )
+                mergedSubtitle = updatedSub
                 state.copy(
                     userNotice = message,
                     overlayConfig = state.overlayConfig.copy(
-                        subtitleConfig = state.overlayConfig.subtitleConfig.copy(
-                            enabled = newSettings.subtitleEnabled,
-                            fontFamily = newSettings.subtitleFont,
-                            fontSizeSp = newSettings.subtitleSizeSp,
-                            verticalPosition = newSettings.subtitleVerticalPosition
-                        ),
+                        subtitleConfig = updatedSub,
                         originalAudioMixLevel = state.overlayConfig.originalAudioMixLevel,
                         voiceVolumeLevel = newSettings.voiceVolume,
                         aspectRatioOption = newSettings.videoAspectRatio,
@@ -673,6 +711,7 @@ class StudioViewModel(
                     )
                 )
             }
+            mergedSubtitle?.let { runCatching { settingsRepo.saveSubtitleConfig(it) } }
         }
     }
 
@@ -822,41 +861,111 @@ class StudioViewModel(
         }
     }
 
-    fun testProviderConnections(draftSettings: ApiSettings) {
+    fun saveCloudflareWorkerUrl(rawUrl: String) {
         viewModelScope.launch {
-            val creds = settingsRepo.resolveBackendCredentials(draftSettings)
+            runCatching {
+                settingsRepo.saveCloudflareWorkerUrl(rawUrl)
+            }.onSuccess { savedUrl ->
+                apiClient.setProxyBaseUrl(savedUrl)
+                _apiSettings.update { it.copy(cloudflareWorkerUrl = savedUrl) }
+                _diagnosticState.update {
+                    it.copy(
+                        proxyConnected = if (savedUrl.isBlank()) null else true,
+                        proxyStatus = if (savedUrl.isBlank()) "မသတ်မှတ်ထားပါ (Direct)" else "သိမ်းဆည်းပြီး • Test ဖြင့် စစ်ဆေးပါ"
+                    )
+                }
+                _uiState.update {
+                    it.copy(
+                        userNotice = if (savedUrl.isBlank()) {
+                            "Cloudflare Worker URL ကို ဖယ်ရှားလိုက်ပါပြီ (Direct)"
+                        } else {
+                            "Cloudflare Worker URL သိမ်းဆည်းပြီးပါပြီ (VPN မပါဘဲ သုံးနိုင်ပါပြီ)"
+                        }
+                    )
+                }
+            }.onFailure { err ->
+                val msg = err.message ?: "Cloudflare Worker URL မမှန်ကန်ပါ။"
+                _diagnosticState.update { it.copy(proxyConnected = false, proxyStatus = msg) }
+                _uiState.update { it.copy(userNotice = msg) }
+            }
+        }
+    }
+
+    fun testCloudflareWorkerUrl(rawUrl: String) {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) {
             _diagnosticState.update {
-                it.copy(
-                    isTesting = true,
-                    groqStatus = if (creds.groqPrimaryKey.isNotBlank()) "စစ်ဆေးနေသည်..." else "Key မထည့်ရသေးပါ",
-                    geminiStatus = if (creds.geminiKey.isNotBlank()) "စစ်ဆေးနေသည်..." else "Key မထည့်ရသေးပါ",
-                    assemblyStatus = if (creds.assemblyAiKey.isNotBlank()) "စစ်ဆေးနေသည်..." else "Key မထည့်ရသေးပါ",
-                    naraStatus = "မြန်မာအသံ စနစ် စစ်ဆေးနေသည်..."
-                )
+                it.copy(proxyConnected = false, proxyStatus = "Cloudflare Worker URL ထည့်သွင်းပါ")
             }
-
-            val groqRes = if (creds.groqPrimaryKey.isNotBlank()) {
-                runCatching { apiClient.testGroqConnection(creds.groqPrimaryKey) }
-            } else null
-
-            val geminiRes = if (creds.geminiKey.isNotBlank()) {
-                runCatching { apiClient.testGeminiConnection(creds.geminiKey) }
-            } else null
-
-            val asmRes = if (creds.assemblyAiKey.isNotBlank()) {
-                runCatching { apiClient.testAssemblyAiConnection(creds.assemblyAiKey) }
-            } else null
-
-            val naraRes = runCatching {
-                apiClient.testNaraMiniConnection(
-                    huggingFaceToken = creds.huggingFaceToken,
-                    baseUrlOverride = creds.naraBaseUrlOverride
-                )
+            return
+        }
+        viewModelScope.launch {
+            _diagnosticState.update {
+                it.copy(isTesting = true, proxyStatus = "Cloudflare Worker စစ်ဆေးနေသည်...")
             }
-
+            val res = runCatching { apiClient.testProxyConnection(trimmed) }
             _diagnosticState.update {
                 it.copy(
                     isTesting = false,
+                    proxyConnected = res.isSuccess,
+                    proxyStatus = res.fold(
+                        onSuccess = { msg -> msg },
+                        onFailure = { err -> err.message?.takeIf { s -> s.isNotBlank() } ?: "ချိတ်ဆက်၍ မရပါ" }
+                    )
+                )
+            }
+        }
+    }
+
+    fun testProviderConnections(draftSettings: ApiSettings) {
+        viewModelScope.launch {
+            val savedProxy = _apiSettings.value.cloudflareWorkerUrl
+            val testProxy = draftSettings.cloudflareWorkerUrl.trim()
+            try {
+                apiClient.setProxyBaseUrl(testProxy)
+                val creds = settingsRepo.resolveBackendCredentials(draftSettings)
+                _diagnosticState.update {
+                    it.copy(
+                        isTesting = true,
+                        proxyStatus = if (testProxy.isNotBlank()) "Cloudflare Worker စစ်ဆေးနေသည်..." else "မသတ်မှတ်ထားပါ (Direct)",
+                        groqStatus = if (creds.groqPrimaryKey.isNotBlank()) "စစ်ဆေးနေသည်..." else "Key မထည့်ရသေးပါ",
+                        geminiStatus = if (creds.geminiKey.isNotBlank()) "စစ်ဆေးနေသည်..." else "Key မထည့်ရသေးပါ",
+                        assemblyStatus = if (creds.assemblyAiKey.isNotBlank()) "စစ်ဆေးနေသည်..." else "Key မထည့်ရသေးပါ",
+                        naraStatus = "မြန်မာအသံ စနစ် စစ်ဆေးနေသည်..."
+                    )
+                }
+
+                val proxyRes = if (testProxy.isNotBlank()) {
+                    runCatching { apiClient.testProxyConnection(testProxy) }
+                } else null
+
+                val groqRes = if (creds.groqPrimaryKey.isNotBlank()) {
+                    runCatching { apiClient.testGroqConnection(creds.groqPrimaryKey) }
+                } else null
+
+                val geminiRes = if (creds.geminiKey.isNotBlank()) {
+                    runCatching { apiClient.testGeminiConnection(creds.geminiKey) }
+                } else null
+
+                val asmRes = if (creds.assemblyAiKey.isNotBlank()) {
+                    runCatching { apiClient.testAssemblyAiConnection(creds.assemblyAiKey) }
+                } else null
+
+                val naraRes = runCatching {
+                    apiClient.testNaraMiniConnection(
+                        huggingFaceToken = creds.huggingFaceToken,
+                        baseUrlOverride = creds.naraBaseUrlOverride
+                    )
+                }
+
+                _diagnosticState.update {
+                    it.copy(
+                        isTesting = false,
+                        proxyConnected = proxyRes?.isSuccess,
+                        proxyStatus = proxyRes?.fold(
+                            onSuccess = { s -> s },
+                            onFailure = { e -> e.message?.takeIf { m -> m.isNotBlank() } ?: "ချိတ်ဆက်၍ မရပါ" }
+                        ) ?: "မသတ်မှတ်ထားပါ (Direct)",
                     groqConnected = groqRes?.isSuccess,
                     groqStatus = groqRes?.fold(
                         onSuccess = { s -> s },
@@ -882,6 +991,9 @@ class StudioViewModel(
                         onFailure = { e -> RecapApiClient.redactSecrets(e.message, creds.huggingFaceToken).ifBlank { "မြန်မာအသံ စနစ် မရနိုင်ပါ" } }
                     )
                 )
+            }
+            } finally {
+                apiClient.setProxyBaseUrl(savedProxy)
             }
         }
     }
@@ -1855,6 +1967,7 @@ class StudioViewModel(
         if (candidates.isEmpty()) {
             throw IllegalStateException("Groq သို့မဟုတ် Gemini ကိုယ်ပိုင် API Key မထည့်ရသေးပါ။ Settings တွင် ထည့်သွင်းပါ။")
         }
+        val errorsByProvider = mutableListOf<String>()
         var lastError: Exception? = null
         var lastKey = ""
         var lastLabel = "LLM"
@@ -1863,11 +1976,33 @@ class StudioViewModel(
             lastLabel = if (isGemini) "Gemini" else "Groq"
             try {
                 return block(isGemini, key)
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Exception) {
                 lastError = e
+                val cleanErr = RecapApiClient.redactSecrets(
+                    e.message,
+                    key,
+                    creds.geminiKey,
+                    creds.groqPrimaryKey,
+                    creds.groqBackupKey.orEmpty()
+                ).take(180)
+                if (cleanErr.isNotBlank()) {
+                    errorsByProvider.add("$lastLabel: $cleanErr")
+                }
             }
         }
-        val safeMsg = RecapApiClient.redactSecrets(lastError?.message, lastKey, creds.geminiKey, creds.groqPrimaryKey, creds.groqBackupKey.orEmpty())
+        if (errorsByProvider.size > 1) {
+            val summary = errorsByProvider.distinct().joinToString(" | ")
+            throw IllegalStateException("ဘာသာပြန် Engine ချိတ်ဆက်မှု မအောင်မြင်ပါ ($summary)")
+        }
+        val safeMsg = RecapApiClient.redactSecrets(
+            lastError?.message,
+            lastKey,
+            creds.geminiKey,
+            creds.groqPrimaryKey,
+            creds.groqBackupKey.orEmpty()
+        )
         throw IllegalStateException("$lastLabel ချိတ်ဆက်မှု မအောင်မြင်ပါ ($safeMsg)။")
     }
 
@@ -2225,15 +2360,20 @@ class StudioViewModel(
     }
 
     fun applyStylePreset(preset: com.example.model.StylePreset) {
+        val ov = preset.overlayConfig.copy(originalAudioMixLevel = 0f)
         _uiState.update {
             it.copy(
-                overlayConfig = preset.overlayConfig.copy(originalAudioMixLevel = 0f),
+                overlayConfig = ov,
                 userNotice = "Style Preset '${preset.name}' အသုံးပြုပြီးပါပြီ"
             )
         }
-        viewModelScope.launch {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
-                settingsRepo.saveWatermarkConfig(preset.overlayConfig.watermarkConfig)
+                settingsRepo.saveSubtitleConfig(ov.subtitleConfig)
+                settingsRepo.saveBlurConfig(ov.blurConfig)
+                settingsRepo.saveCopyrightSafeConfig(ov.copyrightSafeConfig)
+                settingsRepo.saveVideoOutputOptions(ov.aspectRatioOption, ov.qualityOption)
+                settingsRepo.saveWatermarkConfig(ov.watermarkConfig)
                 settingsRepo.saveOriginalAudioMix(0f)
             }
         }
@@ -2315,32 +2455,14 @@ class StudioViewModel(
                 )
             }
             val result = runCatching {
-                var pack: RecapApiClient.PromoScriptPack? = null
-                var lastErr: Exception? = null
                 val activeTone = _uiState.value.promoClipState.contentTone
-                val tryGeminiFirst = settings.llmEngine == com.example.model.LlmEngine.GEMINI_FREE && creds.geminiKey.isNotBlank()
-                if (tryGeminiFirst) {
-                    try {
-                        pack = apiClient.generateViralPromoScriptWithGemini(topic, creds.geminiKey, activeTone)
-                    } catch (e: Exception) {
-                        lastErr = e
-                    }
-                    if (pack == null && creds.groqPrimaryKey.isNotBlank()) {
-                        pack = apiClient.generateViralPromoScriptWithGroq(topic, creds.groqPrimaryKey, activeTone)
-                    }
-                } else {
-                    if (creds.groqPrimaryKey.isNotBlank()) {
-                        try {
-                            pack = apiClient.generateViralPromoScriptWithGroq(topic, creds.groqPrimaryKey, activeTone)
-                        } catch (e: Exception) {
-                            lastErr = e
-                        }
-                    }
-                    if (pack == null && creds.geminiKey.isNotBlank()) {
-                        pack = apiClient.generateViralPromoScriptWithGemini(topic, creds.geminiKey, activeTone)
+                runTranslationWithFallback(creds, settings.llmEngine) { isGemini, key ->
+                    if (isGemini) {
+                        apiClient.generateViralPromoScriptWithGemini(topic, key, activeTone)
+                    } else {
+                        apiClient.generateViralPromoScriptWithGroq(topic, key, activeTone)
                     }
                 }
-                pack ?: throw (lastErr ?: IllegalStateException("AI Script ရေးသား၍ မရပါ။"))
             }
             result.onSuccess { pack ->
                 _uiState.update {

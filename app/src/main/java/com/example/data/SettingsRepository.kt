@@ -13,19 +13,26 @@ import com.example.model.APP_BRAND_NAME
 import com.example.model.ApiKeyField
 import com.example.model.ApiSettings
 import com.example.model.AppLanguage
+import com.example.model.BlurOverlayConfig
+import com.example.model.CopyrightSafeConfig
 import com.example.model.LlmEngine
 import com.example.model.NaraVoicePreset
 import com.example.model.OverlayGridPosition
 import com.example.model.SttEngine
+import com.example.model.SubtitleAnimationStyle
+import com.example.model.SubtitleConfig
 import com.example.model.SubtitleFontFamily
+import com.example.model.SubtitleTextAlign
 import com.example.model.VideoAspectRatioOption
 import com.example.model.VideoQualityOption
 import com.example.model.VoiceEngine
 import com.example.model.VoiceGender
 import com.example.model.WatermarkConfig
+import com.example.model.WatermarkFontWeight
 import com.example.network.RecapApiClient
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import org.json.JSONObject
 
 private val Context.studioDataStore: DataStore<Preferences> by preferencesDataStore(name = "nt_recap_encrypted_prefs")
 
@@ -87,6 +94,11 @@ class SettingsRepository(
     private val keyContentTone = scopedStringKey("content_tone")
     private val keyStylePresetsJson = scopedStringKey("style_presets_json")
     private val keyScriptDraftJson = scopedStringKey("script_draft_json")
+    private val keySubtitleConfigJson = scopedStringKey("subtitle_config_json")
+    private val keyBlurConfigJson = scopedStringKey("blur_config_json")
+    private val keyCopyrightSafeConfigJson = scopedStringKey("copyright_safe_config_json")
+    private val keyWatermarkConfigJson = scopedStringKey("watermark_config_json")
+    private val keyCloudflareWorkerUrl = scopedStringKey("cloudflare_worker_url")
 
     // Per-device + per-UID user credentials ONLY — zero developer or shared API keys are ever read or embedded.
     val apiSettingsFlow: Flow<ApiSettings> = context.studioDataStore.data.map { prefs ->
@@ -135,7 +147,8 @@ class SettingsRepository(
             videoAspectRatio = aspect,
             videoQuality = quality,
             appLanguage = AppLanguage.fromCode(prefs[keyAppLanguage]),
-            contentTone = com.example.model.ContentTone.fromName(prefs[keyContentTone])
+            contentTone = com.example.model.ContentTone.fromName(prefs[keyContentTone]),
+            cloudflareWorkerUrl = prefs[keyCloudflareWorkerUrl].orEmpty()
         )
     }
 
@@ -147,22 +160,36 @@ class SettingsRepository(
         com.example.model.ScriptDraft.decode(prefs[keyScriptDraftJson])
     }
 
+    val savedSubtitleConfigFlow: Flow<SubtitleConfig?> = context.studioDataStore.data.map { prefs ->
+        decodeSubtitleConfig(prefs[keySubtitleConfigJson])
+    }
+
+    val savedBlurConfigFlow: Flow<BlurOverlayConfig> = context.studioDataStore.data.map { prefs ->
+        decodeBlurConfig(prefs[keyBlurConfigJson]) ?: BlurOverlayConfig()
+    }
+
+    val savedCopyrightSafeConfigFlow: Flow<CopyrightSafeConfig> = context.studioDataStore.data.map { prefs ->
+        decodeCopyrightSafeConfig(prefs[keyCopyrightSafeConfigJson]) ?: CopyrightSafeConfig()
+    }
+
     val savedWatermarkFlow: Flow<String?> = context.studioDataStore.data.map { it[keyWatermarkName] }
     val savedWatermarkConfigFlow: Flow<WatermarkConfig> = context.studioDataStore.data.map { prefs ->
-        val textGrid = OverlayGridPosition.fromName(prefs[keyWatermarkTextGrid], OverlayGridPosition.TOP_RIGHT)
-        val logoGrid = OverlayGridPosition.fromName(prefs[keyWatermarkLogoGrid], OverlayGridPosition.TOP_LEFT)
-        val logoPath = prefs[keyWatermarkLogoPath].orEmpty()
-        WatermarkConfig(
-            text = prefs[keyWatermarkName]?.takeIf { it.isNotBlank() } ?: APP_BRAND_NAME,
-            textGridPosition = textGrid,
-            xFraction = textGrid.xFraction,
-            yFraction = textGrid.yFraction,
-            logoImagePath = logoPath,
-            logoEnabled = (prefs[keyWatermarkLogoEnabled] ?: false) && logoPath.isNotBlank(),
-            logoSizeFraction = (prefs[keyWatermarkLogoSize] ?: 0.12f).coerceIn(0.06f, 0.24f),
-            logoOpacity = (prefs[keyWatermarkLogoOpacity] ?: 0.92f).coerceIn(0.20f, 1.0f),
-            logoGridPosition = logoGrid
-        )
+        decodeWatermarkConfig(prefs[keyWatermarkConfigJson]) ?: run {
+            val textGrid = OverlayGridPosition.fromName(prefs[keyWatermarkTextGrid], OverlayGridPosition.TOP_RIGHT)
+            val logoGrid = OverlayGridPosition.fromName(prefs[keyWatermarkLogoGrid], OverlayGridPosition.TOP_LEFT)
+            val logoPath = prefs[keyWatermarkLogoPath].orEmpty()
+            WatermarkConfig(
+                text = prefs[keyWatermarkName]?.takeIf { it.isNotBlank() } ?: APP_BRAND_NAME,
+                textGridPosition = textGrid,
+                xFraction = textGrid.xFraction,
+                yFraction = textGrid.yFraction,
+                logoImagePath = logoPath,
+                logoEnabled = (prefs[keyWatermarkLogoEnabled] ?: false) && logoPath.isNotBlank(),
+                logoSizeFraction = (prefs[keyWatermarkLogoSize] ?: 0.12f).coerceIn(0.06f, 0.24f),
+                logoOpacity = (prefs[keyWatermarkLogoOpacity] ?: 0.92f).coerceIn(0.20f, 1.0f),
+                logoGridPosition = logoGrid
+            )
+        }
     }
     val savedAudioMixFlow: Flow<Float?> = context.studioDataStore.data.map { it[keyOriginalAudioMix] }
 
@@ -207,7 +234,28 @@ class SettingsRepository(
             prefs[keyVideoQuality] = settings.videoQuality.name
             prefs[keyAppLanguage] = settings.appLanguage.code
             prefs[keyContentTone] = settings.contentTone.name
+            val cleanProxy = settings.cloudflareWorkerUrl.trim().trimEnd('/')
+            if (cleanProxy.isEmpty()) {
+                prefs.remove(keyCloudflareWorkerUrl)
+            } else {
+                prefs[keyCloudflareWorkerUrl] = RecapApiClient.normalizeProxyBaseUrl(cleanProxy)
+            }
         }
+    }
+
+    suspend fun saveCloudflareWorkerUrl(rawUrl: String): String {
+        val trimmed = rawUrl.trim().trimEnd('/')
+        if (trimmed.isEmpty()) {
+            context.studioDataStore.edit { prefs ->
+                prefs.remove(keyCloudflareWorkerUrl)
+            }
+            return ""
+        }
+        val normalized = RecapApiClient.normalizeProxyBaseUrl(trimmed)
+        context.studioDataStore.edit { prefs ->
+            prefs[keyCloudflareWorkerUrl] = normalized
+        }
+        return normalized
     }
 
     suspend fun saveAppLanguage(language: AppLanguage) {
@@ -330,8 +378,41 @@ class SettingsRepository(
         }
     }
 
+    suspend fun saveSubtitleConfig(config: SubtitleConfig) {
+        context.studioDataStore.edit { prefs ->
+            prefs[keySubtitleConfigJson] = encodeSubtitleConfig(config)
+            prefs[keySubtitleEnabled] = config.enabled
+            prefs[keySubtitleFont] = config.fontFamily.name
+            prefs[keySubtitleSizeSp] = config.fontSizeSp.coerceIn(14f, 36f)
+            prefs[keySubtitleVerticalPos] = config.verticalPosition.coerceIn(0.08f, 0.92f)
+        }
+    }
+
+    suspend fun saveBlurConfig(config: BlurOverlayConfig) {
+        context.studioDataStore.edit { prefs ->
+            prefs[keyBlurConfigJson] = encodeBlurConfig(config)
+        }
+    }
+
+    suspend fun saveCopyrightSafeConfig(config: CopyrightSafeConfig) {
+        context.studioDataStore.edit { prefs ->
+            prefs[keyCopyrightSafeConfigJson] = encodeCopyrightSafeConfig(config)
+        }
+    }
+
+    suspend fun saveVideoOutputOptions(
+        aspectRatio: VideoAspectRatioOption,
+        quality: VideoQualityOption
+    ) {
+        context.studioDataStore.edit { prefs ->
+            prefs[keyVideoAspectRatio] = aspectRatio.name
+            prefs[keyVideoQuality] = quality.name
+        }
+    }
+
     suspend fun saveWatermarkConfig(config: WatermarkConfig) {
         context.studioDataStore.edit { prefs ->
+            prefs[keyWatermarkConfigJson] = encodeWatermarkConfig(config)
             prefs[keyWatermarkName] = config.text.ifBlank { APP_BRAND_NAME }
             prefs[keyWatermarkTextGrid] = config.textGridPosition.name
             if (config.logoImagePath.isBlank()) {
@@ -345,5 +426,148 @@ class SettingsRepository(
             prefs[keyWatermarkLogoOpacity] = config.logoOpacity.coerceIn(0.20f, 1.0f)
             prefs[keyWatermarkLogoGrid] = config.logoGridPosition.name
         }
+    }
+
+    private fun encodeSubtitleConfig(c: SubtitleConfig): String = JSONObject().apply {
+        put("enabled", c.enabled)
+        put("textColor", c.textColorArgb)
+        put("outlineColor", c.outlineColorArgb)
+        put("outlineThick", c.outlineThickness.toDouble())
+        put("fontSize", c.fontSizeSp.toDouble())
+        put("font", c.fontFamily.name)
+        put("bold", c.isBold)
+        put("align", c.textAlignment.name)
+        put("vPos", c.verticalPosition.toDouble())
+        put("hPos", c.horizontalPosition.toDouble())
+        put("bgOpacity", c.backgroundOpacity.toDouble())
+        put("shadow", c.shadowEnabled)
+        put("lineSpacing", c.lineSpacingMultiplier.toDouble())
+        put("maxWidth", c.maxWidthFraction.toDouble())
+        put("anim", c.animationStyle.name)
+        put("highlightColor", c.highlightColorArgb)
+    }.toString()
+
+    private fun decodeSubtitleConfig(raw: String?): SubtitleConfig? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching {
+            val s = JSONObject(raw)
+            SubtitleConfig(
+                enabled = s.optBoolean("enabled", true),
+                textColorArgb = s.optInt("textColor", 0xFFFFFFFF.toInt()),
+                outlineColorArgb = s.optInt("outlineColor", 0xFF000000.toInt()),
+                outlineThickness = s.optDouble("outlineThick", 6.0).toFloat().coerceIn(0f, 16f),
+                fontSizeSp = s.optDouble("fontSize", 22.0).toFloat().coerceIn(14f, 36f),
+                fontFamily = runCatching { SubtitleFontFamily.valueOf(s.optString("font")) }
+                    .getOrDefault(SubtitleFontFamily.ZAWGYI_ONE),
+                isBold = s.optBoolean("bold", true),
+                textAlignment = runCatching { SubtitleTextAlign.valueOf(s.optString("align")) }
+                    .getOrDefault(SubtitleTextAlign.CENTER),
+                verticalPosition = s.optDouble("vPos", 0.82).toFloat().coerceIn(0.08f, 0.92f),
+                horizontalPosition = s.optDouble("hPos", 0.50).toFloat().coerceIn(0.08f, 0.92f),
+                backgroundOpacity = s.optDouble("bgOpacity", 0.0).toFloat().coerceIn(0f, 1f),
+                shadowEnabled = s.optBoolean("shadow", true),
+                lineSpacingMultiplier = s.optDouble("lineSpacing", 1.25).toFloat().coerceIn(0.9f, 2.0f),
+                maxWidthFraction = s.optDouble("maxWidth", 0.88).toFloat().coerceIn(0.4f, 0.98f),
+                animationStyle = runCatching { SubtitleAnimationStyle.valueOf(s.optString("anim")) }
+                    .getOrDefault(SubtitleAnimationStyle.STATIC),
+                highlightColorArgb = s.optInt("highlightColor", 0xFFFFD600.toInt())
+            )
+        }.getOrNull()
+    }
+
+    private fun encodeBlurConfig(b: BlurOverlayConfig): String = JSONObject().apply {
+        put("enabled", b.enabled)
+        put("cx", b.centerX.toDouble())
+        put("cy", b.centerY.toDouble())
+        put("w", b.widthFraction.toDouble())
+        put("h", b.heightFraction.toDouble())
+        put("opacity", b.opacity.toDouble())
+        put("frost", b.frostIntensity.toDouble())
+        put("corner", b.cornerRadiusFraction.toDouble())
+    }.toString()
+
+    private fun decodeBlurConfig(raw: String?): BlurOverlayConfig? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching {
+            val b = JSONObject(raw)
+            BlurOverlayConfig(
+                enabled = b.optBoolean("enabled", false),
+                centerX = b.optDouble("cx", 0.50).toFloat().coerceIn(0.05f, 0.95f),
+                centerY = b.optDouble("cy", 0.86).toFloat().coerceIn(0.05f, 0.95f),
+                widthFraction = b.optDouble("w", 0.88).toFloat().coerceIn(0.10f, 1.0f),
+                heightFraction = b.optDouble("h", 0.11).toFloat().coerceIn(0.03f, 0.50f),
+                opacity = b.optDouble("opacity", 0.55).toFloat().coerceIn(0f, 1f),
+                frostIntensity = b.optDouble("frost", 0.70).toFloat().coerceIn(0f, 1f),
+                cornerRadiusFraction = b.optDouble("corner", 0.25).toFloat().coerceIn(0f, 0.5f)
+            )
+        }.getOrNull()
+    }
+
+    private fun encodeCopyrightSafeConfig(cs: CopyrightSafeConfig): String = JSONObject().apply {
+        put("enabled", cs.enabled)
+        put("mirror", cs.mirrorFlip)
+        put("zoom", cs.zoomFactor.toDouble())
+        put("color", cs.colorShift)
+        put("speed", cs.speedFactor.toDouble())
+    }.toString()
+
+    private fun decodeCopyrightSafeConfig(raw: String?): CopyrightSafeConfig? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching {
+            val cs = JSONObject(raw)
+            CopyrightSafeConfig(
+                enabled = cs.optBoolean("enabled", false),
+                mirrorFlip = cs.optBoolean("mirror", true),
+                zoomFactor = cs.optDouble("zoom", 1.05).toFloat().coerceIn(1.00f, 1.12f),
+                colorShift = cs.optBoolean("color", true),
+                speedFactor = cs.optDouble("speed", 1.03).toFloat().coerceIn(1.00f, 1.08f)
+            )
+        }.getOrNull()
+    }
+
+    private fun encodeWatermarkConfig(wm: WatermarkConfig): String = JSONObject().apply {
+        put("text", wm.text.ifBlank { APP_BRAND_NAME })
+        put("color", wm.textColorArgb)
+        put("x", wm.xFraction.toDouble())
+        put("y", wm.yFraction.toDouble())
+        put("textGrid", wm.textGridPosition.name)
+        put("fontSize", wm.fontSizeSp.toDouble())
+        put("opacity", wm.opacity.toDouble())
+        put("weight", wm.fontWeight.name)
+        put("outline", wm.outlineEnabled)
+        put("shadow", wm.shadowEnabled)
+        put("logoPath", wm.logoImagePath)
+        put("logoEnabled", wm.logoEnabled && wm.logoImagePath.isNotBlank())
+        put("logoSize", wm.logoSizeFraction.toDouble())
+        put("logoOpacity", wm.logoOpacity.toDouble())
+        put("logoGrid", wm.logoGridPosition.name)
+    }.toString()
+
+    private fun decodeWatermarkConfig(raw: String?): WatermarkConfig? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching {
+            val w = JSONObject(raw)
+            val textGrid = OverlayGridPosition.fromName(w.optString("textGrid"), OverlayGridPosition.TOP_RIGHT)
+            val logoGrid = OverlayGridPosition.fromName(w.optString("logoGrid"), OverlayGridPosition.TOP_LEFT)
+            val logoPath = w.optString("logoPath", "")
+            WatermarkConfig(
+                text = w.optString("text", APP_BRAND_NAME).ifBlank { APP_BRAND_NAME },
+                textColorArgb = w.optInt("color", 0xFFFFFFFF.toInt()),
+                xFraction = w.optDouble("x", textGrid.xFraction.toDouble()).toFloat().coerceIn(0.05f, 0.95f),
+                yFraction = w.optDouble("y", textGrid.yFraction.toDouble()).toFloat().coerceIn(0.05f, 0.95f),
+                textGridPosition = textGrid,
+                fontSizeSp = w.optDouble("fontSize", 15.0).toFloat().coerceIn(8f, 36f),
+                opacity = w.optDouble("opacity", 0.85).toFloat().coerceIn(0.10f, 1.0f),
+                fontWeight = runCatching { WatermarkFontWeight.valueOf(w.optString("weight")) }
+                    .getOrDefault(WatermarkFontWeight.BOLD),
+                outlineEnabled = w.optBoolean("outline", true),
+                shadowEnabled = w.optBoolean("shadow", true),
+                logoImagePath = logoPath,
+                logoEnabled = w.optBoolean("logoEnabled", false) && logoPath.isNotBlank(),
+                logoSizeFraction = w.optDouble("logoSize", 0.12).toFloat().coerceIn(0.06f, 0.24f),
+                logoOpacity = w.optDouble("logoOpacity", 0.92).toFloat().coerceIn(0.20f, 1.0f),
+                logoGridPosition = logoGrid
+            )
+        }.getOrNull()
     }
 }
