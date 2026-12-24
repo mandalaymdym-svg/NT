@@ -17,7 +17,11 @@
 
 > မှတ်ချက် — အချို့ region များတွင် Cloudflare Worker သည် အနီးဆုံး PoP (ဥပမာ Singapore) မှ ချိတ်ဆက်ပေးသဖြင့် VPN မပါဘဲ အလုပ်လုပ်ပါသည်။ မူရင်း API Key များ မထည့်ဘဲ အသုံးပြု၍မရပါ။
 
-## ၃။ Wrangler CLI နဲ့ Deploy လုပ်လိုပါက (Optional)
+## ၃။ GitHub မှ Auto-Deploy လုပ်နည်း (Cloudflare Workers Builds)
+- Repo root တွင် `wrangler.toml` ကို `main = "cloudflare-worker/worker.js"` ဖြင့် ထည့်ထားပြီးဖြစ်သဖြင့် Cloudflare Build Settings တွင် **Deploy command:** `npx wrangler deploy` အတိုင်း တိုက်ရိုက် အလုပ်လုပ်ပါမည်။
+- သို့မဟုတ် **Settings → Builds → Root directory** ကို `cloudflare-worker` ဟု သတ်မှတ်၍လည်း Deploy လုပ်နိုင်ပါသည်။
+
+## ၄။ Wrangler CLI နဲ့ Deploy လုပ်လိုပါက (Optional)
 ```bash
 cd cloudflare-worker
 npx wrangler login
