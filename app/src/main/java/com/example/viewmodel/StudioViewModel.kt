@@ -397,6 +397,50 @@ class StudioViewModel(
         _uiState.update { it.copy(uploadError = null) }
     }
 
+    /**
+     * Resets the studio recap composer back to a blank state for a fresh New Recap.
+     * Saved projects remain intact in the Projects database. No-op while a job is actively running.
+     */
+    fun startNewRecap() {
+        val current = _uiState.value
+        if (current.isProcessing || current.isRenderingVideo) return
+        thumbnailJob?.cancel()
+        thumbnailJob = null
+        lastPersistedJob = null
+        _uiState.update {
+            it.copy(
+                videoMeta = null,
+                isUploadingVideo = false,
+                uploadProgress = 0f,
+                uploadError = null,
+                activeToolTab = null,
+                hasRecoverableJob = false,
+                activeJobId = null,
+                overallProgress = 0f,
+                statusHeadline = "လုပ်ငန်းစဉ် စတင်ရန် အသင့်ဖြစ်နေပါပြီ",
+                pipelineSteps = PipelineStepType.entries.map { step -> PipelineStepUi(step) },
+                pipelineError = null,
+                canRenderFinalMp4 = false,
+                isRenderingVideo = false,
+                renderProgress = 0f,
+                renderStage = RenderStage.IDLE,
+                renderHeadline = "",
+                renderError = null,
+                exportResult = null,
+                isSavingVideo = false,
+                thumbnailCaption = "",
+                thumbnailPostCaption = "",
+                thumbnailHashtagsText = "",
+                thumbnailTimestampMs = 0L,
+                thumbnailRawFramePath = "",
+                thumbnailCandidatePaths = emptyList(),
+                isGeneratingThumbnail = false,
+                isSavingThumbnail = false,
+                savedThumbnailUri = null
+            )
+        }
+    }
+
     fun onVideoSelected(uri: Uri) {
         viewModelScope.launch {
             _uiState.update {

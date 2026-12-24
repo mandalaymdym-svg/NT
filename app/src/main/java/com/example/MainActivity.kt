@@ -229,12 +229,14 @@ private fun StudioShell(
     val strings = AppStrings.of(apiSettings.appLanguage)
 
     fun navigateToTab(tab: AppTab) {
-        val targetRoute = if (tab == AppTab.STUDIO && (uiState.isProcessing || uiState.isRenderingVideo)) {
+        val isActiveRecapJob = uiState.isProcessing || uiState.isRenderingVideo
+        val targetRoute = if (tab == AppTab.STUDIO && isActiveRecapJob) {
             ROUTE_PROCESSING
         } else {
             tab.route
         }
         val leavingSettings = currentRoute == ROUTE_SETTINGS
+        val leavingFinishedProcessing = currentRoute == ROUTE_PROCESSING && !isActiveRecapJob
         if (leavingSettings && tab == AppTab.HOME) {
             navController.popBackStack(AppTab.HOME.route, inclusive = false)
             if (navController.currentDestination?.route != AppTab.HOME.route) {
@@ -248,12 +250,14 @@ private fun StudioShell(
             }
             return
         }
+        val shouldSave = !leavingSettings && !leavingFinishedProcessing
+        val shouldRestore = !leavingSettings && !(tab == AppTab.STUDIO && !isActiveRecapJob)
         navController.navigate(targetRoute) {
             popUpTo(navController.graph.findStartDestination().id) {
-                saveState = !leavingSettings
+                saveState = shouldSave
             }
             launchSingleTop = true
-            restoreState = !leavingSettings
+            restoreState = shouldRestore
         }
     }
 
@@ -370,7 +374,20 @@ private fun StudioShell(
                 HomeScreen(
                     apiSettings = apiSettings,
                     recentProjects = allProjects,
-                    onCreateRecapClick = { navigateToTab(AppTab.STUDIO) },
+                    onCreateRecapClick = {
+                        if (uiState.isProcessing || uiState.isRenderingVideo) {
+                            navigateToTab(AppTab.STUDIO)
+                        } else {
+                            studioViewModel.startNewRecap()
+                            navController.navigate(AppTab.STUDIO.route) {
+                                popUpTo(navController.graph.findStartDestination().id) {
+                                    saveState = false
+                                }
+                                launchSingleTop = true
+                                restoreState = false
+                            }
+                        }
+                    },
                     onOpenProjectsClick = { navigateToTab(AppTab.PROJECTS) },
                     onOpenSettingsClick = { openSettings() },
                     onOpenProject = { job ->
