@@ -21,7 +21,6 @@ import com.example.model.SubtitleFontFamily
 import com.example.model.VideoAspectRatioOption
 import com.example.model.VideoQualityOption
 import com.example.model.VoiceEngine
-import com.example.model.VoiceEqPreset
 import com.example.model.VoiceGender
 import com.example.model.WatermarkConfig
 import com.example.network.RecapApiClient
@@ -70,8 +69,6 @@ class SettingsRepository(
     private val keyVoiceGender = scopedStringKey("voice_gender")
     private val keySpeakingSpeed = scopedFloatKey("speaking_speed")
     private val keyVoiceVolume = scopedFloatKey("voice_volume")
-    private val keyVoiceEqPreset = scopedStringKey("voice_eq_preset")
-    private val keyVoiceNoiseReduce = scopedBoolKey("voice_noise_reduce")
     private val keySubtitleEnabled = scopedBoolKey("subtitle_enabled")
     private val keySubtitleFont = scopedStringKey("subtitle_font")
     private val keySubtitleSizeSp = scopedFloatKey("subtitle_size_sp")
@@ -131,8 +128,6 @@ class SettingsRepository(
             voiceGender = naraVoice.gender,
             speakingSpeed = (prefs[keySpeakingSpeed] ?: 1.15f).coerceIn(0.80f, 1.25f),
             voiceVolume = (prefs[keyVoiceVolume] ?: 1.0f).coerceIn(0f, 1f),
-            voiceEqPreset = VoiceEqPreset.fromName(prefs[keyVoiceEqPreset]),
-            voiceNoiseReduce = prefs[keyVoiceNoiseReduce] ?: false,
             subtitleEnabled = prefs[keySubtitleEnabled] ?: true,
             subtitleFont = subFont,
             subtitleSizeSp = (prefs[keySubtitleSizeSp] ?: 22f).coerceIn(14f, 36f),
@@ -204,8 +199,6 @@ class SettingsRepository(
             prefs[keyVoiceGender] = settings.naraVoicePreset.gender.name
             prefs[keySpeakingSpeed] = settings.speakingSpeed.coerceIn(0.80f, 1.25f)
             prefs[keyVoiceVolume] = settings.voiceVolume.coerceIn(0f, 1f)
-            prefs[keyVoiceEqPreset] = settings.voiceEqPreset.name
-            prefs[keyVoiceNoiseReduce] = settings.voiceNoiseReduce
             prefs[keySubtitleEnabled] = settings.subtitleEnabled
             prefs[keySubtitleFont] = settings.subtitleFont.name
             prefs[keySubtitleSizeSp] = settings.subtitleSizeSp.coerceIn(14f, 36f)

@@ -96,7 +96,6 @@ import com.example.model.ProviderDiagnosticState
 import com.example.model.SubtitleFontFamily
 import com.example.model.VideoAspectRatioOption
 import com.example.model.VideoQualityOption
-import com.example.model.VoiceEqPreset
 import com.example.ui.components.CinemaChip
 import com.example.ui.components.CinemaDangerButton
 import com.example.ui.components.CinemaGlowDivider
@@ -672,40 +671,6 @@ fun SettingsScreen(
                     }
                 }
 
-                CinemaGlowDivider()
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "အသံကြည်လင်မှု (Voice EQ)",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = TextWhite,
-                        fontWeight = FontWeight.Bold
-                    )
-                    CinemaChip(
-                        label = if (draft.voiceNoiseReduce) "ဆူညံသံလျှော့: ဖွင့်" else "ဆူညံသံလျှော့: ပိတ်",
-                        selected = draft.voiceNoiseReduce,
-                        onClick = { draft = draft.copy(voiceNoiseReduce = !draft.voiceNoiseReduce) },
-                        testTag = "voice_noise_reduce_toggle"
-                    )
-                }
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    VoiceEqPreset.entries.forEach { eqPreset ->
-                        CinemaChip(
-                            label = eqPreset.label,
-                            selected = draft.voiceEqPreset == eqPreset,
-                            onClick = { draft = draft.copy(voiceEqPreset = eqPreset) },
-                            testTag = "voice_eq_${eqPreset.name.lowercase()}"
-                        )
-                    }
-                }
             }
 
             // 2. Compact Subtitle Defaults

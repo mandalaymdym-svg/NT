@@ -1,7 +1,7 @@
 {
   "firestore": [
     {
-      "database": "ai-studio-android-ntrecaps-ebabb602-9028-4bc7-8ea2-dd1e149c46a8",
+      "database": "ai-studio-android-nt-da89381a-8ecc-41c5-9a90-ce2936db7365",
       "rules": "firestore.rules"
     }
   ],

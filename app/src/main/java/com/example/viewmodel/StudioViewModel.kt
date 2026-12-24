@@ -510,62 +510,11 @@ class StudioViewModel(
         }
     }
 
-    fun updateHookTeaserConfig(transform: (com.example.model.HookTeaserConfig) -> com.example.model.HookTeaserConfig) {
-        _uiState.update { state ->
-            state.copy(
-                overlayConfig = state.overlayConfig.copy(
-                    hookTeaserConfig = transform(state.overlayConfig.hookTeaserConfig)
-                )
-            )
-        }
-    }
-
-    fun updateBrandedOutroConfig(transform: (com.example.model.BrandedOutroConfig) -> com.example.model.BrandedOutroConfig) {
-        _uiState.update { state ->
-            state.copy(
-                overlayConfig = state.overlayConfig.copy(
-                    brandedOutroConfig = transform(state.overlayConfig.brandedOutroConfig)
-                )
-            )
-        }
-    }
-
-    fun updateVoiceClarity(preset: com.example.model.VoiceEqPreset, noiseReduce: Boolean) {
-        val updated = _apiSettings.value.copy(
-            voiceEqPreset = preset,
-            voiceNoiseReduce = noiseReduce
-        )
-        _apiSettings.value = updated
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            settingsRepo.saveApiSettings(updated)
-        }
-    }
-
     private fun computeExpectedOutputDurationMs(
         contentDurationMs: Long,
         overlay: StudioOverlayConfig,
         cues: List<com.example.model.SubtitleCue> = emptyList()
-    ): Long {
-        val speedFactor = overlay.copyrightSafeConfig.activeSpeedFactor
-        val scaledCues = if (speedFactor > 1.005f) {
-            cues.map { cue ->
-                val ns = kotlin.math.round(cue.startTimeMs / speedFactor).toLong().coerceAtLeast(0L)
-                val ne = kotlin.math.round(cue.endTimeMs / speedFactor).toLong().coerceAtLeast(ns + 120L)
-                cue.copy(startTimeMs = ns, endTimeMs = ne)
-            }
-        } else cues
-        val teaserMs = if (overlay.hookTeaserConfig.enabled) {
-            com.example.media.HookTeaserPlanner.selectBestTeaser(
-                contentDurationMs = contentDurationMs,
-                cues = scaledCues,
-                requestedDurationMs = overlay.hookTeaserConfig.effectiveDurationMs
-            )?.teaserDurationMs ?: 0L
-        } else 0L
-        val outroMs = if (overlay.brandedOutroConfig.enabled) {
-            overlay.brandedOutroConfig.effectiveDurationMs
-        } else 0L
-        return contentDurationMs + teaserMs + outroMs
-    }
+    ): Long = contentDurationMs
 
     fun updateWatermarkConfig(transform: (WatermarkConfig) -> WatermarkConfig) {
         var latestWm: WatermarkConfig? = null
@@ -1314,11 +1263,7 @@ class StudioViewModel(
                         qualityOption = overlaySnap.qualityOption,
                         outMp4File = outMp4File,
                         compactedPlan = timelinePlan,
-                        copyrightSafeConfig = overlaySnap.copyrightSafeConfig,
-                        hookTeaserConfig = overlaySnap.hookTeaserConfig,
-                        brandedOutroConfig = overlaySnap.brandedOutroConfig,
-                        voiceEqPreset = _apiSettings.value.voiceEqPreset,
-                        voiceNoiseReduce = _apiSettings.value.voiceNoiseReduce
+                        copyrightSafeConfig = overlaySnap.copyrightSafeConfig
                     ) { stage, prog, msg ->
                         val mappedProg = (0.87f + prog.coerceIn(0f, 1f) * 0.08f).coerceIn(0.87f, 0.95f)
                         com.example.service.RenderForegroundService.startOrUpdate(
@@ -1680,11 +1625,7 @@ class StudioViewModel(
                         qualityOption = overlaySnap.qualityOption,
                         outMp4File = outMp4File,
                         compactedPlan = timelinePlan,
-                        copyrightSafeConfig = overlaySnap.copyrightSafeConfig,
-                        hookTeaserConfig = overlaySnap.hookTeaserConfig,
-                        brandedOutroConfig = overlaySnap.brandedOutroConfig,
-                        voiceEqPreset = _apiSettings.value.voiceEqPreset,
-                        voiceNoiseReduce = _apiSettings.value.voiceNoiseReduce
+                        copyrightSafeConfig = overlaySnap.copyrightSafeConfig
                     ) { stage, prog, msg ->
                         com.example.service.RenderForegroundService.startOrUpdate(
                             context = context,
@@ -2963,11 +2904,7 @@ class StudioViewModel(
                         compactedPlan = syncPlan,
                         preCompactedAudio = true,
                         hookTitleText = activeHookText,
-                        outroCtaText = activeOutroText,
-                        hookTeaserConfig = overlaySnap.hookTeaserConfig,
-                        brandedOutroConfig = overlaySnap.brandedOutroConfig,
-                        voiceEqPreset = _apiSettings.value.voiceEqPreset,
-                        voiceNoiseReduce = _apiSettings.value.voiceNoiseReduce
+                        outroCtaText = activeOutroText
                     ) { _, prog, msg ->
                         val mappedProg = 0.46f + (prog.coerceIn(0f, 1f) * 0.38f)
                         com.example.service.RenderForegroundService.startOrUpdate(

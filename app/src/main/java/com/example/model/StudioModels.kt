@@ -213,38 +213,6 @@ data class ProviderDiagnosticState(
     val isTesting: Boolean = false
 )
 
-enum class VoiceEqPreset(val label: String, val subtitle: String) {
-    NATURAL("ပုံမှန်", "မူရင်းအသံ အတိုင်း"),
-    STUDIO_CLEAR("Studio ကြည်လင်", "ဆူညံသံလျှော့ • အသံပြတ်သား"),
-    WARM_STORY("နွေးထွေး", "ပုံပြင်လေသံ • Bass နွေး"),
-    CRISP_TIKTOK("TikTok ကျယ်", "ဖုန်းစပီကာ အတွက် ပြတ်သား");
-
-    companion object {
-        fun fromName(name: String?): VoiceEqPreset =
-            entries.firstOrNull { it.name.equals(name?.trim(), ignoreCase = true) } ?: NATURAL
-    }
-}
-
-data class HookTeaserConfig(
-    val enabled: Boolean = false,
-    val durationSec: Int = 3,
-    val bannerText: String = "အခုပဲ ကြည့်လိုက်ပါ!"
-) {
-    val effectiveDurationMs: Long
-        get() = if (enabled) (durationSec.coerceIn(2, 5) * 1000L) else 0L
-}
-
-data class BrandedOutroConfig(
-    val enabled: Boolean = false,
-    val channelName: String = "",
-    val ctaText: String = "နောက်အပိုင်း စောင့်ကြည့်ပါ",
-    val subHintText: String = "Like • Follow • Comment",
-    val durationSec: Int = 3
-) {
-    val effectiveDurationMs: Long
-        get() = if (enabled) (durationSec.coerceIn(2, 5) * 1000L) else 0L
-}
-
 data class ApiSettings(
     val hasEnvAssemblyKey: Boolean = false,
     val hasEnvGroqKey: Boolean = false,
@@ -260,8 +228,6 @@ data class ApiSettings(
     val voiceGender: VoiceGender = VoiceGender.FEMALE,
     val speakingSpeed: Float = 1.15f,
     val voiceVolume: Float = 1.0f,
-    val voiceEqPreset: VoiceEqPreset = VoiceEqPreset.NATURAL,
-    val voiceNoiseReduce: Boolean = false,
     val subtitleEnabled: Boolean = true,
     val subtitleFont: SubtitleFontFamily = SubtitleFontFamily.ZAWGYI_ONE,
     val subtitleSizeSp: Float = 22f,
@@ -346,8 +312,6 @@ data class StudioOverlayConfig(
     val blurConfig: BlurOverlayConfig = BlurOverlayConfig(),
     val watermarkConfig: WatermarkConfig = WatermarkConfig(),
     val copyrightSafeConfig: CopyrightSafeConfig = CopyrightSafeConfig(),
-    val hookTeaserConfig: HookTeaserConfig = HookTeaserConfig(),
-    val brandedOutroConfig: BrandedOutroConfig = BrandedOutroConfig(),
     // Original video audio is completely muted (0% = Burmese voiceover only)
     val originalAudioMixLevel: Float = 0.0f,
     val voiceVolumeLevel: Float = 1.0f,

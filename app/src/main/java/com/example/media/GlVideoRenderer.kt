@@ -32,11 +32,8 @@ import android.text.style.ForegroundColorSpan
 import android.view.Surface
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
-import com.example.audio.VoiceClarityProcessor
 import com.example.model.BlurOverlayConfig
-import com.example.model.BrandedOutroConfig
 import com.example.model.CopyrightSafeConfig
-import com.example.model.HookTeaserConfig
 import com.example.model.OverlayGridPosition
 import com.example.model.RenderStage
 import com.example.model.SubtitleAnimationStyle
@@ -47,7 +44,6 @@ import com.example.model.SubtitleTextAlign
 import com.example.model.VideoAspectRatioOption
 import com.example.model.VideoMeta
 import com.example.model.VideoQualityOption
-import com.example.model.VoiceEqPreset
 import com.example.model.WatermarkConfig
 import com.example.model.WatermarkFontWeight
 import com.example.subtitle.SubtitleAnimationHelper
@@ -153,10 +149,6 @@ object GlVideoRenderer {
         hookTitleText: String = "",
         outroCtaText: String = "",
         copyrightSafeConfig: CopyrightSafeConfig = CopyrightSafeConfig(),
-        hookTeaserConfig: HookTeaserConfig = HookTeaserConfig(),
-        brandedOutroConfig: BrandedOutroConfig = BrandedOutroConfig(),
-        voiceEqPreset: VoiceEqPreset = VoiceEqPreset.NATURAL,
-        voiceNoiseReduce: Boolean = false,
         onStageProgress: (RenderStage, Float, String) -> Unit
     ) = withContext(Dispatchers.IO) {
         val cacheDir = outMp4File.parentFile ?: context.cacheDir
@@ -186,75 +178,23 @@ object GlVideoRenderer {
         } else {
             compactedPcm
         }
-        val enhancedPcm = VoiceClarityProcessor.processPcm(
-            input = speedAdjustedPcm,
-            sampleRate = AUDIO_SAMPLE_RATE,
-            preset = voiceEqPreset,
-            noiseReduce = voiceNoiseReduce
-        )
-
-        val audioDurationMs = (enhancedPcm.size.toLong() * 1000L) / AUDIO_SAMPLE_RATE.toLong()
+        val audioDurationMs = (speedAdjustedPcm.size.toLong() * 1000L) / AUDIO_SAMPLE_RATE.toLong()
         val maxCueEndMs = activeCues.maxOfOrNull { it.endTimeMs } ?: 0L
         val baseDurationMs = computeAdjustedDurationMs(
             if (plan.isCompacted) plan.totalOutputDurationMs else videoMeta.durationMs,
             copyrightSafeConfig
         )
-        val contentDurationMs = max(max(1000L, baseDurationMs), max(audioDurationMs, maxCueEndMs))
+        val targetDurationMs = max(max(1000L, baseDurationMs), max(audioDurationMs, maxCueEndMs))
 
-        val teaserPlan = if (hookTeaserConfig.enabled) {
-            HookTeaserPlanner.selectBestTeaser(
-                contentDurationMs = contentDurationMs,
-                cues = activeCues,
-                requestedDurationMs = hookTeaserConfig.effectiveDurationMs
-            )
-        } else null
-        val teaserDurationMs = teaserPlan?.teaserDurationMs ?: 0L
-
-        val finalCues = if (teaserPlan != null) {
-            HookTeaserPlanner.shiftCuesForTeaser(activeCues, teaserPlan)
-        } else {
-            activeCues
-        }
-        val contentPcmWithTeaser = if (teaserPlan != null) {
-            HookTeaserPlanner.prependTeaserPcm(
-                mainPcm = enhancedPcm,
-                sampleRate = AUDIO_SAMPLE_RATE,
-                teaserStartMs = teaserPlan.teaserStartMs,
-                teaserDurationMs = teaserPlan.teaserDurationMs
-            )
-        } else {
-            enhancedPcm
-        }
-
-        val outroDurationMs = if (brandedOutroConfig.enabled) brandedOutroConfig.effectiveDurationMs else 0L
-        val outroStartMs = contentDurationMs + teaserDurationMs
-        val targetDurationMs = outroStartMs + outroDurationMs
-
-        val outroStartSamples = ((outroStartMs * AUDIO_SAMPLE_RATE.toLong()) / 1000L).toInt().coerceAtLeast(AUDIO_SAMPLE_RATE)
-        val targetSamples = ((targetDurationMs * AUDIO_SAMPLE_RATE.toLong()) / 1000L).toInt().coerceAtLeast(outroStartSamples)
+        val targetSamples = ((targetDurationMs * AUDIO_SAMPLE_RATE.toLong()) / 1000L).toInt().coerceAtLeast(AUDIO_SAMPLE_RATE)
         val alignedPcm = ShortArray(targetSamples)
-        val copyCount = min(contentPcmWithTeaser.size, outroStartSamples)
+        val copyCount = min(speedAdjustedPcm.size, targetSamples)
         if (copyCount > 0) {
-            System.arraycopy(contentPcmWithTeaser, 0, alignedPcm, 0, copyCount)
-            if (outroDurationMs > 0L) {
-                val fadeOutSamples = min(copyCount / 6, (AUDIO_SAMPLE_RATE * 0.12f).roundToInt()).coerceAtLeast(1)
-                val fadeStart = copyCount - fadeOutSamples
-                for (i in fadeStart until copyCount) {
-                    val gain = (copyCount - 1 - i).toFloat() / fadeOutSamples.toFloat()
-                    alignedPcm[i] = (alignedPcm[i] * gain).roundToInt()
-                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
-                }
-            }
+            System.arraycopy(speedAdjustedPcm, 0, alignedPcm, 0, copyCount)
         }
 
         try {
-            val extras = buildList {
-                if (copyrightSafeConfig.enabled) add("Copyright-Safe")
-                if (teaserPlan != null) add("Hook")
-                if (outroDurationMs > 0L) add("Outro")
-                if (voiceEqPreset != VoiceEqPreset.NATURAL || voiceNoiseReduce) add("Voice EQ")
-            }
-            val extrasNote = if (extras.isNotEmpty()) " • ${extras.joinToString(" • ")}" else ""
+            val extrasNote = if (copyrightSafeConfig.enabled) " • Copyright-Safe" else ""
             val startMsg = if (plan.isCompacted) {
                 val skippedSec = String.format(java.util.Locale.US, "%.1f", plan.skippedDurationMs / 1000.0)
                 val speedNote = if (plan.playbackSpeedFactor > 1.01f) {
@@ -275,7 +215,7 @@ object GlVideoRenderer {
                 videoMeta = videoMeta,
                 targetDurationMs = targetDurationMs,
                 timelinePlan = plan,
-                subtitleCues = finalCues,
+                subtitleCues = activeCues,
                 subtitleConfig = subtitleConfig,
                 blurConfig = blurConfig,
                 watermarkConfig = watermarkConfig,
@@ -285,14 +225,9 @@ object GlVideoRenderer {
                 videoBitrate = qualityOption.bitrateBps,
                 outVideoOnlyMp4 = tempVideoMp4,
                 hookTitleText = hookTitleText,
-                outroCtaText = outroCtaText,
-                teaserPlan = teaserPlan,
-                hookTeaserConfig = hookTeaserConfig,
-                brandedOutroConfig = brandedOutroConfig,
-                outroStartMs = outroStartMs,
-                outroDurationMs = outroDurationMs
+                outroCtaText = outroCtaText
             ) { videoProgress ->
-                val stage = if (subtitleConfig.enabled && finalCues.isNotEmpty()) {
+                val stage = if (subtitleConfig.enabled && activeCues.isNotEmpty()) {
                     RenderStage.BURNING_SUBTITLES
                 } else {
                     RenderStage.VIDEO_PROCESSING
@@ -414,11 +349,6 @@ object GlVideoRenderer {
         outVideoOnlyMp4: File,
         hookTitleText: String = "",
         outroCtaText: String = "",
-        teaserPlan: HookTeaserPlanner.TeaserPlan? = null,
-        hookTeaserConfig: HookTeaserConfig = HookTeaserConfig(),
-        brandedOutroConfig: BrandedOutroConfig = BrandedOutroConfig(),
-        outroStartMs: Long = targetDurationMs,
-        outroDurationMs: Long = 0L,
         onProgress: (Float) -> Unit
     ) {
         val totalDurationMs = max(1000L, targetDurationMs)
@@ -510,10 +440,6 @@ object GlVideoRenderer {
         val circularLogoBitmap = if (watermarkConfig.logoEnabled && watermarkConfig.logoImagePath.isNotBlank()) {
             loadCircularLogoBitmap(watermarkConfig.logoImagePath, logoDiameterPx)
         } else null
-        val outroLogoSizePx = (shortSidePx * 0.24f).roundToInt().coerceIn(96, 240)
-        val outroLogoBitmap = if (brandedOutroConfig.enabled && outroDurationMs > 0L && watermarkConfig.logoImagePath.isNotBlank()) {
-            loadCircularLogoBitmap(watermarkConfig.logoImagePath, outroLogoSizePx)
-        } else null
 
         val overlayBitmap = Bitmap.createBitmap(outWidth, outHeight, Bitmap.Config.ARGB_8888)
         val overlayCanvas = Canvas(overlayBitmap)
@@ -537,23 +463,15 @@ object GlVideoRenderer {
         try {
             var previousSourcePtsUs = -1L
             val speedFactor = copyrightSafeConfig.activeSpeedFactor
-            val teaserDurationMs = teaserPlan?.teaserDurationMs ?: 0L
             for (frameIdx in 0 until totalFrames) {
                 val targetPtsUs = (frameIdx * 1_000_000L) / FPS
                 val targetPtsNs = targetPtsUs * 1000L
                 val currentMs = targetPtsUs / 1000L
-                val isOutroCardFrame = brandedOutroConfig.enabled && outroDurationMs > 0L && currentMs >= outroStartMs
-                val isTeaserFrame = teaserPlan != null && currentMs < teaserDurationMs
 
-                val contentQueryMs = when {
-                    isTeaserFrame -> teaserPlan!!.teaserStartMs + currentMs
-                    isOutroCardFrame -> (outroStartMs - teaserDurationMs - 1L).coerceAtLeast(0L)
-                    else -> (currentMs - teaserDurationMs).coerceAtLeast(0L)
-                }
                 val timelineQueryMs = if (speedFactor > 1.005f) {
-                    (contentQueryMs * speedFactor).roundToInt().toLong()
+                    (currentMs * speedFactor).roundToInt().toLong()
                 } else {
-                    contentQueryMs
+                    currentMs
                 }
                 val sourceMs = if (timelinePlan.isCompacted) {
                     timelinePlan.mapOutputMsToSourceMs(timelineQueryMs)
@@ -566,24 +484,22 @@ object GlVideoRenderer {
                     sourcePtsUs < previousSourcePtsUs ||
                         abs(sourcePtsUs - previousSourcePtsUs) > 800_000L
                     )
-                if (!isOutroCardFrame) {
-                    if (jumpedAcrossCut && !useRgbaFallback) {
-                        runCatching {
-                            extractor.seekTo(sourcePtsUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-                            decoder.flush()
-                            decInputDone = false
-                            decOutputDone = false
-                            lastDecodedPtsUs = -1L
-                        }
-                    } else if (frameIdx == 0L && sourcePtsUs > 1_000_000L && !useRgbaFallback) {
-                        runCatching {
-                            extractor.seekTo(sourcePtsUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-                        }
+                if (jumpedAcrossCut && !useRgbaFallback) {
+                    runCatching {
+                        extractor.seekTo(sourcePtsUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                        decoder.flush()
+                        decInputDone = false
+                        decOutputDone = false
+                        lastDecodedPtsUs = -1L
                     }
-                    previousSourcePtsUs = sourcePtsUs
+                } else if (frameIdx == 0L && sourcePtsUs > 1_000_000L && !useRgbaFallback) {
+                    runCatching {
+                        extractor.seekTo(sourcePtsUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                    }
                 }
+                previousSourcePtsUs = sourcePtsUs
 
-                if (!useRgbaFallback && !isOutroCardFrame) {
+                if (!useRgbaFallback) {
                     var decTryAgainCount = 0
                     while (!decOutputDone && (!uploadedFirstFrame || lastDecodedPtsUs < sourcePtsUs)) {
                         if (!decInputDone) {
@@ -649,7 +565,7 @@ object GlVideoRenderer {
                     }
                 }
 
-                if (useRgbaFallback && !isOutroCardFrame) {
+                if (useRgbaFallback) {
                     if (fallbackRetriever == null) {
                         fallbackRetriever = android.media.MediaMetadataRetriever().apply {
                             setDataSource(context, videoMeta.uri)
@@ -691,70 +607,38 @@ object GlVideoRenderer {
                         currentMs = currentMs
                     )
                 } else 0
-                val showTeaserBanner = isTeaserFrame && hookTeaserConfig.bannerText.isNotBlank()
-                val showHook = !showTeaserBanner && PromoClipRenderer.shouldDrawHookOverlay(currentMs, totalDurationMs, hookTitleText)
-                val showOutro = !isOutroCardFrame && PromoClipRenderer.shouldDrawOutroOverlay(currentMs, totalDurationMs, outroCtaText)
+                val showHook = PromoClipRenderer.shouldDrawHookOverlay(currentMs, totalDurationMs, hookTitleText)
+                val showOutro = PromoClipRenderer.shouldDrawOutroOverlay(currentMs, totalDurationMs, outroCtaText)
 
-                val hasSpecial = showTeaserBanner || isOutroCardFrame || showHook || showOutro
+                val hasSpecial = showHook || showOutro
                 if (activeSub != lastRenderedSub || animBucket != lastRenderedAnimBucket || hasSpecial || lastHadSpecialOverlay || (frameIdx == 0L)) {
-                    if (isOutroCardFrame) {
-                        overlayCanvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-                        val resolvedChannel = brandedOutroConfig.channelName.trim()
-                            .ifBlank { watermarkConfig.text.trim() }
-                            .ifBlank { "NT Recap" }
-                        PromoClipRenderer.drawBrandedOutroCard(
+                    drawOverlayBitmap(
+                        canvas = overlayCanvas,
+                        outWidth = outWidth,
+                        outHeight = outHeight,
+                        watermarkConfig = watermarkConfig,
+                        watermarkTypeface = watermarkTypeface,
+                        circularLogoBitmap = circularLogoBitmap,
+                        subtitleText = activeSub,
+                        subtitleConfig = subtitleConfig,
+                        subtitleTypeface = subtitleTypeface,
+                        activeCueStartMs = activeCue?.startTimeMs ?: 0L,
+                        activeCueEndMs = activeCue?.endTimeMs ?: 0L,
+                        currentMs = currentMs
+                    )
+                    if (showHook) {
+                        PromoClipRenderer.drawHookOverlay(
                             canvas = overlayCanvas,
+                            title = hookTitleText,
                             outW = outWidth,
                             outH = outHeight,
                             frameMs = currentMs,
-                            outroStartMs = outroStartMs,
-                            outroDurationMs = outroDurationMs,
-                            channelName = resolvedChannel,
-                            ctaText = brandedOutroConfig.ctaText,
-                            subHintText = brandedOutroConfig.subHintText,
-                            logoBitmap = outroLogoBitmap,
+                            totalDurationMs = totalDurationMs,
                             typeface = watermarkTypeface
                         )
-                    } else {
-                        drawOverlayBitmap(
-                            canvas = overlayCanvas,
-                            outWidth = outWidth,
-                            outHeight = outHeight,
-                            watermarkConfig = watermarkConfig,
-                            watermarkTypeface = watermarkTypeface,
-                            circularLogoBitmap = circularLogoBitmap,
-                            subtitleText = activeSub,
-                            subtitleConfig = subtitleConfig,
-                            subtitleTypeface = subtitleTypeface,
-                            activeCueStartMs = activeCue?.startTimeMs ?: 0L,
-                            activeCueEndMs = activeCue?.endTimeMs ?: 0L,
-                            currentMs = currentMs
-                        )
-                        if (showTeaserBanner) {
-                            PromoClipRenderer.drawHookOverlay(
-                                canvas = overlayCanvas,
-                                title = hookTeaserConfig.bannerText,
-                                outW = outWidth,
-                                outH = outHeight,
-                                frameMs = currentMs,
-                                totalDurationMs = totalDurationMs,
-                                typeface = watermarkTypeface,
-                                maxEndMs = teaserDurationMs
-                            )
-                        } else if (showHook) {
-                            PromoClipRenderer.drawHookOverlay(
-                                canvas = overlayCanvas,
-                                title = hookTitleText,
-                                outW = outWidth,
-                                outH = outHeight,
-                                frameMs = currentMs,
-                                totalDurationMs = totalDurationMs,
-                                typeface = watermarkTypeface
-                            )
-                        }
-                        if (showOutro) {
-                            PromoClipRenderer.drawOutroOverlay(overlayCanvas, outroCtaText, outWidth, outHeight, currentMs, totalDurationMs)
-                        }
+                    }
+                    if (showOutro) {
+                        PromoClipRenderer.drawOutroOverlay(overlayCanvas, outroCtaText, outWidth, outHeight, currentMs, totalDurationMs)
                     }
                     GLES20.glActiveTexture(GLES20.GL_TEXTURE3)
                     GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, overlayTexId)
@@ -826,7 +710,6 @@ object GlVideoRenderer {
         } finally {
             runCatching { fallbackRetriever?.release() }
             runCatching { circularLogoBitmap?.recycle() }
-            runCatching { outroLogoBitmap?.recycle() }
             runCatching { overlayBitmap.recycle() }
             runCatching { glProgram.release() }
             runCatching { decoder.stop() }

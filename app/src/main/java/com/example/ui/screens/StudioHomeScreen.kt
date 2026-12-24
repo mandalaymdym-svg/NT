@@ -83,10 +83,8 @@ import com.example.R
 import com.example.model.APP_BRAND_NAME
 import com.example.model.ApiSettings
 import com.example.model.BlurOverlayConfig
-import com.example.model.BrandedOutroConfig
 import com.example.model.ContentTone
 import com.example.model.CopyrightSafeConfig
-import com.example.model.HookTeaserConfig
 import com.example.model.OverlayGridPosition
 import com.example.model.StudioToolTab
 import com.example.model.SubtitleAnimationStyle
@@ -95,7 +93,6 @@ import com.example.model.SubtitleFontFamily
 import com.example.model.SubtitleTextAlign
 import com.example.model.VideoAspectRatioOption
 import com.example.model.VideoQualityOption
-import com.example.model.VoiceEqPreset
 import com.example.model.WatermarkConfig
 import com.example.model.WatermarkFontWeight
 import com.example.ui.components.CinemaChip
@@ -142,10 +139,7 @@ fun StudioHomeScreen(
     onLogoPicked: (Uri) -> Unit = {},
     onClearLogo: () -> Unit = {},
     onSelectTone: (ContentTone) -> Unit = {},
-    onUpdateCopyrightSafe: ((CopyrightSafeConfig) -> CopyrightSafeConfig) -> Unit = {},
-    onUpdateHookTeaser: ((HookTeaserConfig) -> HookTeaserConfig) -> Unit = {},
-    onUpdateBrandedOutro: ((BrandedOutroConfig) -> BrandedOutroConfig) -> Unit = {},
-    onUpdateVoiceClarity: (VoiceEqPreset, Boolean) -> Unit = { _, _ -> }
+    onUpdateCopyrightSafe: ((CopyrightSafeConfig) -> CopyrightSafeConfig) -> Unit = {}
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
 
@@ -382,16 +376,8 @@ fun StudioHomeScreen(
                                 aspectRatioOption = uiState.overlayConfig.aspectRatioOption,
                                 qualityOption = uiState.overlayConfig.qualityOption,
                                 copyrightSafeConfig = uiState.overlayConfig.copyrightSafeConfig,
-                                hookTeaserConfig = uiState.overlayConfig.hookTeaserConfig,
-                                brandedOutroConfig = uiState.overlayConfig.brandedOutroConfig,
-                                watermarkDefaultName = uiState.overlayConfig.watermarkConfig.text,
-                                voiceEqPreset = apiSettings.voiceEqPreset,
-                                voiceNoiseReduce = apiSettings.voiceNoiseReduce,
                                 onUpdate = onUpdateVideoOutput,
-                                onUpdateCopyrightSafe = onUpdateCopyrightSafe,
-                                onUpdateHookTeaser = onUpdateHookTeaser,
-                                onUpdateBrandedOutro = onUpdateBrandedOutro,
-                                onUpdateVoiceClarity = onUpdateVoiceClarity
+                                onUpdateCopyrightSafe = onUpdateCopyrightSafe
                             )
                             StudioToolTab.WATERMARK -> WatermarkControlsPanel(
                                 config = uiState.overlayConfig.watermarkConfig,
@@ -811,16 +797,8 @@ private fun VideoOutputControlsPanel(
     aspectRatioOption: VideoAspectRatioOption,
     qualityOption: VideoQualityOption,
     copyrightSafeConfig: CopyrightSafeConfig,
-    hookTeaserConfig: HookTeaserConfig,
-    brandedOutroConfig: BrandedOutroConfig,
-    watermarkDefaultName: String,
-    voiceEqPreset: VoiceEqPreset,
-    voiceNoiseReduce: Boolean,
     onUpdate: (VideoAspectRatioOption, VideoQualityOption) -> Unit,
-    onUpdateCopyrightSafe: ((CopyrightSafeConfig) -> CopyrightSafeConfig) -> Unit,
-    onUpdateHookTeaser: ((HookTeaserConfig) -> HookTeaserConfig) -> Unit,
-    onUpdateBrandedOutro: ((BrandedOutroConfig) -> BrandedOutroConfig) -> Unit,
-    onUpdateVoiceClarity: (VoiceEqPreset, Boolean) -> Unit
+    onUpdateCopyrightSafe: ((CopyrightSafeConfig) -> CopyrightSafeConfig) -> Unit
 ) {
     Column(
         modifier = Modifier.padding(12.dp),
@@ -949,217 +927,6 @@ private fun VideoOutputControlsPanel(
             }
         }
 
-        // #1: AI Hook / Teaser Clip Cutter
-        Surface(
-            color = if (hookTeaserConfig.enabled) ElectricBlueContainer.copy(alpha = 0.42f) else DarkBlueCard,
-            shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(
-                width = 1.dp,
-                color = if (hookTeaserConfig.enabled) ElectricBlue.copy(alpha = 0.65f) else OutlineCyanGlow
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("hook_teaser_card")
-        ) {
-            Column(
-                modifier = Modifier.padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "AI Hook / Teaser အစပိုင်း",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (hookTeaserConfig.enabled) ElectricBlue else TextWhite,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "စိတ်လှုပ်ရှားစရာအကောင်းဆုံး အပိုင်းကို ဗီဒီယိုအစမှာ အလိုအလျောက် ဆွဲထည့်မည်",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                            color = SoftBlueText
-                        )
-                    }
-                    Box(modifier = Modifier.testTag("hook_teaser_toggle")) {
-                        MiniToggleChip(
-                            label = if (hookTeaserConfig.enabled) "ဖွင့်ထား" else "ပိတ်ထား",
-                            checked = hookTeaserConfig.enabled,
-                            onCheckedChange = { on -> onUpdateHookTeaser { it.copy(enabled = on) } }
-                        )
-                    }
-                }
-
-                AnimatedVisibility(visible = hookTeaserConfig.enabled) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        CompactStepper(
-                            label = "ကြာချိန်",
-                            valueText = "${hookTeaserConfig.durationSec} စက္ကန့်",
-                            onMinus = { onUpdateHookTeaser { it.copy(durationSec = (it.durationSec - 1).coerceIn(2, 5)) } },
-                            onPlus = { onUpdateHookTeaser { it.copy(durationSec = (it.durationSec + 1).coerceIn(2, 5)) } },
-                            tag = "hook_teaser_duration_stepper",
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = hookTeaserConfig.bannerText,
-                            onValueChange = { txt -> onUpdateHookTeaser { it.copy(bannerText = txt.take(48)) } },
-                            label = { Text("Hook ခေါင်းစဉ်စာသား") },
-                            singleLine = true,
-                            colors = cinemaTextFieldColors(),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("hook_teaser_banner_input")
-                        )
-                    }
-                }
-            }
-        }
-
-        // #2: Custom Branded Outro Card
-        Surface(
-            color = if (brandedOutroConfig.enabled) ElectricBlueContainer.copy(alpha = 0.42f) else DarkBlueCard,
-            shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(
-                width = 1.dp,
-                color = if (brandedOutroConfig.enabled) ElectricBlue.copy(alpha = 0.65f) else OutlineCyanGlow
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("branded_outro_card")
-        ) {
-            Column(
-                modifier = Modifier.padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Channel Outro Card (အဆုံးသတ်)",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (brandedOutroConfig.enabled) ElectricBlue else TextWhite,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Logo၊ Channel အမည်နှင့် Like • Follow CTA ကို အဆုံးမှာ ထည့်မည်",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                            color = SoftBlueText
-                        )
-                    }
-                    Box(modifier = Modifier.testTag("branded_outro_toggle")) {
-                        MiniToggleChip(
-                            label = if (brandedOutroConfig.enabled) "ဖွင့်ထား" else "ပိတ်ထား",
-                            checked = brandedOutroConfig.enabled,
-                            onCheckedChange = { on -> onUpdateBrandedOutro { it.copy(enabled = on) } }
-                        )
-                    }
-                }
-
-                AnimatedVisibility(visible = brandedOutroConfig.enabled) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        CompactStepper(
-                            label = "ကြာချိန်",
-                            valueText = "${brandedOutroConfig.durationSec} စက္ကန့်",
-                            onMinus = { onUpdateBrandedOutro { it.copy(durationSec = (it.durationSec - 1).coerceIn(2, 5)) } },
-                            onPlus = { onUpdateBrandedOutro { it.copy(durationSec = (it.durationSec + 1).coerceIn(2, 5)) } },
-                            tag = "branded_outro_duration_stepper",
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = brandedOutroConfig.channelName,
-                            onValueChange = { txt -> onUpdateBrandedOutro { it.copy(channelName = txt.take(36)) } },
-                            label = { Text("Channel အမည် (${watermarkDefaultName.ifBlank { "NT Recap" }})") },
-                            singleLine = true,
-                            colors = cinemaTextFieldColors(),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("branded_outro_channel_input")
-                        )
-                        OutlinedTextField(
-                            value = brandedOutroConfig.ctaText,
-                            onValueChange = { txt -> onUpdateBrandedOutro { it.copy(ctaText = txt.take(48)) } },
-                            label = { Text("CTA စာသား (ဥပမာ: နောက်အပိုင်း စောင့်ကြည့်ပါ)") },
-                            singleLine = true,
-                            colors = cinemaTextFieldColors(),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("branded_outro_cta_input")
-                        )
-                    }
-                }
-            }
-        }
-
-        // #4: Voice Clarity & EQ Booster
-        Surface(
-            color = if (voiceEqPreset != VoiceEqPreset.NATURAL || voiceNoiseReduce) {
-                ElectricBlueContainer.copy(alpha = 0.42f)
-            } else {
-                DarkBlueCard
-            },
-            shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(
-                width = 1.dp,
-                color = if (voiceEqPreset != VoiceEqPreset.NATURAL || voiceNoiseReduce) {
-                    ElectricBlue.copy(alpha = 0.65f)
-                } else {
-                    OutlineCyanGlow
-                }
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("studio_voice_eq_card")
-        ) {
-            Column(
-                modifier = Modifier.padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Voice Clarity & EQ Booster",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (voiceEqPreset != VoiceEqPreset.NATURAL || voiceNoiseReduce) ElectricBlue else TextWhite,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "အသံကြည်လင်စေပြီး နောက်ခံဆူညံသံကို အလိုအလျောက် လျှော့ချပေးမည်",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                            color = SoftBlueText
-                        )
-                    }
-                    Box(modifier = Modifier.testTag("studio_voice_noise_reduce_toggle")) {
-                        MiniToggleChip(
-                            label = if (voiceNoiseReduce) "NR ဖွင့်" else "NR ပိတ်",
-                            checked = voiceNoiseReduce,
-                            onCheckedChange = { on -> onUpdateVoiceClarity(voiceEqPreset, on) }
-                        )
-                    }
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    VoiceEqPreset.entries.forEach { preset ->
-                        CinemaChip(
-                            label = preset.label,
-                            selected = voiceEqPreset == preset,
-                            onClick = { onUpdateVoiceClarity(preset, voiceNoiseReduce) },
-                            testTag = "studio_voice_eq_${preset.name.lowercase()}"
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 

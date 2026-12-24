@@ -414,10 +414,7 @@ private fun StudioShell(
                         }
                     },
                     onSelectTone = studioViewModel::updateContentTone,
-                    onUpdateCopyrightSafe = studioViewModel::updateCopyrightSafeConfig,
-                    onUpdateHookTeaser = studioViewModel::updateHookTeaserConfig,
-                    onUpdateBrandedOutro = studioViewModel::updateBrandedOutroConfig,
-                    onUpdateVoiceClarity = studioViewModel::updateVoiceClarity
+                    onUpdateCopyrightSafe = studioViewModel::updateCopyrightSafeConfig
                 )
             }
 
