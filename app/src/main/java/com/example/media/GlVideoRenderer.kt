@@ -123,11 +123,18 @@ object GlVideoRenderer {
         val out = ShortArray(outLen)
         val maxIdx = (input.size - 1).coerceAtLeast(0)
         for (i in 0 until outLen) {
-            val srcPos = (i.toDouble() * speed.toDouble())
-            val idx0 = srcPos.toInt().coerceIn(0, maxIdx)
-            val idx1 = (idx0 + 1).coerceAtMost(maxIdx)
-            val frac = (srcPos - idx0).toFloat()
-            val v = input[idx0] * (1f - frac) + input[idx1] * frac
+            val srcPos = i.toDouble() * speed.toDouble()
+            val idx1 = srcPos.toInt().coerceIn(0, maxIdx)
+            val t = srcPos - idx1
+            val p0 = input[(idx1 - 1).coerceIn(0, maxIdx)].toDouble()
+            val p1 = input[idx1].toDouble()
+            val p2 = input[(idx1 + 1).coerceIn(0, maxIdx)].toDouble()
+            val p3 = input[(idx1 + 2).coerceIn(0, maxIdx)].toDouble()
+            val a0 = -0.5 * p0 + 1.5 * p1 - 1.5 * p2 + 0.5 * p3
+            val a1 = p0 - 2.5 * p1 + 2.0 * p2 - 0.5 * p3
+            val a2 = -0.5 * p0 + 0.5 * p2
+            val a3 = p1
+            val v = ((a0 * t + a1) * t + a2) * t + a3
             out[i] = v.roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
         }
         return out

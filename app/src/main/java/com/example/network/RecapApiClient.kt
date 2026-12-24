@@ -5,6 +5,7 @@ import com.example.audio.VoiceProviderUnavailableException
 import com.example.audio.VoiceSynthesizerGateway
 import com.example.model.NARA_MINI_MODEL_ID
 import com.example.model.NaraVoicePreset
+import com.example.model.PosterConcept
 import com.example.model.TranscriptSegment
 import com.example.model.VoiceGender
 import com.example.model.WordTimestamp
@@ -2159,7 +2160,7 @@ class RecapApiClient(
         else -> 1024 to 1024
     }
 
-    private suspend fun translatePromptToEnglishBestEffort(
+    internal suspend fun translatePromptToEnglishBestEffort(
         prompt: String,
         geminiApiKey: String,
         groqApiKey: String
@@ -2187,6 +2188,92 @@ class RecapApiClient(
             if (!res.isNullOrBlank()) return res
         }
         return prompt
+    }
+
+    /**
+     * Analyzes a story summary or recap transcript and returns a structured 3–4 character
+     * movie poster concept: catchy Burmese title, dramatic caption/hook, short badge,
+     * vivid English character descriptions, and clean scene background prompt.
+     */
+    suspend fun generatePosterConcept(
+        storyText: String,
+        characterCount: Int,
+        geminiApiKey: String,
+        groqApiKey: String
+    ): PosterConcept = withContext(Dispatchers.IO) {
+        val cleanStory = storyText.trim().take(3500)
+        if (cleanStory.isEmpty()) {
+            throw IllegalArgumentException("ဇာတ်လမ်း အကျဉ်း သို့မဟုတ် Prompt အရင်ထည့်ပေးပါ။")
+        }
+        val count = characterCount.coerceIn(3, 4)
+        val systemPrompt = """
+            You are a creative movie-poster director for Burmese movie recap channels on TikTok and YouTube.
+            Given a story summary or transcript, design a dramatic ensemble movie poster featuring EXACTLY $count main characters from the story.
+            Return ONLY valid JSON with these exact keys:
+            {
+              "title": "Short dramatic Burmese poster title (2 to 5 words, natural Unicode, punchy and theatrical)",
+              "caption": "Catchy Burmese tagline/hook below the title (5 to 11 words, natural Unicode, creates curiosity)",
+              "badge": "Short top badge label (1 to 2 words, e.g. 'ဇာတ်လမ်းအကျဉ်း', 'PART 1', 'PLOT TWIST', 'MUST WATCH')",
+              "characters": "One vivid English sentence describing exactly $count distinct characters from the story (gender, rough age, clothing, facial expression, dramatic pose) with NO names or text",
+              "scenePrompt": "One vivid English description of the movie poster background setting, atmosphere, and props matching the story with NO text or letters"
+            }
+        """.trimIndent()
+
+        val gKey = geminiApiKey.trim()
+        val grKey = groqApiKey.trim()
+        var lastError: Exception? = null
+
+        val rawJson: String = run {
+            if (gKey.isNotEmpty()) {
+                val res = runCatching {
+                    executeGeminiWithModelFallback(
+                        apiKey = gKey,
+                        systemPrompt = systemPrompt,
+                        userPrompt = cleanStory
+                    )
+                }
+                if (res.isSuccess) return@run res.getOrThrow()
+                lastError = res.exceptionOrNull() as? Exception
+            }
+            if (grKey.isNotEmpty()) {
+                val res = runCatching {
+                    executeGroqWithModelFallback(
+                        apiKey = grKey,
+                        systemPrompt = systemPrompt,
+                        userPrompt = cleanStory,
+                        useJsonMode = true
+                    )
+                }
+                if (res.isSuccess) return@run res.getOrThrow()
+                lastError = res.exceptionOrNull() as? Exception
+            }
+            throw IllegalStateException(
+                redactSecrets(lastError?.message, gKey, grKey)
+                    .ifBlank { "ဇာတ်လမ်းမှ Poster အကြံပြုချက် ထုတ်ယူရန် API Key လိုအပ်ပါသည်။" },
+                lastError
+            )
+        }
+
+        val jsonText = rawJson
+            .substringAfter("```json", rawJson)
+            .substringAfter("```", rawJson)
+            .substringBeforeLast("```", rawJson)
+            .trim()
+        val startIdx = jsonText.indexOf('{')
+        val endIdx = jsonText.lastIndexOf('}')
+        val obj = if (startIdx >= 0 && endIdx > startIdx) {
+            JSONObject(jsonText.substring(startIdx, endIdx + 1))
+        } else {
+            JSONObject(jsonText)
+        }
+
+        PosterConcept(
+            title = obj.optString("title", "").trim().take(48),
+            caption = obj.optString("caption", "").trim().take(90),
+            badge = obj.optString("badge", "ဇာတ်လမ်းအကျဉ်း").trim().take(24),
+            characters = obj.optString("characters", "").trim(),
+            scenePrompt = obj.optString("scenePrompt", "").trim()
+        )
     }
 
     private fun generateImageWithFluxSpace(

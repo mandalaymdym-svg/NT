@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.MovieCreation
+import androidx.compose.material.icons.rounded.MovieFilter
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Subtitles
@@ -139,7 +140,8 @@ fun StudioHomeScreen(
     onLogoPicked: (Uri) -> Unit = {},
     onClearLogo: () -> Unit = {},
     onSelectTone: (ContentTone) -> Unit = {},
-    onUpdateCopyrightSafe: ((CopyrightSafeConfig) -> CopyrightSafeConfig) -> Unit = {}
+    onUpdateCopyrightSafe: ((CopyrightSafeConfig) -> CopyrightSafeConfig) -> Unit = {},
+    onOpenAiPoster: () -> Unit = {}
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
 
@@ -218,12 +220,23 @@ fun StudioHomeScreen(
                         }
                     }
 
-                    CinemaIconButton(
-                        icon = Icons.Rounded.Settings,
-                        contentDescription = "Settings ဖွင့်ရန်",
-                        onClick = onOpenSettings,
-                        testTag = "open_settings_button"
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        CinemaIconButton(
+                            icon = Icons.Rounded.MovieFilter,
+                            contentDescription = "AI Poster ဖွင့်ရန်",
+                            onClick = onOpenAiPoster,
+                            testTag = "studio_open_ai_poster_button"
+                        )
+                        CinemaIconButton(
+                            icon = Icons.Rounded.Settings,
+                            contentDescription = "Settings ဖွင့်ရန်",
+                            onClick = onOpenSettings,
+                            testTag = "open_settings_button"
+                        )
+                    }
                 }
                 CinemaGlowDivider()
             }

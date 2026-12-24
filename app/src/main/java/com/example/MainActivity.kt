@@ -431,7 +431,11 @@ private fun StudioShell(
                         }
                     },
                     onSelectTone = studioViewModel::updateContentTone,
-                    onUpdateCopyrightSafe = studioViewModel::updateCopyrightSafeConfig
+                    onUpdateCopyrightSafe = studioViewModel::updateCopyrightSafeConfig,
+                    onOpenAiPoster = {
+                        studioViewModel.setImageMode(com.example.model.CreateImageMode.POSTER)
+                        navigateToTab(AppTab.CREATE_IMAGE)
+                    }
                 )
             }
 
@@ -454,7 +458,15 @@ private fun StudioShell(
                     onSelectThumbnailCandidate = studioViewModel::selectThumbnailCandidate,
                     onRegenerateThumbnail = { studioViewModel.generateTikTokThumbnailAndHashtags(forceRegenerate = true) },
                     onDownloadThumbnail = studioViewModel::downloadThumbnailToGallery,
-                    onPrepareThumbnailForShare = studioViewModel::prepareCaptionedThumbnailFile
+                    onPrepareThumbnailForShare = studioViewModel::prepareCaptionedThumbnailFile,
+                    onSelectPosterCharacterCount = studioViewModel::setPosterCharacterCount,
+                    onSelectPosterTheme = studioViewModel::setPosterTheme,
+                    onGenerateRecapPoster = studioViewModel::generateAiPosterForCurrentRecap,
+                    onDownloadPoster = studioViewModel::saveGeneratedImageToGallery,
+                    onOpenAiPosterEditor = {
+                        studioViewModel.setImageMode(com.example.model.CreateImageMode.POSTER)
+                        navigateToTab(AppTab.CREATE_IMAGE)
+                    }
                 )
             }
 
@@ -462,7 +474,17 @@ private fun StudioShell(
                 CreateImageScreen(
                     state = uiState.imageGenState,
                     apiSettings = apiSettings,
+                    onModeChange = studioViewModel::setImageMode,
                     onPromptChange = studioViewModel::updateImagePrompt,
+                    onCharacterCountChange = studioViewModel::setPosterCharacterCount,
+                    onCharactersPromptChange = studioViewModel::updatePosterCharactersPrompt,
+                    onPosterTitleChange = studioViewModel::updatePosterTitle,
+                    onPosterCaptionChange = studioViewModel::updatePosterCaption,
+                    onPosterBadgeChange = studioViewModel::updatePosterBadge,
+                    onPosterThemeChange = studioViewModel::setPosterTheme,
+                    onPosterFontChange = studioViewModel::setPosterFont,
+                    onAutoFillFromStory = studioViewModel::autoFillPosterFromStory,
+                    onReapplyPosterText = studioViewModel::reapplyPosterTextOverlay,
                     onSelectAspectRatio = studioViewModel::setImageAspectRatio,
                     onSelectStylePreset = studioViewModel::setImageStylePreset,
                     onGenerateClick = studioViewModel::generateAiImage,

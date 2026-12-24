@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.example.audio.DialogueSelector
 import com.example.audio.LanguageAndVoiceRouter
+import com.example.audio.VoiceAudioCleaner
 import com.example.audio.VoiceoverRouter
 import com.example.data.RecapJobEntity
 import com.example.data.RecapJobRepository
@@ -16,6 +17,7 @@ import com.example.data.SettingsRepository
 import com.example.data.StudioDatabase
 import com.example.media.DialogueTimelineCompactor
 import com.example.media.GlVideoRenderer
+import com.example.media.PosterComposer
 import com.example.media.VideoProcessor
 import com.example.model.APP_BRAND_NAME
 import com.example.model.AppLanguage
@@ -38,10 +40,12 @@ import com.example.model.TranscriptSegment
 import com.example.model.VideoAspectRatioOption
 import com.example.model.VideoMeta
 import com.example.model.VideoQualityOption
+import com.example.model.CreateImageMode
 import com.example.model.GeneratedImageItem
 import com.example.model.ImageAspectRatio
 import com.example.model.ImageGenState
 import com.example.model.ImageStylePreset
+import com.example.model.PosterTheme
 import com.example.model.WatermarkConfig
 import com.example.network.RecapApiClient
 import com.example.subtitle.SubtitleCueGenerator
@@ -2578,7 +2582,8 @@ class StudioViewModel(
                         val pcm = VideoProcessor.decodeWavFileToMonoPcm(chunkFile, targetSampleRate = sampleRate)
                             ?: VideoProcessor.decodeAudioTrackToMonoPcm(null, null, chunkFile.absolutePath, sampleRate)
                         if (pcm != null && pcm.isNotEmpty()) {
-                            collectedPcm.add(VideoProcessor.normalizeLoudness(pcm))
+                            val cleaned = VoiceAudioCleaner.cleanSpeech(pcm, sampleRate)
+                            collectedPcm.add(VideoProcessor.normalizeLoudness(cleaned))
                         }
                     }
                     if (collectedPcm.isEmpty()) throw IllegalStateException("အသံဖိုင် ထုတ်လုပ်၍ မရပါ။")
@@ -2742,7 +2747,8 @@ class StudioViewModel(
                 val pcm = VideoProcessor.decodeWavFileToMonoPcm(chunkFile, targetSampleRate = sampleRate)
                     ?: VideoProcessor.decodeAudioTrackToMonoPcm(null, null, chunkFile.absolutePath, sampleRate)
                 if (pcm != null && pcm.isNotEmpty()) {
-                    collectedPcm.add(VideoProcessor.normalizeLoudness(pcm))
+                    val cleaned = VoiceAudioCleaner.cleanSpeech(pcm, sampleRate)
+                    collectedPcm.add(VideoProcessor.normalizeLoudness(cleaned))
                 }
             }
             if (collectedPcm.isEmpty()) throw IllegalStateException("အသံဖိုင် ထုတ်လုပ်၍ မရပါ။")
@@ -3395,7 +3401,18 @@ class StudioViewModel(
                             }.getOrDefault(ImageAspectRatio.PORTRAIT),
                             filePath = path,
                             createdAtMs = o.optLong("createdAtMs", System.currentTimeMillis()),
-                            savedGalleryUri = o.optString("savedGalleryUri", "").takeIf { it.isNotBlank() }
+                            savedGalleryUri = o.optString("savedGalleryUri", "").takeIf { it.isNotBlank() },
+                            isPoster = o.optBoolean("isPoster", false),
+                            rawArtworkPath = o.optString("rawArtworkPath", "").takeIf { it.isNotBlank() && File(it).exists() },
+                            posterTitle = o.optString("posterTitle", ""),
+                            posterCaption = o.optString("posterCaption", ""),
+                            posterBadge = o.optString("posterBadge", ""),
+                            posterTheme = runCatching {
+                                PosterTheme.valueOf(o.optString("posterTheme"))
+                            }.getOrDefault(PosterTheme.CINEMATIC_GOLD),
+                            posterFont = runCatching {
+                                SubtitleFontFamily.valueOf(o.optString("posterFont"))
+                            }.getOrDefault(SubtitleFontFamily.NOTO_SANS_MYANMAR)
                         )
                     )
                 }
@@ -3422,15 +3439,71 @@ class StudioViewModel(
                     put("filePath", item.filePath)
                     put("createdAtMs", item.createdAtMs)
                     put("savedGalleryUri", item.savedGalleryUri.orEmpty())
+                    put("isPoster", item.isPoster)
+                    put("rawArtworkPath", item.rawArtworkPath.orEmpty())
+                    put("posterTitle", item.posterTitle)
+                    put("posterCaption", item.posterCaption)
+                    put("posterBadge", item.posterBadge)
+                    put("posterTheme", item.posterTheme.name)
+                    put("posterFont", item.posterFont.name)
                 })
             }
             generatedImagesIndexFile().writeText(arr.toString(), Charsets.UTF_8)
         }
     }
 
+    fun setImageMode(mode: CreateImageMode) {
+        _uiState.update { state ->
+            state.copy(imageGenState = state.imageGenState.copy(mode = mode, errorMessage = null))
+        }
+    }
+
     fun updateImagePrompt(text: String) {
         _uiState.update { state ->
             state.copy(imageGenState = state.imageGenState.copy(prompt = text, errorMessage = null))
+        }
+    }
+
+    fun setPosterCharacterCount(count: Int) {
+        val clamped = count.coerceIn(3, 4)
+        _uiState.update { state ->
+            state.copy(imageGenState = state.imageGenState.copy(characterCount = clamped))
+        }
+    }
+
+    fun updatePosterCharactersPrompt(text: String) {
+        _uiState.update { state ->
+            state.copy(imageGenState = state.imageGenState.copy(charactersPrompt = text, errorMessage = null))
+        }
+    }
+
+    fun updatePosterTitle(text: String) {
+        _uiState.update { state ->
+            state.copy(imageGenState = state.imageGenState.copy(posterTitle = text))
+        }
+    }
+
+    fun updatePosterCaption(text: String) {
+        _uiState.update { state ->
+            state.copy(imageGenState = state.imageGenState.copy(posterCaption = text))
+        }
+    }
+
+    fun updatePosterBadge(text: String) {
+        _uiState.update { state ->
+            state.copy(imageGenState = state.imageGenState.copy(posterBadge = text))
+        }
+    }
+
+    fun setPosterTheme(theme: PosterTheme) {
+        _uiState.update { state ->
+            state.copy(imageGenState = state.imageGenState.copy(posterTheme = theme))
+        }
+    }
+
+    fun setPosterFont(font: SubtitleFontFamily) {
+        _uiState.update { state ->
+            state.copy(imageGenState = state.imageGenState.copy(posterFont = font))
         }
     }
 
@@ -3448,7 +3521,17 @@ class StudioViewModel(
 
     fun selectGeneratedImage(item: GeneratedImageItem) {
         _uiState.update { state ->
-            state.copy(imageGenState = state.imageGenState.copy(currentImage = item, errorMessage = null))
+            state.copy(
+                imageGenState = state.imageGenState.copy(
+                    currentImage = item,
+                    errorMessage = null,
+                    posterTitle = if (item.isPoster) item.posterTitle else state.imageGenState.posterTitle,
+                    posterCaption = if (item.isPoster) item.posterCaption else state.imageGenState.posterCaption,
+                    posterBadge = if (item.isPoster) item.posterBadge else state.imageGenState.posterBadge,
+                    posterTheme = if (item.isPoster) item.posterTheme else state.imageGenState.posterTheme,
+                    posterFont = if (item.isPoster) item.posterFont else state.imageGenState.posterFont
+                )
+            )
         }
     }
 
@@ -3458,6 +3541,11 @@ class StudioViewModel(
             val target = currentHistory.firstOrNull { it.id == id }
             if (target != null) {
                 runCatching { File(target.filePath).delete() }
+                target.rawArtworkPath?.let { rawPath ->
+                    if (rawPath != target.filePath) {
+                        runCatching { File(rawPath).delete() }
+                    }
+                }
             }
             val updated = currentHistory.filterNot { it.id == id }
             persistGeneratedImageHistory(updated)
@@ -3471,13 +3559,352 @@ class StudioViewModel(
         }
     }
 
+    fun hasStoryForPosterAutoFill(): Boolean {
+        val st = _uiState.value
+        return !st.exportResult?.segments.isNullOrEmpty() ||
+            st.promoClipState.scriptText.isNotBlank() ||
+            _allProjects.value.any { !it.segmentsJson.isNullOrBlank() && it.segmentsJson != "[]" } ||
+            st.imageGenState.prompt.isNotBlank()
+    }
+
+    fun generateAiPosterForCurrentRecap() {
+        val currentState = _uiState.value
+        val snapshot = currentState.imageGenState
+        if (snapshot.isGenerating || snapshot.isExtractingStory) return
+
+        val charCount = snapshot.characterCount.coerceIn(3, 4)
+        val targetRatio = when (currentState.overlayConfig.aspectRatioOption) {
+            VideoAspectRatioOption.RATIO_16_9 -> ImageAspectRatio.LANDSCAPE
+            else -> ImageAspectRatio.PORTRAIT
+        }
+        val segments = currentState.exportResult?.segments.orEmpty().ifEmpty {
+            lastPersistedJob?.segmentsJson?.let { RecapJobRepository.decodeSegments(it) }.orEmpty()
+        }
+        val storySource = segments.joinToString("\n") { it.burmeseText.ifBlank { it.originalText } }
+            .ifBlank { currentState.thumbnailPostCaption.trim() }
+            .ifBlank { currentState.thumbnailCaption.trim() }
+            .ifBlank {
+                currentState.videoMeta?.displayName?.substringBeforeLast('.').orEmpty()
+            }
+
+        if (storySource.isBlank()) {
+            _uiState.update { state ->
+                state.copy(
+                    imageGenState = state.imageGenState.copy(
+                        errorMessage = "Poster ထုတ်ရန် ဇာတ်လမ်း အချက်အလက် မရှိသေးပါ။"
+                    )
+                )
+            }
+            return
+        }
+
+        val settings = apiSettings.value
+        val geminiKey = settings.geminiKey.trim()
+        val groqKey = settings.activeGroqKey()
+        val hfToken = settings.huggingFaceToken.trim()
+        val theme = snapshot.posterTheme
+        val fontFamily = currentState.overlayConfig.subtitleConfig.fontFamily
+
+        viewModelScope.launch {
+            _uiState.update { state ->
+                state.copy(
+                    imageGenState = state.imageGenState.copy(
+                        mode = CreateImageMode.POSTER,
+                        aspectRatio = targetRatio,
+                        isExtractingStory = true,
+                        isGenerating = true,
+                        errorMessage = null
+                    )
+                )
+            }
+
+            // 1. Extract 3–4 character concept, Burmese Title, Caption & Scene (graceful fallback if LLM unavailable)
+            val concept = runCatching {
+                apiClient.generatePosterConcept(
+                    storyText = storySource,
+                    characterCount = charCount,
+                    geminiApiKey = geminiKey,
+                    groqApiKey = groqKey
+                )
+            }.getOrNull()
+
+            val title = concept?.title?.ifBlank { null }
+                ?: currentState.thumbnailCaption.trim().take(36)
+            val caption = concept?.caption?.ifBlank { null }
+                ?: currentState.thumbnailPostCaption.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(68)
+                ?: ""
+            val badge = concept?.badge?.ifBlank { null }
+                ?: snapshot.posterBadge.ifBlank { "ဇာတ်လမ်းအကျဉ်း" }
+            val charsDesc = concept?.characters.orEmpty()
+            val sceneDesc = concept?.scenePrompt?.ifBlank { null }
+                ?: currentState.thumbnailCaption.ifBlank { "dramatic cinematic movie scene" }
+
+            _uiState.update { state ->
+                state.copy(
+                    imageGenState = state.imageGenState.copy(
+                        isExtractingStory = false,
+                        posterTitle = title,
+                        posterCaption = caption,
+                        posterBadge = badge,
+                        charactersPrompt = charsDesc.ifBlank { state.imageGenState.charactersPrompt },
+                        prompt = sceneDesc,
+                        posterFont = fontFamily
+                    )
+                )
+            }
+
+            // 2. Generate clean text-free 3–4 character ensemble artwork & composite crisp Burmese typography
+            runCatching {
+                val sceneEn = if (sceneDesc.any { it in '\u1000'..'\u109F' }) {
+                    apiClient.translatePromptToEnglishBestEffort(sceneDesc, geminiKey, groqKey)
+                } else sceneDesc
+                val charsEn = if (charsDesc.any { it in '\u1000'..'\u109F' }) {
+                    apiClient.translatePromptToEnglishBestEffort(charsDesc, geminiKey, groqKey)
+                } else charsDesc
+
+                val posterPrompt = PosterComposer.buildEnsemblePosterPrompt(
+                    sceneDescription = sceneEn,
+                    characterDetails = charsEn,
+                    characterCount = charCount,
+                    styleSuffix = snapshot.stylePreset.promptSuffix,
+                    theme = theme
+                )
+                val payload = apiClient.generateImageWithFallback(
+                    prompt = posterPrompt,
+                    aspectRatio = targetRatio.apiValue,
+                    geminiApiKey = geminiKey,
+                    groqApiKey = groqKey,
+                    huggingFaceToken = hfToken
+                )
+                val ext = when {
+                    payload.mimeType.contains("jpeg", ignoreCase = true) || payload.mimeType.contains("jpg", ignoreCase = true) -> "jpg"
+                    payload.mimeType.contains("webp", ignoreCase = true) -> "webp"
+                    else -> "png"
+                }
+                val id = UUID.randomUUID().toString().take(8)
+                val now = System.currentTimeMillis()
+                val rawFile = File(generatedImagesDir(), "NT_PosterRaw_${now}_$id.$ext")
+                rawFile.writeBytes(payload.bytes)
+                val outFile = File(generatedImagesDir(), "NT_Poster_${now}_$id.jpg")
+                PosterComposer.renderPoster(
+                    context = context,
+                    rawArtworkFile = rawFile,
+                    outFile = outFile,
+                    aspectRatio = targetRatio,
+                    title = title,
+                    caption = caption,
+                    badge = badge,
+                    theme = theme,
+                    fontFamily = fontFamily
+                )
+                GeneratedImageItem(
+                    id = id,
+                    prompt = sceneDesc,
+                    aspectRatio = targetRatio,
+                    filePath = outFile.absolutePath,
+                    createdAtMs = now,
+                    isPoster = true,
+                    rawArtworkPath = rawFile.absolutePath,
+                    posterTitle = title,
+                    posterCaption = caption,
+                    posterBadge = badge,
+                    posterTheme = theme,
+                    posterFont = fontFamily
+                )
+            }.onSuccess { item ->
+                val updatedHistory = (listOf(item) + _uiState.value.imageGenState.history).take(30)
+                persistGeneratedImageHistory(updatedHistory)
+                _uiState.update { state ->
+                    state.copy(
+                        imageGenState = state.imageGenState.copy(
+                            isExtractingStory = false,
+                            isGenerating = false,
+                            errorMessage = null,
+                            currentImage = item,
+                            history = updatedHistory
+                        ),
+                        userNotice = "AI Poster ထုတ်လုပ်ပြီးပါပြီ!"
+                    )
+                }
+            }.onFailure { err ->
+                val msg = RecapApiClient.redactSecrets(err.message, geminiKey, groqKey, hfToken)
+                    .ifBlank { "AI Poster ထုတ်လုပ်မှု မအောင်မြင်ပါ။" }
+                _uiState.update { state ->
+                    state.copy(
+                        imageGenState = state.imageGenState.copy(
+                            isExtractingStory = false,
+                            isGenerating = false,
+                            errorMessage = msg
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun autoFillPosterFromStory() {
+        val snapshot = _uiState.value.imageGenState
+        if (snapshot.isExtractingStory || snapshot.isGenerating) return
+
+        val currentState = _uiState.value
+        val activeSegments = currentState.exportResult?.segments.orEmpty()
+        val storySource = when {
+            activeSegments.isNotEmpty() -> activeSegments.joinToString("\n") {
+                it.burmeseText.ifBlank { it.originalText }
+            }
+            currentState.promoClipState.scriptText.isNotBlank() -> currentState.promoClipState.scriptText
+            else -> {
+                val latestProjectSegs = _allProjects.value
+                    .firstOrNull { !it.segmentsJson.isNullOrBlank() && it.segmentsJson != "[]" }
+                    ?.let { RecapJobRepository.decodeSegments(it.segmentsJson) }
+                    .orEmpty()
+                if (latestProjectSegs.isNotEmpty()) {
+                    latestProjectSegs.joinToString("\n") { it.burmeseText.ifBlank { it.originalText } }
+                } else {
+                    snapshot.prompt.trim()
+                }
+            }
+        }
+
+        if (storySource.isBlank()) {
+            _uiState.update { state ->
+                state.copy(
+                    imageGenState = state.imageGenState.copy(
+                        errorMessage = "ဇာတ်လမ်း အကျဉ်း သို့မဟုတ် Recap ဗီဒီယို အရင်ရှိရပါမည်။"
+                    )
+                )
+            }
+            return
+        }
+
+        val settings = apiSettings.value
+        val geminiKey = settings.geminiKey.trim()
+        val groqKey = settings.activeGroqKey()
+
+        viewModelScope.launch {
+            _uiState.update { state ->
+                state.copy(
+                    imageGenState = state.imageGenState.copy(
+                        isExtractingStory = true,
+                        errorMessage = null
+                    )
+                )
+            }
+            runCatching {
+                apiClient.generatePosterConcept(
+                    storyText = storySource,
+                    characterCount = snapshot.characterCount,
+                    geminiApiKey = geminiKey,
+                    groqApiKey = groqKey
+                )
+            }.onSuccess { concept ->
+                _uiState.update { state ->
+                    state.copy(
+                        imageGenState = state.imageGenState.copy(
+                            isExtractingStory = false,
+                            posterTitle = concept.title.ifBlank { state.imageGenState.posterTitle },
+                            posterCaption = concept.caption.ifBlank { state.imageGenState.posterCaption },
+                            posterBadge = concept.badge.ifBlank { state.imageGenState.posterBadge },
+                            charactersPrompt = concept.characters.ifBlank { state.imageGenState.charactersPrompt },
+                            prompt = concept.scenePrompt.ifBlank { state.imageGenState.prompt },
+                            errorMessage = null
+                        ),
+                        userNotice = "ဇာတ်လမ်းမှ ဇာတ်ကောင် ${snapshot.characterCount} ကောင်နှင့် Title / Caption ဖြည့်ပြီးပါပြီ"
+                    )
+                }
+            }.onFailure { err ->
+                val msg = RecapApiClient.redactSecrets(err.message, geminiKey, groqKey)
+                    .ifBlank { "ဇာတ်လမ်းမှ Poster အချက်အလက် ထုတ်ယူမှု မအောင်မြင်ပါ။" }
+                _uiState.update { state ->
+                    state.copy(
+                        imageGenState = state.imageGenState.copy(
+                            isExtractingStory = false,
+                            errorMessage = msg
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun reapplyPosterTextOverlay() {
+        val snapshot = _uiState.value.imageGenState
+        val current = snapshot.currentImage ?: return
+        val rawPath = current.rawArtworkPath?.takeIf { File(it).exists() } ?: return
+        if (snapshot.isGenerating) return
+
+        viewModelScope.launch {
+            _uiState.update { state ->
+                state.copy(imageGenState = state.imageGenState.copy(isGenerating = true, errorMessage = null))
+            }
+            runCatching {
+                val id = UUID.randomUUID().toString().take(8)
+                val now = System.currentTimeMillis()
+                val outFile = File(generatedImagesDir(), "NT_Poster_${now}_$id.jpg")
+                PosterComposer.renderPoster(
+                    context = context,
+                    rawArtworkFile = File(rawPath),
+                    outFile = outFile,
+                    aspectRatio = current.aspectRatio,
+                    title = snapshot.posterTitle,
+                    caption = snapshot.posterCaption,
+                    badge = snapshot.posterBadge,
+                    theme = snapshot.posterTheme,
+                    fontFamily = snapshot.posterFont
+                )
+                current.copy(
+                    id = id,
+                    filePath = outFile.absolutePath,
+                    createdAtMs = now,
+                    savedGalleryUri = null,
+                    isPoster = true,
+                    rawArtworkPath = rawPath,
+                    posterTitle = snapshot.posterTitle,
+                    posterCaption = snapshot.posterCaption,
+                    posterBadge = snapshot.posterBadge,
+                    posterTheme = snapshot.posterTheme,
+                    posterFont = snapshot.posterFont
+                )
+            }.onSuccess { updatedItem ->
+                val updatedHistory = (listOf(updatedItem) + _uiState.value.imageGenState.history.filterNot { it.id == current.id }).take(30)
+                persistGeneratedImageHistory(updatedHistory)
+                _uiState.update { state ->
+                    state.copy(
+                        imageGenState = state.imageGenState.copy(
+                            isGenerating = false,
+                            currentImage = updatedItem,
+                            history = updatedHistory
+                        ),
+                        userNotice = "Poster Title / Caption အသစ် ပြင်ပြီးပါပြီ"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { state ->
+                    state.copy(
+                        imageGenState = state.imageGenState.copy(
+                            isGenerating = false,
+                            errorMessage = err.message ?: "Poster စာသား ပြန်တင်မှု မအောင်မြင်ပါ။"
+                        )
+                    )
+                }
+            }
+        }
+    }
+
     fun generateAiImage() {
         val snapshot = _uiState.value.imageGenState
         if (snapshot.isGenerating) return
+        val isPosterMode = snapshot.mode == CreateImageMode.POSTER
         val basePrompt = snapshot.prompt.trim()
-        if (basePrompt.isEmpty()) {
+        val charactersText = snapshot.charactersPrompt.trim()
+        if (basePrompt.isEmpty() && (!isPosterMode || charactersText.isEmpty())) {
             _uiState.update { state ->
-                state.copy(imageGenState = state.imageGenState.copy(errorMessage = "ထုတ်လိုသည့် ပုံအကြောင်းအရာကို အရင်ရေးပေးပါ။"))
+                val hint = if (isPosterMode) {
+                    "ဇာတ်လမ်း သို့မဟုတ် ဇာတ်ကောင်အကြောင်းအရာကို အရင်ရေးပေးပါ။"
+                } else {
+                    "ထုတ်လိုသည့် ပုံအကြောင်းအရာကို အရင်ရေးပေးပါ။"
+                }
+                state.copy(imageGenState = state.imageGenState.copy(errorMessage = hint))
             }
             return
         }
@@ -3486,26 +3913,38 @@ class StudioViewModel(
         val groqKey = settings.activeGroqKey()
         val hfToken = settings.huggingFaceToken.trim()
 
-        val fullPrompt = if (snapshot.stylePreset.promptSuffix.isNotBlank()) {
-            "$basePrompt, ${snapshot.stylePreset.promptSuffix}"
-        } else {
-            basePrompt
-        }
-
         viewModelScope.launch {
             _uiState.update { state ->
                 state.copy(imageGenState = state.imageGenState.copy(isGenerating = true, errorMessage = null))
             }
-            var usedProvider = "AI Image"
             runCatching {
+                val finalPrompt = if (isPosterMode) {
+                    val sceneEn = if (basePrompt.any { it in '\u1000'..'\u109F' }) {
+                        apiClient.translatePromptToEnglishBestEffort(basePrompt, geminiKey, groqKey)
+                    } else basePrompt
+                    val charsEn = if (charactersText.any { it in '\u1000'..'\u109F' }) {
+                        apiClient.translatePromptToEnglishBestEffort(charactersText, geminiKey, groqKey)
+                    } else charactersText
+                    PosterComposer.buildEnsemblePosterPrompt(
+                        sceneDescription = sceneEn,
+                        characterDetails = charsEn,
+                        characterCount = snapshot.characterCount,
+                        styleSuffix = snapshot.stylePreset.promptSuffix,
+                        theme = snapshot.posterTheme
+                    )
+                } else if (snapshot.stylePreset.promptSuffix.isNotBlank()) {
+                    "$basePrompt, ${snapshot.stylePreset.promptSuffix}"
+                } else {
+                    basePrompt
+                }
+
                 val payload = apiClient.generateImageWithFallback(
-                    prompt = fullPrompt,
+                    prompt = finalPrompt,
                     aspectRatio = snapshot.aspectRatio.apiValue,
                     geminiApiKey = geminiKey,
                     groqApiKey = groqKey,
                     huggingFaceToken = hfToken
                 )
-                usedProvider = payload.providerLabel
                 val ext = when {
                     payload.mimeType.contains("jpeg", ignoreCase = true) || payload.mimeType.contains("jpg", ignoreCase = true) -> "jpg"
                     payload.mimeType.contains("webp", ignoreCase = true) -> "webp"
@@ -3513,15 +3952,46 @@ class StudioViewModel(
                 }
                 val id = UUID.randomUUID().toString().take(8)
                 val now = System.currentTimeMillis()
-                val outFile = File(generatedImagesDir(), "NT_Img_${now}_$id.$ext")
-                outFile.writeBytes(payload.bytes)
-                GeneratedImageItem(
-                    id = id,
-                    prompt = basePrompt,
-                    aspectRatio = snapshot.aspectRatio,
-                    filePath = outFile.absolutePath,
-                    createdAtMs = now
-                )
+                if (isPosterMode) {
+                    val rawFile = File(generatedImagesDir(), "NT_PosterRaw_${now}_$id.$ext")
+                    rawFile.writeBytes(payload.bytes)
+                    val outFile = File(generatedImagesDir(), "NT_Poster_${now}_$id.jpg")
+                    PosterComposer.renderPoster(
+                        context = context,
+                        rawArtworkFile = rawFile,
+                        outFile = outFile,
+                        aspectRatio = snapshot.aspectRatio,
+                        title = snapshot.posterTitle,
+                        caption = snapshot.posterCaption,
+                        badge = snapshot.posterBadge,
+                        theme = snapshot.posterTheme,
+                        fontFamily = snapshot.posterFont
+                    )
+                    GeneratedImageItem(
+                        id = id,
+                        prompt = basePrompt.ifBlank { charactersText },
+                        aspectRatio = snapshot.aspectRatio,
+                        filePath = outFile.absolutePath,
+                        createdAtMs = now,
+                        isPoster = true,
+                        rawArtworkPath = rawFile.absolutePath,
+                        posterTitle = snapshot.posterTitle,
+                        posterCaption = snapshot.posterCaption,
+                        posterBadge = snapshot.posterBadge,
+                        posterTheme = snapshot.posterTheme,
+                        posterFont = snapshot.posterFont
+                    )
+                } else {
+                    val outFile = File(generatedImagesDir(), "NT_Img_${now}_$id.$ext")
+                    outFile.writeBytes(payload.bytes)
+                    GeneratedImageItem(
+                        id = id,
+                        prompt = basePrompt,
+                        aspectRatio = snapshot.aspectRatio,
+                        filePath = outFile.absolutePath,
+                        createdAtMs = now
+                    )
+                }
             }.onSuccess { item ->
                 val updatedHistory = (listOf(item) + _uiState.value.imageGenState.history).take(30)
                 persistGeneratedImageHistory(updatedHistory)
@@ -3533,7 +4003,7 @@ class StudioViewModel(
                             currentImage = item,
                             history = updatedHistory
                         ),
-                        userNotice = "AI ပုံထုတ်လုပ်ပြီးပါပြီ!"
+                        userNotice = if (item.isPoster) "AI Poster ထုတ်လုပ်ပြီးပါပြီ!" else "AI ပုံထုတ်လုပ်ပြီးပါပြီ!"
                     )
                 }
             }.onFailure { err ->

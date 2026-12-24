@@ -12,6 +12,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import com.example.audio.DialogueRemover
+import com.example.audio.VoiceAudioCleaner
 import com.example.model.TranscriptSegment
 import com.example.model.VideoMeta
 import kotlinx.coroutines.Dispatchers
@@ -648,7 +649,8 @@ object VideoProcessor {
         bgMixLevel: Float = 0.0f
     ): TimelineAudioResult {
         val preparedClips = clips.mapNotNull { (seg, rawClip) ->
-            val trimmed = trimSilence(rawClip, threshold = 48, keepMarginSamples = sampleRate / 40)
+            val cleaned = VoiceAudioCleaner.cleanSpeech(rawClip, sampleRate)
+            val trimmed = trimSilence(cleaned, threshold = 110, keepMarginSamples = sampleRate / 30)
             if (trimmed.isEmpty()) return@mapNotNull null
             Triple(seg, rawClip, normalizeLoudness(trimmed))
         }
@@ -689,12 +691,18 @@ object VideoProcessor {
             val writeLen = min(normalized.size, totalSamples - startSample)
             if (writeLen <= 0) continue
 
-            val fadeSamples = min(writeLen / 8, (sampleRate * 0.008).roundToInt())
+            val fadeSamples = min(writeLen / 6, (sampleRate * 0.010).roundToInt())
             for (k in 0 until writeLen) {
                 val dst = startSample + k
                 val env = when {
-                    fadeSamples > 0 && k < fadeSamples -> k.toFloat() / fadeSamples.toFloat()
-                    fadeSamples > 0 && k >= writeLen - fadeSamples -> (writeLen - 1 - k).toFloat() / fadeSamples.toFloat()
+                    fadeSamples > 0 && k < fadeSamples -> {
+                        val t = (k + 1).toDouble() / (fadeSamples + 1).toDouble()
+                        (0.5 - 0.5 * kotlin.math.cos(Math.PI * t)).toFloat()
+                    }
+                    fadeSamples > 0 && k >= writeLen - fadeSamples -> {
+                        val tailPos = (writeLen - k).toDouble() / (fadeSamples + 1).toDouble()
+                        (0.5 - 0.5 * kotlin.math.cos(Math.PI * tailPos)).toFloat()
+                    }
                     else -> 1f
                 }.coerceIn(0f, 1f)
                 voiceTimeline[dst] += (normalized[k] * env * voiceGain).roundToInt()
@@ -755,7 +763,7 @@ object VideoProcessor {
         return sign * compressed
     }
 
-    internal fun normalizeLoudness(samples: ShortArray, targetRmsRatio: Double = 0.25): ShortArray {
+    internal fun normalizeLoudness(samples: ShortArray, targetRmsRatio: Double = 0.20): ShortArray {
         if (samples.isEmpty()) return samples
         var sumSq = 0.0
         var activeCount = 0
@@ -763,7 +771,7 @@ object VideoProcessor {
         for (s in samples) {
             val a = abs(s.toInt())
             if (a > peak) peak = a
-            if (a > 60) {
+            if (a > 120) {
                 sumSq += a.toDouble() * a.toDouble()
                 activeCount++
             }
@@ -772,9 +780,10 @@ object VideoProcessor {
         val currentRms = kotlin.math.sqrt(sumSq / activeCount) / 32767.0
         if (currentRms < 1e-4) return samples
 
-        // Push Burmese voiceover loud and clear while soft-limiting peaks smoothly
-        val gain = (targetRmsRatio / currentRms).coerceIn(0.4, 6.0)
-        if (abs(gain - 1.0) < 0.04 && peak < 31800) return samples
+        // Keep narration loud and crisp without over-boosting quiet TTS floor noise.
+        val peakSafeGain = 0.92 / (peak.toDouble() / 32767.0).coerceAtLeast(1e-4)
+        val gain = min((targetRmsRatio / currentRms).coerceIn(0.4, 3.2), peakSafeGain.coerceAtLeast(0.4))
+        if (abs(gain - 1.0) < 0.04 && peak < 31200) return samples
 
         return ShortArray(samples.size) { idx ->
             val boosted = (samples[idx] / 32767.0) * gain

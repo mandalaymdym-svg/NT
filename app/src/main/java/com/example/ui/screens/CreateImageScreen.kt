@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -26,15 +25,20 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.MovieFilter
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -57,10 +61,13 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.model.ApiSettings
 import com.example.model.AppLanguage
+import com.example.model.CreateImageMode
 import com.example.model.GeneratedImageItem
 import com.example.model.ImageAspectRatio
 import com.example.model.ImageGenState
 import com.example.model.ImageStylePreset
+import com.example.model.PosterTheme
+import com.example.model.SubtitleFontFamily
 import com.example.ui.components.CinemaChip
 import com.example.ui.components.CinemaIconButton
 import com.example.ui.components.CinemaIconWell
@@ -86,11 +93,29 @@ private val SAMPLE_PROMPTS_MM = listOf(
     "Cute 3D ကာတွန်း ကြောင်လေး" to "Adorable 3D Pixar-style fluffy cat wearing tiny filmmaker headphones inside a cozy glowing studio"
 )
 
+private val POSTER_BADGE_PRESETS = listOf(
+    "ဇာတ်လမ်းအကျဉ်း",
+    "PART 1",
+    "PLOT TWIST",
+    "MUST WATCH",
+    "ဗျူဟာ"
+)
+
 @Composable
 fun CreateImageScreen(
     state: ImageGenState,
     apiSettings: ApiSettings,
+    onModeChange: (CreateImageMode) -> Unit,
     onPromptChange: (String) -> Unit,
+    onCharacterCountChange: (Int) -> Unit,
+    onCharactersPromptChange: (String) -> Unit,
+    onPosterTitleChange: (String) -> Unit,
+    onPosterCaptionChange: (String) -> Unit,
+    onPosterBadgeChange: (String) -> Unit,
+    onPosterThemeChange: (PosterTheme) -> Unit,
+    onPosterFontChange: (SubtitleFontFamily) -> Unit,
+    onAutoFillFromStory: () -> Unit,
+    onReapplyPosterText: () -> Unit,
     onSelectAspectRatio: (ImageAspectRatio) -> Unit,
     onSelectStylePreset: (ImageStylePreset) -> Unit,
     onGenerateClick: () -> Unit,
@@ -101,6 +126,7 @@ fun CreateImageScreen(
 ) {
     val context = LocalContext.current
     val isEnglish = apiSettings.appLanguage == AppLanguage.ENGLISH
+    val isPosterMode = state.mode == CreateImageMode.POSTER
 
     Box(
         modifier = Modifier
@@ -129,20 +155,25 @@ fun CreateImageScreen(
                         modifier = Modifier.weight(1f)
                     ) {
                         CinemaIconWell(
-                            icon = Icons.Rounded.Image,
+                            icon = if (isPosterMode) Icons.Rounded.MovieFilter else Icons.Rounded.Image,
                             tint = ElectricBlue,
                             size = 40.dp,
                             iconSize = 21.dp
                         )
                         Column {
                             Text(
-                                text = "Create Image",
+                                text = if (isPosterMode) "AI Poster" else "Create Image",
                                 style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                                 color = TextWhite
                             )
                             Text(
-                                text = if (isEnglish) "Describe any image and generate with AI"
-                                else "လိုချင်တဲ့ ပုံကို စာသားရေးပြီး AI ဖြင့် ထုတ်လုပ်ပါ",
+                                text = if (isPosterMode) {
+                                    if (isEnglish) "3–4 character movie covers with Title & Caption"
+                                    else "ဇာတ်ကောင် ၃/၄ ကောင်ပါ Title နှင့် Caption မျက်နှာဖုံး ထုတ်လုပ်ပါ"
+                                } else {
+                                    if (isEnglish) "Describe any image and generate with AI"
+                                    else "လိုချင်တဲ့ ပုံကို စာသားရေးပြီး AI ဖြင့် ထုတ်လုပ်ပါ"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = SoftBlueText,
                                 maxLines = 1,
@@ -159,19 +190,142 @@ fun CreateImageScreen(
                 }
             }
 
-            // Prompt & Options Card
+            // Mode Toggle: AI Poster vs AI Image
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CreateImageMode.entries.forEach { mode ->
+                        val selected = state.mode == mode
+                        Surface(
+                            onClick = { onModeChange(mode) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) ElectricBlue else DarkBlueSurface,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (selected) ElectricBlue else OutlineCyanGlow
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("create_image_mode_${mode.name.lowercase()}")
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = if (mode == CreateImageMode.POSTER) Icons.Rounded.MovieFilter else Icons.Rounded.Image,
+                                    contentDescription = null,
+                                    tint = if (selected) Color.White else SoftBlueText,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.size(6.dp))
+                                Text(
+                                    text = if (isEnglish) mode.labelEn else mode.labelMm,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (selected) Color.White else TextWhite,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Story / Characters / Prompt Card
             item {
                 CinemaSectionCard(
                     contentPadding = PaddingValues(14.dp),
                     verticalSpacing = 12.dp
                 ) {
+                    if (isPosterMode) {
+                        // One-tap auto-fill from Recap story
+                        CinemaSecondaryButton(
+                            text = if (state.isExtractingStory) {
+                                if (isEnglish) "Reading story..." else "ဇာတ်လမ်းမှ ဖတ်ယူနေသည်..."
+                            } else {
+                                if (isEnglish) "Auto-Fill from Story" else "ဇာတ်လမ်းမှ ၃/၄ ကောင် + Title ဖြည့်မည်"
+                            },
+                            icon = Icons.Rounded.AutoFixHigh,
+                            accentColor = ElectricBlue,
+                            enabled = !state.isExtractingStory && !state.isGenerating,
+                            height = 48.dp,
+                            onClick = onAutoFillFromStory,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "poster_autofill_story_button"
+                        )
+
+                        // Character count selector (3 or 4)
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Group,
+                                    contentDescription = null,
+                                    tint = ElectricBlue,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (isEnglish) "Main Characters on Poster" else "မျက်နှာဖုံးပေါ်ပါမည့် ဇာတ်ကောင်အရေအတွက်",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = TextWhite
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(3, 4).forEach { count ->
+                                    CinemaChip(
+                                        label = if (isEnglish) "$count Characters" else "ဇာတ်ကောင် $count ကောင်",
+                                        selected = state.characterCount == count,
+                                        onClick = { onCharacterCountChange(count) },
+                                        testTag = "poster_char_count_$count"
+                                    )
+                                }
+                            }
+                        }
+
+                        // Characters visual description input
+                        OutlinedTextField(
+                            value = state.charactersPrompt,
+                            onValueChange = onCharactersPromptChange,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("poster_characters_input"),
+                            label = {
+                                Text(if (isEnglish) "Characters (${state.characterCount} leads)" else "ဇာတ်ကောင် ${state.characterCount} ကောင် အကြောင်း (Optional)")
+                            },
+                            placeholder = {
+                                Text(
+                                    text = if (isEnglish) "e.g. young brave hero, mystery girl, masked villain, wise elder"
+                                    else "ဥပမာ - ရဲရင့်တဲ့ လူငယ်၊ လျှို့ဝှက်မိန်းကလေး၊ မျက်နှာဖုံးတပ် လူဆိုး၊ ဆရာကြီး",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MutedBlueText
+                                )
+                            },
+                            minLines = 2,
+                            maxLines = 4,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = cinemaTextFieldColors()
+                        )
+                    }
+
+                    // Scene / Story Prompt
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (isEnglish) "Image Prompt" else "ထုတ်လိုသည့် ပုံအကြောင်းအရာ (Prompt)",
+                            text = if (isPosterMode) {
+                                if (isEnglish) "Story Scene / Background" else "ဇာတ်လမ်း မြင်ကွင်း / နောက်ခံ"
+                            } else {
+                                if (isEnglish) "Image Prompt" else "ထုတ်လိုသည့် ပုံအကြောင်းအရာ (Prompt)"
+                            },
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                             color = TextWhite
                         )
@@ -212,34 +366,201 @@ fun CreateImageScreen(
                             .testTag("create_image_prompt_input"),
                         placeholder = {
                             Text(
-                                text = if (isEnglish) "Example: Cinematic rainy night in Yangon with neon lights..."
-                                else "ဥပမာ - မိုးရွာနေတဲ့ ရန်ကုန်ညလမ်းမပေါ်မှာ နီယွန်မီးရောင်တွေ လက်နေတဲ့ပုံ...",
+                                text = if (isPosterMode) {
+                                    if (isEnglish) "Example: Rainy neon city night with dramatic lightning behind them..."
+                                    else "ဥပမာ - မိုးရွာနေတဲ့ မြို့ကြီးညမှာ လျှပ်စီးလက်နေတဲ့ အလွန်စိတ်လှုပ်ရှားစရာ မြင်ကွင်း..."
+                                } else {
+                                    if (isEnglish) "Example: Cinematic rainy night in Yangon with neon lights..."
+                                    else "ဥပမာ - မိုးရွာနေတဲ့ ရန်ကုန်ညလမ်းမပေါ်မှာ နီယွန်မီးရောင်တွေ လက်နေတဲ့ပုံ..."
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MutedBlueText
                             )
                         },
-                        minLines = 3,
+                        minLines = if (isPosterMode) 2 else 3,
                         maxLines = 5,
                         shape = RoundedCornerShape(14.dp),
                         colors = cinemaTextFieldColors()
                     )
 
-                    // Quick Sample Prompts
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        SAMPLE_PROMPTS_MM.forEach { (label, promptText) ->
-                            CinemaChip(
-                                label = label,
-                                selected = false,
-                                onClick = { onPromptChange(promptText) }
-                            )
+                    if (!isPosterMode) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            SAMPLE_PROMPTS_MM.forEach { (label, promptText) ->
+                                CinemaChip(
+                                    label = label,
+                                    selected = false,
+                                    onClick = { onPromptChange(promptText) }
+                                )
+                            }
                         }
                     }
+                }
+            }
 
+            // Poster Title, Caption, Badge & Theme Card
+            if (isPosterMode) {
+                item {
+                    CinemaSectionCard(
+                        contentPadding = PaddingValues(14.dp),
+                        verticalSpacing = 12.dp
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Title,
+                                contentDescription = null,
+                                tint = ElectricBlue,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = if (isEnglish) "Title & Caption Overlay" else "Title နှင့် Caption စာသား",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = TextWhite
+                            )
+                        }
+
+                        OutlinedTextField(
+                            value = state.posterTitle,
+                            onValueChange = onPosterTitleChange,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("poster_title_input"),
+                            label = {
+                                Text(if (isEnglish) "Poster Title" else "မျက်နှာဖုံး ခေါင်းစဉ် (Title)")
+                            },
+                            placeholder = {
+                                Text(
+                                    text = if (isEnglish) "e.g. Shadows of Revenge" else "ဥပမာ - လက်စားချေခြင်း၏ အရိပ်",
+                                    color = MutedBlueText
+                                )
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = cinemaTextFieldColors()
+                        )
+
+                        OutlinedTextField(
+                            value = state.posterCaption,
+                            onValueChange = onPosterCaptionChange,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("poster_caption_input"),
+                            label = {
+                                Text(if (isEnglish) "Caption / Tagline" else "အောက်စာတန်း / Hook (Caption)")
+                            },
+                            placeholder = {
+                                Text(
+                                    text = if (isEnglish) "e.g. One betrayal changed everything forever"
+                                    else "ဥပမာ - သစ္စာဖောက်မှုတစ်ခုကြောင့် အားလုံးပြောင်းလဲသွားချိန်...",
+                                    color = MutedBlueText
+                                )
+                            },
+                            minLines = 1,
+                            maxLines = 3,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = cinemaTextFieldColors()
+                        )
+
+                        // Top Badge input + quick chips
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedTextField(
+                                value = state.posterBadge,
+                                onValueChange = onPosterBadgeChange,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("poster_badge_input"),
+                                label = {
+                                    Text(if (isEnglish) "Top Badge (Optional)" else "ထိပ်စည်း တံဆိပ် (Optional)")
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = cinemaTextFieldColors()
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                CinemaChip(
+                                    label = if (isEnglish) "None" else "မထည့်",
+                                    selected = state.posterBadge.isBlank(),
+                                    onClick = { onPosterBadgeChange("") }
+                                )
+                                POSTER_BADGE_PRESETS.forEach { badge ->
+                                    CinemaChip(
+                                        label = badge,
+                                        selected = state.posterBadge == badge,
+                                        onClick = { onPosterBadgeChange(badge) }
+                                    )
+                                }
+                            }
+                        }
+
+                        // Theme Mood Selector
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = if (isEnglish) "Poster Theme" else "Poster အရောင်ဒီဇိုင်း",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = TextWhite
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                PosterTheme.entries.forEach { theme ->
+                                    CinemaChip(
+                                        label = theme.label,
+                                        selected = state.posterTheme == theme,
+                                        onClick = { onPosterThemeChange(theme) },
+                                        testTag = "poster_theme_${theme.name.lowercase()}"
+                                    )
+                                }
+                            }
+                        }
+
+                        // Font selector for sharp Myanmar Title/Caption
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = if (isEnglish) "Title Font" else "မြန်မာဖောင့်",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = TextWhite
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                SubtitleFontFamily.entries.forEach { font ->
+                                    CinemaChip(
+                                        label = font.label,
+                                        selected = state.posterFont == font,
+                                        onClick = { onPosterFontChange(font) },
+                                        testTag = "poster_font_${font.name.lowercase()}"
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Ratio, Style & Generate Button Card
+            item {
+                CinemaSectionCard(
+                    contentPadding = PaddingValues(14.dp),
+                    verticalSpacing = 12.dp
+                ) {
                     // Aspect Ratio Selector
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
@@ -277,7 +598,7 @@ fun CreateImageScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = if (isEnglish) "Style" else "ပုံစံ (Style)",
+                                text = if (isEnglish) "Art Style" else "ပုံစံ (Style)",
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                                 color = TextWhite
                             )
@@ -299,15 +620,27 @@ fun CreateImageScreen(
                         }
                     }
 
+                    val canGenerate = !state.isGenerating && !state.isExtractingStory && (
+                        state.prompt.isNotBlank() || (isPosterMode && state.charactersPrompt.isNotBlank())
+                        )
+
                     CinemaPrimaryButton(
                         text = if (state.isGenerating) {
-                            if (isEnglish) "Generating Image..." else "ပုံထုတ်လုပ်နေပါသည်..."
+                            if (isPosterMode) {
+                                if (isEnglish) "Creating AI Poster..." else "AI Poster ဖန်တီးနေပါသည်..."
+                            } else {
+                                if (isEnglish) "Generating Image..." else "ပုံထုတ်လုပ်နေပါသည်..."
+                            }
                         } else {
-                            "Create Image"
+                            if (isPosterMode) {
+                                if (isEnglish) "Create AI Poster" else "AI Poster ထုတ်လုပ်မည်"
+                            } else {
+                                "Create Image"
+                            }
                         },
                         icon = Icons.Rounded.AutoAwesome,
                         loading = state.isGenerating,
-                        enabled = !state.isGenerating && state.prompt.isNotBlank(),
+                        enabled = canGenerate,
                         onClick = onGenerateClick,
                         modifier = Modifier.fillMaxWidth(),
                         testTag = "create_image_generate_button"
@@ -364,7 +697,12 @@ fun CreateImageScreen(
                                 modifier = Modifier.size(36.dp)
                             )
                             Text(
-                                text = if (isEnglish) "Creating your AI artwork..." else "AI ဖြင့် ပုံဆွဲပေးနေပါသည်...",
+                                text = if (isPosterMode) {
+                                    if (isEnglish) "Drawing ${state.characterCount} characters & composing poster..."
+                                    else "ဇာတ်ကောင် ${state.characterCount} ကောင် မျက်နှာဖုံး ဖန်တီးနေပါသည်..."
+                                } else {
+                                    if (isEnglish) "Creating your AI artwork..." else "AI ဖြင့် ပုံဆွဲပေးနေပါသည်..."
+                                },
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = TextWhite
                             )
@@ -373,7 +711,7 @@ fun CreateImageScreen(
                 }
             }
 
-            // Active Generated Image Preview
+            // Active Generated Image / Poster Preview
             state.currentImage?.let { item ->
                 item(key = "preview_${item.id}") {
                     CinemaSectionCard(
@@ -398,7 +736,7 @@ fun CreateImageScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = "${item.aspectRatio.label} • AI Image",
+                                    text = "${item.aspectRatio.label} • ${if (item.isPoster) "AI Poster" else "AI Image"}",
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                     color = TextWhite,
                                     maxLines = 1,
@@ -426,7 +764,7 @@ fun CreateImageScreen(
                         ) {
                             AsyncImage(
                                 model = File(item.filePath),
-                                contentDescription = item.prompt,
+                                contentDescription = item.posterTitle.ifBlank { item.prompt },
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -434,9 +772,24 @@ fun CreateImageScreen(
                             )
                         }
 
-                        if (item.prompt.isNotBlank()) {
+                        val canReapply = item.isPoster && !item.rawArtworkPath.isNullOrBlank() && File(item.rawArtworkPath).exists()
+                        if (canReapply) {
+                            CinemaSecondaryButton(
+                                text = if (isEnglish) "Apply Updated Title / Caption" else "စာသား / Theme အသစ် ပြန်တင်မည်",
+                                icon = Icons.Rounded.Refresh,
+                                accentColor = ElectricBlue,
+                                enabled = !state.isGenerating,
+                                height = 48.dp,
+                                onClick = onReapplyPosterText,
+                                modifier = Modifier.fillMaxWidth(),
+                                testTag = "poster_reapply_text_button"
+                            )
+                        }
+
+                        val previewSubtitle = item.posterTitle.ifBlank { item.prompt }
+                        if (previewSubtitle.isNotBlank()) {
                             Text(
-                                text = item.prompt,
+                                text = previewSubtitle,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = SoftBlueText,
                                 maxLines = 3,
@@ -478,8 +831,8 @@ fun CreateImageScreen(
                                         context = context,
                                         file = file,
                                         mimeType = mime,
-                                        caption = item.prompt,
-                                        chooserTitle = if (isEnglish) "Share AI Image" else "AI ပုံ Share လုပ်ရန်"
+                                        caption = item.posterCaption.ifBlank { item.prompt },
+                                        chooserTitle = if (isEnglish) "Share AI Poster" else "AI ပုံ Share လုပ်ရန်"
                                     )
                                 },
                                 modifier = Modifier.weight(1f),
@@ -495,7 +848,7 @@ fun CreateImageScreen(
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = if (isEnglish) "Recent Images (${state.history.size})"
+                            text = if (isEnglish) "Recent (${state.history.size})"
                             else "ထုတ်လုပ်ပြီးသား ပုံများ (${state.history.size})",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                             color = TextWhite
@@ -516,7 +869,7 @@ fun CreateImageScreen(
                                 ) {
                                     AsyncImage(
                                         model = File(historyItem.filePath),
-                                        contentDescription = historyItem.prompt,
+                                        contentDescription = historyItem.posterTitle.ifBlank { historyItem.prompt },
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()
                                     )

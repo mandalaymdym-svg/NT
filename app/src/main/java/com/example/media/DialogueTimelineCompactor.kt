@@ -317,29 +317,38 @@ object DialogueTimelineCompactor {
             val hi = min(input.size - winSize, idealInPos + searchRadius)
             var bestPos = idealInPos.coerceIn(0, max(0, input.size - winSize))
             if (hi > lo) {
-                var bestScore = Double.NEGATIVE_INFINITY
                 val step = if (sampleRate >= 32000) 2 else 1
-                var cand = lo
-                while (cand <= hi) {
-                    var dot = 0.0
-                    var normA = 0.0
-                    var normB = 0.0
-                    var k = 0
-                    while (k < overlap) {
-                        val a = out[outPos + k].toDouble()
-                        val b = input[cand + k].toDouble()
-                        dot += a * b
-                        normA += a * a
-                        normB += b * b
-                        k += step
+                var refEnergy = 0.0
+                var rk = 0
+                while (rk < overlap) {
+                    val a = out[outPos + rk].toDouble()
+                    refEnergy += a * a
+                    rk += step
+                }
+                val refSamples = (overlap / step).coerceAtLeast(1)
+                val refRms = kotlin.math.sqrt(refEnergy / refSamples)
+                if (refRms >= 48.0) {
+                    var bestScore = Double.NEGATIVE_INFINITY
+                    var cand = lo
+                    while (cand <= hi) {
+                        var dot = 0.0
+                        var normB = 0.0
+                        var k = 0
+                        while (k < overlap) {
+                            val a = out[outPos + k].toDouble()
+                            val b = input[cand + k].toDouble()
+                            dot += a * b
+                            normB += b * b
+                            k += step
+                        }
+                        val denom = kotlin.math.sqrt(refEnergy * normB) + 1e-6
+                        val score = dot / denom
+                        if (score > bestScore) {
+                            bestScore = score
+                            bestPos = cand
+                        }
+                        cand += step
                     }
-                    val denom = kotlin.math.sqrt(normA * normB) + 1e-6
-                    val score = dot / denom
-                    if (score > bestScore) {
-                        bestScore = score
-                        bestPos = cand
-                    }
-                    cand += step
                 }
             }
 
@@ -362,18 +371,23 @@ object DialogueTimelineCompactor {
         }
 
         // Fill any short remaining tail smoothly without clicks
-        val tailStart = min(outPos + overlap, outLen)
+        val writtenEnd = min(outPos + overlap, outLen)
+        val tailStart = outPos.coerceAtMost(outLen)
         if (tailStart < outLen) {
             val remaining = outLen - tailStart
             val srcTail = (input.size - remaining).coerceAtLeast(0)
             val copyLen = min(remaining, input.size - srcTail)
             if (copyLen > 0) {
-                val ramp = min(copyLen, overlap / 2)
+                val overlapEnd = (writtenEnd - tailStart).coerceIn(0, copyLen)
                 for (k in 0 until copyLen) {
-                    val g = if (k < ramp) k.toFloat() / ramp.toFloat() else 1f
                     val dst = tailStart + k
-                    val blended = out[dst] * (1f - g) + input[srcTail + k] * g
-                    out[dst] = blended.toInt()
+                    val sample = if (k < overlapEnd && overlapEnd > 0) {
+                        val g = (0.5 * (1.0 - kotlin.math.cos(Math.PI * (k + 1) / (overlapEnd + 1)))).toFloat()
+                        out[dst] * (1f - g) + input[srcTail + k] * g
+                    } else {
+                        input[srcTail + k].toFloat()
+                    }
+                    out[dst] = sample.toInt()
                         .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
                         .toShort()
                 }
