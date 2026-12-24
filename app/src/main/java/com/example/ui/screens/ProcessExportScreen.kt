@@ -13,7 +13,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,9 +39,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.MovieFilter
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -84,13 +81,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import com.example.model.AppLanguage
 import com.example.model.AppStrings
-import com.example.model.GeneratedImageItem
-import com.example.model.ImageGenState
 import com.example.model.PipelineStepStatus
 import com.example.model.PipelineStepUi
-import com.example.model.PosterTheme
 import com.example.subtitle.MyanmarSubtitleConverter
-import com.example.ui.components.CinemaChip
 import com.example.ui.components.CinemaCyanButton
 import com.example.ui.components.CinemaDangerButton
 import com.example.ui.components.CinemaGlowDivider
@@ -135,12 +128,7 @@ fun ProcessExportScreen(
     onSelectThumbnailCandidate: (String) -> Unit = {},
     onRegenerateThumbnail: () -> Unit = {},
     onDownloadThumbnail: () -> Unit = {},
-    onPrepareThumbnailForShare: (String, String, (File?) -> Unit) -> Unit = { _, _, cb -> cb(null) },
-    onSelectPosterCharacterCount: (Int) -> Unit = {},
-    onSelectPosterTheme: (PosterTheme) -> Unit = {},
-    onGenerateRecapPoster: () -> Unit = {},
-    onDownloadPoster: (GeneratedImageItem) -> Unit = {},
-    onOpenAiPosterEditor: () -> Unit = {}
+    onPrepareThumbnailForShare: (String, String, (File?) -> Unit) -> Unit = { _, _, cb -> cb(null) }
 ) {
     val context = LocalContext.current
     val strings = AppStrings.of(appLanguage)
@@ -553,17 +541,6 @@ fun ProcessExportScreen(
                 }
             )
 
-            // 2b. AI Poster (3–4 Characters + Title & Caption Cover) right inside Create Recap
-            RecapAiPosterCard(
-                imageGenState = uiState.imageGenState,
-                appLanguage = appLanguage,
-                onSelectCharacterCount = onSelectPosterCharacterCount,
-                onSelectTheme = onSelectPosterTheme,
-                onGeneratePoster = onGenerateRecapPoster,
-                onDownloadPoster = onDownloadPoster,
-                onEditInPosterStudio = onOpenAiPosterEditor
-            )
-
             // 3. AI Story-Aware TikTok Caption (above) + Hashtags (below) + Combined Copy All
             TikTokHashtagsCard(
                 strings = strings,
@@ -844,215 +821,6 @@ private fun TikTokThumbnailCard(
                 modifier = Modifier.fillMaxWidth(),
                 testTag = "export_share_thumbnail_btn"
             )
-        }
-    }
-}
-
-@Composable
-private fun RecapAiPosterCard(
-    imageGenState: ImageGenState,
-    appLanguage: AppLanguage,
-    onSelectCharacterCount: (Int) -> Unit,
-    onSelectTheme: (PosterTheme) -> Unit,
-    onGeneratePoster: () -> Unit,
-    onDownloadPoster: (GeneratedImageItem) -> Unit,
-    onEditInPosterStudio: () -> Unit
-) {
-    val context = LocalContext.current
-    val isEnglish = appLanguage == AppLanguage.ENGLISH
-    val posterItem = imageGenState.currentImage?.takeIf {
-        it.isPoster && File(it.filePath).exists()
-    }
-    val isBusy = imageGenState.isGenerating || imageGenState.isExtractingStory
-
-    CinemaSectionCard(
-        borderColor = OutlineCyanGlow,
-        containerColor = DarkBlueSurface,
-        contentPadding = PaddingValues(14.dp),
-        verticalSpacing = 10.dp,
-        modifier = Modifier.testTag("recap_ai_poster_card")
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.MovieFilter,
-                    contentDescription = null,
-                    tint = NeonCyan,
-                    modifier = Modifier.size(20.dp)
-                )
-                Column {
-                    Text(
-                        text = if (isEnglish) "AI Poster (3–4 Characters)" else "AI Poster (ဇာတ်ကောင် ၃/၄ ကောင်)",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = TextWhite,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = if (isEnglish) "Story cover with Title & Caption"
-                        else "ဒီဇာတ်လမ်းမှ Title နှင့် Caption မျက်နှာဖုံး",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = SoftBlueText
-                    )
-                }
-            }
-            CinemaIconButton(
-                icon = Icons.Rounded.Edit,
-                contentDescription = if (isEnglish) "Customize AI Poster" else "AI Poster ပြင်ဆင်ရန်",
-                onClick = onEditInPosterStudio,
-                testTag = "recap_poster_open_editor_button"
-            )
-        }
-
-        // Character count + Theme selectors
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            listOf(3, 4).forEach { count ->
-                CinemaChip(
-                    label = if (isEnglish) "$count chars" else "$count ကောင်",
-                    selected = imageGenState.characterCount == count,
-                    onClick = { onSelectCharacterCount(count) },
-                    testTag = "recap_poster_chars_$count"
-                )
-            }
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            PosterTheme.entries.take(4).forEach { theme ->
-                CinemaChip(
-                    label = when (theme) {
-                        PosterTheme.CINEMATIC_GOLD -> "Gold"
-                        PosterTheme.NEON_ACTION -> "Neon"
-                        PosterTheme.ROMANCE_GLOW -> "Love"
-                        PosterTheme.HORROR_DARK -> "Dark"
-                    },
-                    selected = imageGenState.posterTheme == theme,
-                    onClick = { onSelectTheme(theme) },
-                    testTag = "recap_poster_theme_${theme.name.lowercase()}"
-                )
-            }
-        }
-
-        // Live Poster Preview
-        if (posterItem != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(0.68f)
-                    .aspectRatio(posterItem.aspectRatio.previewRatio.coerceIn(0.56f, 1.80f))
-                    .align(Alignment.CenterHorizontally)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(DeepNavy)
-                    .border(1.5.dp, NeonCyan.copy(alpha = 0.65f), RoundedCornerShape(14.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                AsyncImage(
-                    model = File(posterItem.filePath),
-                    contentDescription = posterItem.posterTitle.ifBlank { "AI Poster" },
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        } else if (isBusy) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                CircularProgressIndicator(
-                    color = NeonCyan,
-                    strokeWidth = 2.5.dp,
-                    modifier = Modifier.size(22.dp)
-                )
-                Text(
-                    text = if (imageGenState.isExtractingStory) {
-                        if (isEnglish) "Extracting ${imageGenState.characterCount} characters..."
-                        else "ဇာတ်ကောင် ${imageGenState.characterCount} ကောင် ရွေးထုတ်နေသည်..."
-                    } else {
-                        if (isEnglish) "Drawing AI Poster..." else "AI Poster ဖန်တီးနေပါသည်..."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = SoftBlueText
-                )
-            }
-        }
-
-        imageGenState.errorMessage?.takeIf { !isBusy }?.let { err ->
-            Text(
-                text = err,
-                style = MaterialTheme.typography.bodySmall,
-                color = ErrorCrimson,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        CinemaPrimaryButton(
-            text = when {
-                isBusy -> if (isEnglish) "Creating AI Poster..." else "AI Poster ထုတ်နေပါသည်..."
-                posterItem != null -> if (isEnglish) "Regenerate AI Poster" else "AI Poster အသစ်ပြန်ထုတ်မည်"
-                else -> if (isEnglish) "Create AI Poster" else "AI Poster ထုတ်လုပ်မည်"
-            },
-            icon = Icons.Rounded.AutoAwesome,
-            onClick = onGeneratePoster,
-            enabled = !isBusy,
-            loading = isBusy,
-            height = 50.dp,
-            modifier = Modifier.fillMaxWidth(),
-            testTag = "recap_generate_poster_button"
-        )
-
-        if (posterItem != null) {
-            val isSaved = !posterItem.savedGalleryUri.isNullOrBlank()
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                CinemaSecondaryButton(
-                    text = if (isSaved) {
-                        if (isEnglish) "Saved" else "သိမ်းပြီး"
-                    } else {
-                        if (isEnglish) "Save Poster" else "Gallery သိမ်း"
-                    },
-                    icon = if (isSaved) Icons.Rounded.CheckCircle else Icons.Rounded.Download,
-                    onClick = { onDownloadPoster(posterItem) },
-                    enabled = !imageGenState.isSaving,
-                    accentColor = EmeraldSuccess,
-                    modifier = Modifier.weight(1f),
-                    testTag = "recap_poster_save_button"
-                )
-                CinemaSecondaryButton(
-                    text = "Share",
-                    icon = Icons.Rounded.Share,
-                    onClick = {
-                        com.example.util.ShareHelper.shareMediaFile(
-                            context = context,
-                            file = File(posterItem.filePath),
-                            mimeType = "image/jpeg",
-                            caption = posterItem.posterCaption.ifBlank { posterItem.posterTitle },
-                            chooserTitle = "AI Poster Share လုပ်ရန်"
-                        )
-                    },
-                    accentColor = NeonCyan,
-                    modifier = Modifier.weight(1f),
-                    testTag = "recap_poster_share_button"
-                )
-            }
         }
     }
 }

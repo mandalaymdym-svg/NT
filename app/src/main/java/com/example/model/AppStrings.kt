@@ -16,7 +16,6 @@ data class AppStrings(
     // Bottom Nav
     val navHome: String,
     val navStudio: String,
-    val navCreateImage: String,
     val navProcessing: String,
     val navProjects: String,
     val navScript: String,
@@ -100,7 +99,6 @@ data class AppStrings(
     fun tabLabel(tab: AppTab): String = when (tab) {
         AppTab.HOME -> navHome
         AppTab.STUDIO -> navStudio
-        AppTab.CREATE_IMAGE -> navCreateImage
         AppTab.PROJECTS -> navProjects
         AppTab.SCRIPT -> navScript
     }
@@ -110,7 +108,6 @@ data class AppStrings(
             isEnglish = false,
             navHome = "ပင်မစာမျက်နှာ",
             navStudio = "Create Recap",
-            navCreateImage = "Create Image",
             navProcessing = "လုပ်ဆောင်မှု",
             navProjects = "Projects",
             navScript = "Create Script",
@@ -192,7 +189,6 @@ data class AppStrings(
             isEnglish = true,
             navHome = "Home",
             navStudio = "Create Recap",
-            navCreateImage = "Create Image",
             navProcessing = "Process",
             navProjects = "Projects",
             navScript = "Create Script",

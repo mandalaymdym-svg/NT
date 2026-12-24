@@ -24,7 +24,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.MovieFilter
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -79,7 +78,6 @@ import com.example.model.ROUTE_SCRIPT_PROCESSING
 import com.example.model.ROUTE_SCRIPT_RESULT
 import com.example.model.ROUTE_SETTINGS
 import com.example.ui.screens.AuthScreen
-import com.example.ui.screens.CreateImageScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.ProcessExportScreen
 import com.example.ui.screens.ProjectsScreen
@@ -309,7 +307,6 @@ private fun StudioShell(
                         val icon = when (tab) {
                             AppTab.HOME -> Icons.Rounded.Home
                             AppTab.STUDIO -> Icons.Rounded.MovieFilter
-                            AppTab.CREATE_IMAGE -> Icons.Rounded.Image
                             AppTab.SCRIPT -> Icons.Rounded.Description
                             AppTab.PROJECTS -> Icons.Rounded.FolderCopy
                         }
@@ -431,11 +428,7 @@ private fun StudioShell(
                         }
                     },
                     onSelectTone = studioViewModel::updateContentTone,
-                    onUpdateCopyrightSafe = studioViewModel::updateCopyrightSafeConfig,
-                    onOpenAiPoster = {
-                        studioViewModel.setImageMode(com.example.model.CreateImageMode.POSTER)
-                        navigateToTab(AppTab.CREATE_IMAGE)
-                    }
+                    onUpdateCopyrightSafe = studioViewModel::updateCopyrightSafeConfig
                 )
             }
 
@@ -458,40 +451,7 @@ private fun StudioShell(
                     onSelectThumbnailCandidate = studioViewModel::selectThumbnailCandidate,
                     onRegenerateThumbnail = { studioViewModel.generateTikTokThumbnailAndHashtags(forceRegenerate = true) },
                     onDownloadThumbnail = studioViewModel::downloadThumbnailToGallery,
-                    onPrepareThumbnailForShare = studioViewModel::prepareCaptionedThumbnailFile,
-                    onSelectPosterCharacterCount = studioViewModel::setPosterCharacterCount,
-                    onSelectPosterTheme = studioViewModel::setPosterTheme,
-                    onGenerateRecapPoster = studioViewModel::generateAiPosterForCurrentRecap,
-                    onDownloadPoster = studioViewModel::saveGeneratedImageToGallery,
-                    onOpenAiPosterEditor = {
-                        studioViewModel.setImageMode(com.example.model.CreateImageMode.POSTER)
-                        navigateToTab(AppTab.CREATE_IMAGE)
-                    }
-                )
-            }
-
-            composable(AppTab.CREATE_IMAGE.route) {
-                CreateImageScreen(
-                    state = uiState.imageGenState,
-                    apiSettings = apiSettings,
-                    onModeChange = studioViewModel::setImageMode,
-                    onPromptChange = studioViewModel::updateImagePrompt,
-                    onCharacterCountChange = studioViewModel::setPosterCharacterCount,
-                    onCharactersPromptChange = studioViewModel::updatePosterCharactersPrompt,
-                    onPosterTitleChange = studioViewModel::updatePosterTitle,
-                    onPosterCaptionChange = studioViewModel::updatePosterCaption,
-                    onPosterBadgeChange = studioViewModel::updatePosterBadge,
-                    onPosterThemeChange = studioViewModel::setPosterTheme,
-                    onPosterFontChange = studioViewModel::setPosterFont,
-                    onAutoFillFromStory = studioViewModel::autoFillPosterFromStory,
-                    onReapplyPosterText = studioViewModel::reapplyPosterTextOverlay,
-                    onSelectAspectRatio = studioViewModel::setImageAspectRatio,
-                    onSelectStylePreset = studioViewModel::setImageStylePreset,
-                    onGenerateClick = studioViewModel::generateAiImage,
-                    onSelectHistoryItem = studioViewModel::selectGeneratedImage,
-                    onDownloadImage = studioViewModel::saveGeneratedImageToGallery,
-                    onDeleteImage = studioViewModel::deleteGeneratedImage,
-                    onOpenSettings = { openSettings() }
+                    onPrepareThumbnailForShare = studioViewModel::prepareCaptionedThumbnailFile
                 )
             }
 

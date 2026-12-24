@@ -51,10 +51,10 @@ class VoiceoverUiRobolectricTest {
     val composeTestRule = createComposeRule()
 
     @Test
-    fun `app tab enum has strictly five required Burmese navigation destinations`() {
-        assertEquals(5, AppTab.entries.size)
+    fun `app tab enum has strictly four required Burmese navigation destinations`() {
+        assertEquals(4, AppTab.entries.size)
         assertEquals(
-            listOf("ပင်မစာမျက်နှာ", "Create Recap", "Create Image", "Create Script", "Projects"),
+            listOf("ပင်မစာမျက်နှာ", "Create Recap", "Create Script", "Projects"),
             AppTab.entries.map { it.label }
         )
     }

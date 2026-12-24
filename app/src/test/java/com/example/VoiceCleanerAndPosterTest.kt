@@ -1,9 +1,6 @@
 package com.example
 
 import com.example.audio.VoiceAudioCleaner
-import com.example.media.PosterComposer
-import com.example.model.ImageAspectRatio
-import com.example.model.PosterTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -46,39 +43,6 @@ class VoiceCleanerAndPosterTest {
             "Expected speech energy preserved: raw=$rawVoiceRms, cleaned=$cleanedVoiceRms",
             cleanedVoiceRms > rawVoiceRms * 0.85
         )
-    }
-
-    @Test
-    fun buildEnsemblePosterPrompt_requestsExactCharacterCountAndNoText() {
-        val prompt3 = PosterComposer.buildEnsemblePosterPrompt(
-            sceneDescription = "rainy night rooftop",
-            characterDetails = "brave hero, clever sister, masked villain",
-            characterCount = 3,
-            styleSuffix = "cinematic movie still",
-            theme = PosterTheme.CINEMATIC_GOLD
-        )
-        assertTrue(prompt3.contains("exactly 3 distinct main characters"))
-        assertTrue(prompt3.contains("brave hero, clever sister, masked villain"))
-        assertTrue(prompt3.contains("NO text"))
-        assertTrue(prompt3.contains("NO watermark"))
-
-        val prompt4 = PosterComposer.buildEnsemblePosterPrompt(
-            sceneDescription = "ancient palace mystery",
-            characterDetails = "prince, detective, spy, general",
-            characterCount = 4,
-            styleSuffix = "",
-            theme = PosterTheme.HORROR_DARK
-        )
-        assertTrue(prompt4.contains("exactly 4 distinct main characters"))
-        assertTrue(prompt4.contains("crimson backlight"))
-    }
-
-    @Test
-    fun resolveOutputSize_matchesExpectedAspectRatios() {
-        assertEquals(1080 to 1920, PosterComposer.resolveOutputSize(ImageAspectRatio.PORTRAIT))
-        assertEquals(1280 to 720, PosterComposer.resolveOutputSize(ImageAspectRatio.LANDSCAPE))
-        assertEquals(1080 to 1440, PosterComposer.resolveOutputSize(ImageAspectRatio.STANDARD_3_4))
-        assertEquals(1080 to 1080, PosterComposer.resolveOutputSize(ImageAspectRatio.SQUARE))
     }
 
     private fun rms(samples: ShortArray, start: Int, end: Int): Double {

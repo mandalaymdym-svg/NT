@@ -16,83 +16,9 @@ const val ROUTE_SCRIPT_RESULT = "script_result"
 enum class AppTab(val route: String, val label: String) {
     HOME("home", "ပင်မစာမျက်နှာ"),
     STUDIO("studio", "Create Recap"),
-    CREATE_IMAGE("create_image", "Create Image"),
     SCRIPT("script", "Create Script"),
     PROJECTS("projects", "Projects")
 }
-
-enum class ImageAspectRatio(val apiValue: String, val label: String, val previewRatio: Float) {
-    SQUARE("1:1", "1:1", 1f),
-    PORTRAIT("9:16", "9:16", 9f / 16f),
-    LANDSCAPE("16:9", "16:9", 16f / 9f),
-    STANDARD_3_4("3:4", "3:4", 3f / 4f),
-    STANDARD_4_3("4:3", "4:3", 4f / 3f)
-}
-
-enum class ImageStylePreset(val label: String, val promptSuffix: String) {
-    NONE("မူရင်း", ""),
-    CINEMATIC("Cinematic", "cinematic movie still, dramatic lighting, ultra detailed, 8k"),
-    REALISTIC("Realistic", "photorealistic photography, natural lighting, sharp focus, ultra high resolution"),
-    ANIME("Anime", "high quality anime illustration, vibrant colors, crisp linework, studio lighting"),
-    RENDER_3D("3D Render", "3D Pixar-style render, volumetric lighting, smooth textures, octane render"),
-    DIGITAL_ART("Art", "polished digital concept art, rich atmosphere, painterly brushstrokes")
-}
-
-enum class CreateImageMode(val labelMm: String, val labelEn: String) {
-    POSTER("AI Poster (မျက်နှာဖုံး)", "AI Poster"),
-    IMAGE("AI Image", "AI Image")
-}
-
-enum class PosterTheme(val label: String) {
-    CINEMATIC_GOLD("Cinema Gold"),
-    NEON_ACTION("Neon Action"),
-    ROMANCE_GLOW("Romance"),
-    HORROR_DARK("Thriller")
-}
-
-data class PosterConcept(
-    val title: String,
-    val caption: String,
-    val badge: String,
-    val characters: String,
-    val scenePrompt: String
-)
-
-data class GeneratedImageItem(
-    val id: String,
-    val prompt: String,
-    val aspectRatio: ImageAspectRatio,
-    val filePath: String,
-    val createdAtMs: Long,
-    val savedGalleryUri: String? = null,
-    val isPoster: Boolean = false,
-    val rawArtworkPath: String? = null,
-    val posterTitle: String = "",
-    val posterCaption: String = "",
-    val posterBadge: String = "",
-    val posterTheme: PosterTheme = PosterTheme.CINEMATIC_GOLD,
-    val posterFont: SubtitleFontFamily = SubtitleFontFamily.NOTO_SANS_MYANMAR
-)
-
-data class ImageGenState(
-    val mode: CreateImageMode = CreateImageMode.POSTER,
-    val prompt: String = "",
-    val aspectRatio: ImageAspectRatio = ImageAspectRatio.PORTRAIT,
-    val stylePreset: ImageStylePreset = ImageStylePreset.CINEMATIC,
-    val characterCount: Int = 4,
-    val charactersPrompt: String = "",
-    val posterTitle: String = "",
-    val posterCaption: String = "",
-    val posterBadge: String = "ဇာတ်လမ်းအကျဉ်း",
-    val posterTheme: PosterTheme = PosterTheme.CINEMATIC_GOLD,
-    val posterFont: SubtitleFontFamily = SubtitleFontFamily.NOTO_SANS_MYANMAR,
-    val isExtractingStory: Boolean = false,
-    val isGenerating: Boolean = false,
-    val isSaving: Boolean = false,
-    val errorMessage: String? = null,
-    val currentImage: GeneratedImageItem? = null,
-    val history: List<GeneratedImageItem> = emptyList()
-)
 
 enum class SttEngine(val label: String) {
     ASSEMBLY_AI("AssemblyAI / Backup")
