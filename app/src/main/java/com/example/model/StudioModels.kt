@@ -691,7 +691,6 @@ data class PromoClipState(
     val thumbnailCandidatePaths: List<String> = emptyList(),
     val thumbnailRawFramePath: String = "",
     val isGeneratingThumbnail: Boolean = false,
-    val isGeneratingAiPoster: Boolean = false,
     val isSavingThumbnail: Boolean = false,
     val savedThumbnailUri: String? = null,
     val scriptPipelineSteps: List<ScriptPipelineStepUi> = defaultScriptPipelineSteps(),

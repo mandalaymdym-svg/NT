@@ -108,7 +108,6 @@ fun ScriptResultScreen(
     onPostCaptionChange: (String) -> Unit = {},
     onHashtagsChange: (String) -> Unit,
     onRegenerateThumbnail: () -> Unit,
-    onGenerateAiPoster: () -> Unit = {},
     onSaveThumbnail: () -> Unit,
     onPrepareThumbnailForShare: (String, String, (File?) -> Unit) -> Unit = { _, _, cb -> cb(null) }
 ) {
@@ -411,11 +410,13 @@ fun ScriptResultScreen(
                     contentPadding = PaddingValues(14.dp),
                     verticalSpacing = 10.dp
                 ) {
-                        Column(
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(
+                                modifier = Modifier.weight(1f),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
@@ -428,33 +429,17 @@ fun ScriptResultScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                CinemaSecondaryButton(
-                                    text = "ပြန်ထုတ်",
-                                    icon = Icons.Rounded.Refresh,
-                                    onClick = onRegenerateThumbnail,
-                                    enabled = !state.isGeneratingThumbnail && !state.isGeneratingAiPoster && mp4File != null,
-                                    loading = state.isGeneratingThumbnail,
-                                    accentColor = SoftBlueText,
-                                    horizontalPadding = 8.dp,
-                                    modifier = Modifier.weight(1f),
-                                    testTag = "promo_regen_thumb_btn"
-                                )
-                                CinemaSecondaryButton(
-                                    text = "AI Poster",
-                                    icon = Icons.Rounded.AutoAwesome,
-                                    onClick = onGenerateAiPoster,
-                                    enabled = !state.isGeneratingThumbnail && !state.isGeneratingAiPoster,
-                                    loading = state.isGeneratingAiPoster,
-                                    accentColor = NeonCyan,
-                                    horizontalPadding = 8.dp,
-                                    modifier = Modifier.weight(1f),
-                                    testTag = "promo_generate_ai_poster_button"
-                                )
-                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            CinemaSecondaryButton(
+                                text = "ပြန်ထုတ်",
+                                icon = Icons.Rounded.Refresh,
+                                onClick = onRegenerateThumbnail,
+                                enabled = !state.isGeneratingThumbnail && mp4File != null,
+                                loading = state.isGeneratingThumbnail,
+                                accentColor = SoftBlueText,
+                                horizontalPadding = 12.dp,
+                                testTag = "promo_regen_thumb_btn"
+                            )
                         }
 
                         if (state.isGeneratingThumbnail) {
