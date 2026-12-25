@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Visibility
@@ -149,7 +150,9 @@ fun SettingsScreen(
     profileStatusMessage: String? = null,
     onSaveProfileName: ((String) -> Unit)? = null,
     onSignOut: (() -> Unit)? = null,
-    initialTab: SettingsTab = SettingsTab.USER
+    initialTab: SettingsTab = SettingsTab.USER,
+    isCheckingUpdates: Boolean = false,
+    onCheckForUpdates: (() -> Unit)? = null
 ) {
     var draft by remember(currentSettings) { mutableStateOf(currentSettings) }
     var showVaultInputs by remember { mutableStateOf(false) }
@@ -531,6 +534,19 @@ fun SettingsScreen(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
+                    }
+                    if (onCheckForUpdates != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        CinemaSecondaryButton(
+                            text = if (isCheckingUpdates) "Update စစ်ဆေးနေပါသည်..." else "Update စစ်ဆေးရန်",
+                            icon = Icons.Rounded.Refresh,
+                            onClick = onCheckForUpdates,
+                            enabled = !isCheckingUpdates,
+                            loading = isCheckingUpdates,
+                            accentColor = ElectricBlue,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "settings_check_update_button"
+                        )
                     }
                 }
 
