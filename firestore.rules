@@ -56,11 +56,5 @@ service cloud.firestore {
 
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
     }
-
-    // Read-only remote app release config for authenticated clients (admin-managed via Console/backend)
-    match /app_config/{docId} {
-      allow get: if isSignedIn() && docId == 'release';
-      allow list, create, update, delete: if false;
-    }
   }
 }

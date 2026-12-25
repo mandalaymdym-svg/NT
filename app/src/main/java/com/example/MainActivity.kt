@@ -70,9 +70,6 @@ import com.example.auth.authStateFlow
 import com.example.auth.getAppSigningSha1
 import com.example.auth.isFirebaseConfigured
 import com.example.auth.signOut
-import com.example.data.AppUpdateRepository
-import com.example.data.AppUpdateRequirement
-import com.example.data.AppUpdateStatus
 import com.example.data.UserProfileRepository
 import com.example.model.AppStrings
 import com.example.model.AppTab
@@ -89,7 +86,6 @@ import com.example.ui.screens.ScriptResultScreen
 import com.example.ui.screens.ScriptScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.components.CinemaGlowDivider
-import com.example.ui.components.ForceUpdateDialog
 import com.example.ui.screens.StudioHomeScreen
 import com.example.ui.theme.DarkBlueCard
 import com.example.ui.theme.DarkBlueSurface
@@ -189,81 +185,12 @@ private fun AppRoot() {
             }
         }
         key(user.uid) {
-            val updateRepo = remember(context.applicationContext) {
-                AppUpdateRepository(context.applicationContext)
-            }
-            val liveUpdateStatus by remember(updateRepo) {
-                updateRepo.observeUpdateStatus()
-            }.collectAsStateWithLifecycle(initialValue = AppUpdateStatus())
-            var manualUpdateOverride by remember { mutableStateOf<AppUpdateStatus?>(null) }
-            var isCheckingUpdate by remember { mutableStateOf(false) }
-            var dismissedOptionalVersion by remember { mutableStateOf<Int?>(null) }
-            LaunchedEffect(liveUpdateStatus) {
-                manualUpdateOverride = null
-            }
-
-            val activeUpdateStatus = manualUpdateOverride ?: liveUpdateStatus
-            val showUpdateDialog = when (activeUpdateStatus.requirement) {
-                AppUpdateRequirement.REQUIRED -> true
-                AppUpdateRequirement.OPTIONAL -> dismissedOptionalVersion != activeUpdateStatus.latestVersionCode
-                AppUpdateRequirement.NONE -> false
-            }
-
             StudioShell(
                 currentUser = user,
                 onSignOut = {
                     signOut(credentialManager = credentialManager, scope = scope)
-                },
-                isCheckingUpdates = isCheckingUpdate,
-                onCheckForUpdates = { onResult ->
-                    if (!isCheckingUpdate) {
-                        scope.launch {
-                            isCheckingUpdate = true
-                            val res = updateRepo.checkOnce()
-                            res.fold(
-                                onSuccess = { fresh ->
-                                    manualUpdateOverride = fresh
-                                    if (fresh.requirement == AppUpdateRequirement.NONE) {
-                                        dismissedOptionalVersion = null
-                                        onResult("နောက်ဆုံးထွက် Version (v${fresh.currentVersionName}) ကို အသုံးပြုနေပါပြီ။")
-                                    } else {
-                                        dismissedOptionalVersion = null
-                                    }
-                                },
-                                onFailure = {
-                                    onResult("Update စစ်ဆေး၍ မရပါ။ အင်တာနက် စစ်ဆေးပြီး ပြန်စမ်းပေးပါ။")
-                                }
-                            )
-                            isCheckingUpdate = false
-                        }
-                    }
                 }
             )
-
-            if (showUpdateDialog) {
-                ForceUpdateDialog(
-                    status = activeUpdateStatus,
-                    isChecking = isCheckingUpdate,
-                    onRecheck = {
-                        if (!isCheckingUpdate) {
-                            scope.launch {
-                                isCheckingUpdate = true
-                                val res = updateRepo.checkOnce()
-                                res.onSuccess { fresh ->
-                                    manualUpdateOverride = fresh
-                                    if (fresh.requirement == AppUpdateRequirement.NONE) {
-                                        dismissedOptionalVersion = null
-                                    }
-                                }
-                                isCheckingUpdate = false
-                            }
-                        }
-                    },
-                    onDismissOptional = {
-                        dismissedOptionalVersion = activeUpdateStatus.latestVersionCode
-                    }
-                )
-            }
         }
     }
 }
@@ -271,9 +198,7 @@ private fun AppRoot() {
 @Composable
 private fun StudioShell(
     currentUser: FirebaseUser,
-    onSignOut: () -> Unit,
-    isCheckingUpdates: Boolean = false,
-    onCheckForUpdates: ((String) -> Unit) -> Unit = {}
+    onSignOut: () -> Unit
 ) {
     val studioViewModel: StudioViewModel = viewModel(
         key = currentUser.uid,
@@ -679,13 +604,7 @@ private fun StudioShell(
                             )
                         }
                     },
-                    onSignOut = onSignOut,
-                    isCheckingUpdates = isCheckingUpdates,
-                    onCheckForUpdates = {
-                        onCheckForUpdates { msg ->
-                            scope.launch { snackbarHostState.showSnackbar(msg) }
-                        }
-                    }
+                    onSignOut = onSignOut
                 )
             }
         }

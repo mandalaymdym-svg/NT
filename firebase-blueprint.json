@@ -40,41 +40,6 @@
         "createdAt",
         "updatedAt"
       ]
-    },
-    "AppReleaseConfig": {
-      "title": "AppReleaseConfig",
-      "description": "Admin-managed remote release config used to prompt or force old Android builds to update.",
-      "type": "object",
-      "properties": {
-        "latestVersionCode": {
-          "type": "integer",
-          "description": "Latest published Android versionCode."
-        },
-        "minSupportedVersionCode": {
-          "type": "integer",
-          "description": "Minimum supported versionCode; builds below this must update."
-        },
-        "latestVersionName": {
-          "type": "string",
-          "description": "Human-readable latest version label (e.g., 1.1)."
-        },
-        "message": {
-          "type": "string",
-          "description": "Optional Burmese release notes or update reason."
-        },
-        "downloadUrl": {
-          "type": "string",
-          "description": "Optional https:// URL where users can download the latest APK or Play Store listing."
-        },
-        "forceUpdate": {
-          "type": "boolean",
-          "description": "When true, versions below latestVersionCode are blocked until updated."
-        }
-      },
-      "required": [
-        "latestVersionCode",
-        "minSupportedVersionCode"
-      ]
     }
   },
   "firestore": {
@@ -83,12 +48,6 @@
         "$ref": "#/entities/UserProfile"
       },
       "description": "Owner-only private user profile document for signed-in Google accounts."
-    },
-    "/app_config/release": {
-      "schema": {
-        "$ref": "#/entities/AppReleaseConfig"
-      },
-      "description": "Read-only remote release configuration readable by authenticated users and writable only by admins/console."
     }
   }
 }
