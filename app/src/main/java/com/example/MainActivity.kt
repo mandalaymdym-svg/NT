@@ -428,7 +428,13 @@ private fun StudioShell(
                         }
                     },
                     onSelectTone = studioViewModel::updateContentTone,
-                    onUpdateCopyrightSafe = studioViewModel::updateCopyrightSafeConfig
+                    onUpdateCopyrightSafe = studioViewModel::updateCopyrightSafeConfig,
+                    onSelectVoiceEngine = studioViewModel::updateVoiceEngine,
+                    onSelectNaraVoicePreset = studioViewModel::updateNaraVoicePreset,
+                    onSelectEdgeVoicePreset = studioViewModel::updateEdgeVoicePreset,
+                    onTestVoiceEngine = { studioViewModel.testVoiceEngineSample() },
+                    onRetryAlternateVoiceEngine = studioViewModel::retryVoiceTestWithAlternateEngine,
+                    onStopVoiceTest = studioViewModel::stopVoiceTestPlayback
                 )
             }
 

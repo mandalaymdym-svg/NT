@@ -193,7 +193,8 @@ class VoiceoverUiRobolectricTest {
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("nara_tts_status").assertDoesNotExist()
-        composeTestRule.onNodeWithText("Nara Mini v1", substring = true).assertDoesNotExist()
+        composeTestRule.onNodeWithTag("settings_tts_engine_nara_mini_v1").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_tts_engine_edge_tts").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("toggle_secure_vault_button").performScrollTo().performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("hf_token_input").performScrollTo().assertIsDisplayed()

@@ -15,6 +15,7 @@ import com.example.model.ApiSettings
 import com.example.model.AppLanguage
 import com.example.model.BlurOverlayConfig
 import com.example.model.CopyrightSafeConfig
+import com.example.model.EdgeVoicePreset
 import com.example.model.LlmEngine
 import com.example.model.NaraVoicePreset
 import com.example.model.OverlayGridPosition
@@ -72,7 +73,9 @@ class SettingsRepository(
     private val keyAssemblyEnc = scopedStringKey("assembly_key_enc")
     private val keyHfTokenEnc = scopedStringKey("hf_token_enc")
     private val keyLlmEngine = scopedStringKey("llm_engine")
+    private val keyVoiceEngine = scopedStringKey("voice_engine")
     private val keyNaraVoicePreset = scopedStringKey("nara_voice_preset")
+    private val keyEdgeVoicePreset = scopedStringKey("edge_voice_preset")
     private val keyVoiceGender = scopedStringKey("voice_gender")
     private val keySpeakingSpeed = scopedFloatKey("speaking_speed")
     private val keyVoiceVolume = scopedFloatKey("voice_volume")
@@ -104,8 +107,11 @@ class SettingsRepository(
     val apiSettingsFlow: Flow<ApiSettings> = context.studioDataStore.data.map { prefs ->
         val gender = prefs[keyVoiceGender]?.let { runCatching { VoiceGender.valueOf(it) }.getOrNull() }
             ?: VoiceGender.FEMALE
+        val savedVoiceEngine = VoiceEngine.fromName(prefs[keyVoiceEngine])
         val naraVoice = prefs[keyNaraVoicePreset]?.let { NaraVoicePreset.fromVoiceId(it) }
             ?: NaraVoicePreset.forGender(gender)
+        val edgeVoice = prefs[keyEdgeVoicePreset]?.let { EdgeVoicePreset.fromVoiceId(it) }
+            ?: EdgeVoicePreset.forGender(gender)
         val subFont = prefs[keySubtitleFont]?.let { runCatching { SubtitleFontFamily.valueOf(it) }.getOrNull() }
             ?: SubtitleFontFamily.ZAWGYI_ONE
         val aspect = prefs[keyVideoAspectRatio]?.let { runCatching { VideoAspectRatioOption.valueOf(it) }.getOrNull() }
@@ -135,8 +141,9 @@ class SettingsRepository(
             huggingFaceToken = storedHf,
             sttEngine = SttEngine.ASSEMBLY_AI,
             llmEngine = savedLlm,
-            voiceEngine = VoiceEngine.NARA_MINI_V1,
+            voiceEngine = savedVoiceEngine,
             naraVoicePreset = naraVoice,
+            edgeVoicePreset = edgeVoice,
             voiceGender = naraVoice.gender,
             speakingSpeed = (prefs[keySpeakingSpeed] ?: 1.15f).coerceIn(0.80f, 1.25f),
             voiceVolume = (prefs[keyVoiceVolume] ?: 1.0f).coerceIn(0f, 1f),
@@ -224,7 +231,9 @@ class SettingsRepository(
             writeOrRemoveEncryptedKey(prefs, keyAssemblyEnc, settings.assemblyKey)
             writeOrRemoveEncryptedKey(prefs, keyHfTokenEnc, settings.huggingFaceToken)
             prefs[keyLlmEngine] = settings.llmEngine.name
+            prefs[keyVoiceEngine] = settings.voiceEngine.name
             prefs[keyNaraVoicePreset] = settings.naraVoicePreset.voiceId
+            prefs[keyEdgeVoicePreset] = settings.edgeVoicePreset.voiceId
             prefs[keyVoiceGender] = settings.naraVoicePreset.gender.name
             prefs[keySpeakingSpeed] = settings.speakingSpeed.coerceIn(0.80f, 1.25f)
             prefs[keyVoiceVolume] = settings.voiceVolume.coerceIn(0f, 1f)
@@ -269,6 +278,25 @@ class SettingsRepository(
     suspend fun saveContentTone(tone: com.example.model.ContentTone) {
         context.studioDataStore.edit { prefs ->
             prefs[keyContentTone] = tone.name
+        }
+    }
+
+    suspend fun saveVoiceEngine(engine: VoiceEngine) {
+        context.studioDataStore.edit { prefs ->
+            prefs[keyVoiceEngine] = engine.name
+        }
+    }
+
+    suspend fun saveEdgeVoicePreset(preset: EdgeVoicePreset) {
+        context.studioDataStore.edit { prefs ->
+            prefs[keyEdgeVoicePreset] = preset.voiceId
+        }
+    }
+
+    suspend fun saveNaraVoicePreset(preset: NaraVoicePreset) {
+        context.studioDataStore.edit { prefs ->
+            prefs[keyNaraVoicePreset] = preset.voiceId
+            prefs[keyVoiceGender] = preset.gender.name
         }
     }
 

@@ -2,9 +2,12 @@ package com.example.audio
 
 import com.example.model.ApiSettings
 import com.example.model.DetectedLanguage
+import com.example.model.EDGE_TTS_MODEL_ID
+import com.example.model.EdgeVoicePreset
 import com.example.model.NARA_MINI_MODEL_ID
 import com.example.model.NaraVoicePreset
 import com.example.model.TranscriptSegment
+import com.example.model.VoiceEngine
 import com.example.model.VoiceGender
 import java.io.File
 
@@ -29,6 +32,15 @@ interface VoiceSynthesizerGateway {
         outputAudioFile: File,
         voiceIdOverride: String = ""
     ): String
+
+    suspend fun synthesizeWithEdgeTts(
+        text: String,
+        preset: EdgeVoicePreset,
+        speakingSpeed: Float,
+        outputAudioFile: File
+    ): String {
+        throw VoiceProviderUnavailableException("Edge Neural TTS ကို ဤ Gateway တွင် မပံ့ပိုးပါ။")
+    }
 }
 
 /**
@@ -147,8 +159,9 @@ object LanguageAndVoiceRouter {
 }
 
 /**
- * Coordinates Burmese/English TTS strictly via Nara Mini v1 (YeeNyunn/nara-mini-v1).
- * Never silently switches to any other TTS engine (no Gemini TTS, Edge TTS, StableTTS, or SM Myanmar TTS).
+ * Dispatches Burmese/English TTS strictly using the user's selected engine.
+ * Never silently switches engines on failure — surfaces the failure reason so
+ * the user can inspect it and tap Retry to switch to the alternate engine.
  */
 class VoiceoverRouter(
     private val gateway: VoiceSynthesizerGateway
@@ -167,21 +180,40 @@ class VoiceoverRouter(
 
         val speed = settings.speakingSpeed.coerceIn(0.80f, 1.25f)
         val lang = LanguageAndVoiceRouter.detectLanguage(cleanText)
-        val preset = settings.naraVoicePreset
-        val voiceId = gateway.synthesizeWithNaraMiniV1(
-            text = cleanText,
-            gender = preset.gender,
-            speakingSpeed = speed,
-            huggingFaceToken = huggingFaceToken,
-            baseUrlOverride = baseUrlOverride,
-            outputAudioFile = outputAudioFile,
-            voiceIdOverride = preset.voiceId
-        )
+        val engine = settings.voiceEngine
 
-        return SynthesizedSegmentOutcome(
-            providerUsed = "Nara Mini v1 ($NARA_MINI_MODEL_ID)",
-            voiceIdUsed = voiceId.ifBlank { preset.voiceId },
-            detectedLanguage = lang
-        )
+        return when (engine) {
+            VoiceEngine.NARA_MINI_V1 -> {
+                val preset = settings.naraVoicePreset
+                val voiceId = gateway.synthesizeWithNaraMiniV1(
+                    text = text.trim(),
+                    gender = preset.gender,
+                    speakingSpeed = speed,
+                    huggingFaceToken = huggingFaceToken,
+                    baseUrlOverride = baseUrlOverride,
+                    outputAudioFile = outputAudioFile,
+                    voiceIdOverride = preset.voiceId
+                )
+                SynthesizedSegmentOutcome(
+                    providerUsed = "Nara Mini v1 ($NARA_MINI_MODEL_ID)",
+                    voiceIdUsed = voiceId.ifBlank { preset.voiceId },
+                    detectedLanguage = lang
+                )
+            }
+            VoiceEngine.EDGE_TTS -> {
+                val preset = settings.edgeVoicePreset
+                val voiceId = gateway.synthesizeWithEdgeTts(
+                    text = text.trim(),
+                    preset = preset,
+                    speakingSpeed = speed,
+                    outputAudioFile = outputAudioFile
+                )
+                SynthesizedSegmentOutcome(
+                    providerUsed = "Microsoft Edge TTS ($EDGE_TTS_MODEL_ID)",
+                    voiceIdUsed = voiceId.ifBlank { preset.voiceId },
+                    detectedLanguage = lang
+                )
+            }
+        }
     }
 }

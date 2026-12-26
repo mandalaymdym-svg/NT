@@ -284,8 +284,11 @@ fun ProcessExportScreen(
                             color = TextWhite
                         )
                     }
+                    val retryLabel = uiState.nextRetryVoiceEngine?.let { next ->
+                        "${next.label} ဖြင့် Retry လုပ်မည်"
+                    } ?: strings.retryFromFailed
                     CinemaPrimaryButton(
-                        text = strings.retryFromFailed,
+                        text = retryLabel,
                         icon = Icons.Rounded.Refresh,
                         onClick = onRetry,
                         height = 48.dp,

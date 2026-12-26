@@ -6,6 +6,7 @@ const val APP_BRAND_NAME = "NT Recap"
 val APP_VERSION_LABEL: String
     get() = "v${com.example.BuildConfig.VERSION_NAME} (#${com.example.BuildConfig.VERSION_CODE})"
 const val NARA_MINI_MODEL_ID = "YeeNyunn/nara-mini-v1"
+const val EDGE_TTS_MODEL_ID = "edge-neural-my-mm"
 const val DEFAULT_CLOUDFLARE_WORKER_URL = "https://ntrecap.naunttoe-one-minute-recap.workers.dev"
 
 const val ROUTE_SETTINGS = "settings"
@@ -29,9 +30,46 @@ enum class LlmEngine(val label: String) {
     GROQ_LLAMA("Engine B (Fast)")
 }
 
-// Nara Mini v1 (YeeNyunn/nara-mini-v1) is the ONLY TTS engine for NT Recap.
-enum class VoiceEngine(val label: String, val modelId: String) {
-    NARA_MINI_V1("Nara Mini v1", NARA_MINI_MODEL_ID)
+enum class VoiceEngine(val label: String, val modelId: String, val shortLabel: String) {
+    NARA_MINI_V1("Nara Mini v1", NARA_MINI_MODEL_ID, "Nara Mini"),
+    EDGE_TTS("Microsoft Edge TTS", EDGE_TTS_MODEL_ID, "Edge TTS");
+
+    fun alternateEngine(): VoiceEngine = when (this) {
+        NARA_MINI_V1 -> EDGE_TTS
+        EDGE_TTS -> NARA_MINI_V1
+    }
+
+    companion object {
+        fun fromName(raw: String?): VoiceEngine {
+            val trimmed = raw?.trim().orEmpty()
+            return entries.firstOrNull { it.name.equals(trimmed, ignoreCase = true) } ?: NARA_MINI_V1
+        }
+    }
+}
+
+enum class EdgeVoicePreset(
+    val voiceId: String,
+    val displayName: String,
+    val gender: VoiceGender
+) {
+    NILAR("my-MM-NilarNeural", "Nilar", VoiceGender.FEMALE),
+    THIHA("my-MM-ThihaNeural", "Thiha", VoiceGender.MALE);
+
+    companion object {
+        fun forGender(gender: VoiceGender): EdgeVoicePreset = when (gender) {
+            VoiceGender.FEMALE -> NILAR
+            VoiceGender.MALE -> THIHA
+        }
+
+        fun fromVoiceId(voiceId: String?): EdgeVoicePreset {
+            val trimmed = voiceId?.trim().orEmpty()
+            return entries.firstOrNull {
+                it.voiceId.equals(trimmed, ignoreCase = true) ||
+                    it.name.equals(trimmed, ignoreCase = true) ||
+                    it.displayName.equals(trimmed, ignoreCase = true)
+            } ?: NILAR
+        }
+    }
 }
 
 enum class NaraVoicePreset(
@@ -188,6 +226,7 @@ data class ApiSettings(
     val llmEngine: LlmEngine = LlmEngine.GEMINI_FREE,
     val voiceEngine: VoiceEngine = VoiceEngine.NARA_MINI_V1,
     val naraVoicePreset: NaraVoicePreset = NaraVoicePreset.SHOON,
+    val edgeVoicePreset: EdgeVoicePreset = EdgeVoicePreset.NILAR,
     val voiceGender: VoiceGender = VoiceGender.FEMALE,
     val speakingSpeed: Float = 1.15f,
     val voiceVolume: Float = 1.0f,
@@ -201,6 +240,16 @@ data class ApiSettings(
     val contentTone: ContentTone = ContentTone.STANDARD,
     val cloudflareWorkerUrl: String = DEFAULT_CLOUDFLARE_WORKER_URL
 ) {
+    fun activeVoiceLabel(): String = when (voiceEngine) {
+        VoiceEngine.NARA_MINI_V1 -> naraVoicePreset.displayName
+        VoiceEngine.EDGE_TTS -> "${edgeVoicePreset.displayName} (Edge)"
+    }
+
+    fun activeVoiceId(): String = when (voiceEngine) {
+        VoiceEngine.NARA_MINI_V1 -> naraVoicePreset.voiceId
+        VoiceEngine.EDGE_TTS -> edgeVoicePreset.voiceId
+    }
+
     fun activeGroqKey(): String = groqKey1.trim().ifBlank { groqKey2.trim() }
 
     fun backupGroqKey(): String? {

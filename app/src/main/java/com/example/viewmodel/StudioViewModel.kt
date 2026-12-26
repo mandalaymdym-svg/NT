@@ -95,7 +95,19 @@ data class StudioUiState(
     val savedThumbnailUri: String? = null,
     val promoClipState: com.example.model.PromoClipState = com.example.model.PromoClipState(),
     val stylePresets: List<com.example.model.StylePreset> = emptyList(),
-    val userNotice: String? = null
+    val userNotice: String? = null,
+    val failedVoiceEngine: com.example.model.VoiceEngine? = null,
+    val nextRetryVoiceEngine: com.example.model.VoiceEngine? = null,
+    val voiceTestState: VoiceTestState = VoiceTestState()
+)
+
+data class VoiceTestState(
+    val isTesting: Boolean = false,
+    val isPlaying: Boolean = false,
+    val statusText: String = "",
+    val isError: Boolean = false,
+    val failedEngine: com.example.model.VoiceEngine? = null,
+    val retryEngine: com.example.model.VoiceEngine? = null
 )
 
 class StudioViewModel(
@@ -125,6 +137,8 @@ class StudioViewModel(
     private var renderJob: Job? = null
     private var thumbnailJob: Job? = null
     private var draftSaveJob: Job? = null
+    private var voiceTestJob: Job? = null
+    private var voiceTestPlayer: android.media.MediaPlayer? = null
     private var lastPersistedJob: RecapJobEntity? = null
 
     init {
@@ -221,6 +235,9 @@ class StudioViewModel(
         renderJob = null
         thumbnailJob?.cancel()
         thumbnailJob = null
+        voiceTestJob?.cancel()
+        voiceTestJob = null
+        stopVoiceTestPlayback()
         super.onCleared()
     }
 
@@ -977,14 +994,35 @@ class StudioViewModel(
             )
         } ?: return
 
+        val switchEngine = _uiState.value.nextRetryVoiceEngine
+        if (switchEngine != null) {
+            _apiSettings.update { it.copy(voiceEngine = switchEngine) }
+            viewModelScope.launch {
+                runCatching { settingsRepo.saveVoiceEngine(switchEngine) }
+            }
+        }
+
         val shouldResume = existing != null &&
             existing.videoUriString == meta.uri.toString() &&
             !existing.isCompleted
-        runRecapPipelineInternal(meta = meta, resumeEntity = if (shouldResume) existing else null)
+        runRecapPipelineInternal(
+            meta = meta,
+            resumeEntity = if (shouldResume) existing else null,
+            overrideVoiceEngine = switchEngine
+        )
     }
 
-    private fun runRecapPipelineInternal(meta: VideoMeta, resumeEntity: RecapJobEntity?) {
-        val settings = apiSettings.value
+    private fun runRecapPipelineInternal(
+        meta: VideoMeta,
+        resumeEntity: RecapJobEntity?,
+        overrideVoiceEngine: com.example.model.VoiceEngine? = null
+    ) {
+        val baseSettings = apiSettings.value
+        val settings = if (overrideVoiceEngine != null) {
+            baseSettings.copy(voiceEngine = overrideVoiceEngine)
+        } else {
+            baseSettings
+        }
         val creds = settingsRepo.resolveBackendCredentials(settings)
         val overlaySnap = _uiState.value.overlayConfig
 
@@ -1015,8 +1053,14 @@ class StudioViewModel(
                     hasRecoverableJob = true,
                     activeJobId = jobId,
                     overallProgress = jobEntity.progressFraction.coerceAtLeast(0.02f),
-                    statusHeadline = "NT Recap Part 2 AI Pipeline စတင်နေသည်...",
+                    statusHeadline = if (overrideVoiceEngine != null) {
+                        "${overrideVoiceEngine.label} သို့ပြောင်းပြီး ပြန်လည်စတင်နေသည်..."
+                    } else {
+                        "NT Recap Part 2 AI Pipeline စတင်နေသည်..."
+                    },
                     pipelineError = null,
+                    failedVoiceEngine = null,
+                    nextRetryVoiceEngine = null,
                     exportResult = null,
                     pipelineSteps = RecapJobRepository.buildStepUiList(jobEntity)
                 )
@@ -1051,12 +1095,15 @@ class StudioViewModel(
 
             var warmUpJob: Job? = null
             try {
-                // Pre-warm Nara Mini v1 Space in background while STT/Translation runs so Step 5 starts immediately.
-                warmUpJob = launch {
-                    apiClient.warmUpNaraSpace(
-                        huggingFaceToken = creds.huggingFaceToken,
-                        baseUrlOverride = creds.naraBaseUrlOverride
-                    )
+                // Pre-warm Nara Mini v1 Space in background only when selected.
+                val usesNara = settings.voiceEngine == com.example.model.VoiceEngine.NARA_MINI_V1
+                if (usesNara) {
+                    warmUpJob = launch {
+                        apiClient.warmUpNaraSpace(
+                            huggingFaceToken = creds.huggingFaceToken,
+                            baseUrlOverride = creds.naraBaseUrlOverride
+                        )
+                    }
                 }
 
                 // 1. ဗီဒီယို Upload (Source video verification)
@@ -1204,14 +1251,18 @@ class StudioViewModel(
                 ) {
                     voicedSegments.addAll(translatedSegments)
                 } else {
-                    val voicePreset = settings.naraVoicePreset
+                    val activeVoiceLabel = settings.activeVoiceLabel()
+                    val ttsConcurrency = when (settings.voiceEngine) {
+                        com.example.model.VoiceEngine.EDGE_TTS -> 2
+                        com.example.model.VoiceEngine.NARA_MINI_V1 -> 3
+                    }
                     markStep(
                         currentStep,
                         PipelineStepStatus.IN_PROGRESS,
-                        "မြန်မာအသံ (${voicePreset.displayName}) ထုတ်လုပ်နေသည်..."
+                        "မြန်မာအသံ ($activeVoiceLabel) ထုတ်လုပ်နေသည်..."
                     )
                     // Wait only briefly for warm-up if still running, otherwise start synthesizing immediately
-                    if (warmUpJob.isActive) {
+                    if (warmUpJob != null && warmUpJob.isActive) {
                         runCatching { withTimeout(1_500L) { warmUpJob.join() } }
                     }
                     val synthesized = synthesizeSegmentsConcurrently(
@@ -1222,7 +1273,7 @@ class StudioViewModel(
                         settings = settings,
                         huggingFaceToken = creds.huggingFaceToken,
                         baseUrlOverride = creds.naraBaseUrlOverride,
-                        maxConcurrency = 3,
+                        maxConcurrency = ttsConcurrency,
                         measureDurationMs = { path -> VideoProcessor.measureAudioDurationMs(path) },
                         condenseSegment = { seg, targetWindowSec ->
                             try {
@@ -1250,7 +1301,7 @@ class StudioViewModel(
                     voicedSegments.addAll(synthesized)
                     jobEntity = jobEntity.copy(
                         segmentsJson = RecapJobRepository.encodeSegments(voicedSegments),
-                        voiceoverSummary = "မြန်မာအသံ (${voicePreset.displayName})"
+                        voiceoverSummary = "မြန်မာအသံ ($activeVoiceLabel)"
                     )
                     persistProgress(currentStep, 0.80f, "မြန်မာအသံဖိုင်များ ပြီးစီးပါပြီ", completed = true)
                     markStep(currentStep, PipelineStepStatus.COMPLETED, "မြန်မာအသံ ${voicedSegments.size} ခု ထုတ်လုပ်ပြီးပါပြီ")
@@ -1471,7 +1522,7 @@ class StudioViewModel(
                     qualityName = overlaySnap.qualityOption.name,
                     isValidated = true,
                     validationSummary = validationMsg,
-                    voiceoverSummary = "မြန်မာအသံ (${settings.naraVoicePreset.displayName})"
+                    voiceoverSummary = "မြန်မာအသံ (${settings.activeVoiceLabel()})"
                 )
                 lastPersistedJob = jobEntity
                 jobRepo.saveJob(jobEntity)
@@ -1545,7 +1596,7 @@ class StudioViewModel(
                 runCatching { jobRepo.saveJob(jobEntity) }
                 throw ce
             } catch (e: Exception) {
-                val msg = RecapApiClient.redactSecrets(
+                val rawReason = RecapApiClient.redactSecrets(
                     e.message,
                     creds.assemblyAiKey,
                     creds.groqPrimaryKey,
@@ -1553,6 +1604,14 @@ class StudioViewModel(
                     creds.geminiKey,
                     creds.huggingFaceToken
                 ).ifBlank { "မသိရှိသော အမှားတစ်ခု ဖြစ်ပွားခဲ့ပါသည်။" }
+                val isVoiceoverFailure = currentStep == PipelineStepType.VOICEOVER
+                val failedEngine = if (isVoiceoverFailure) settings.voiceEngine else null
+                val alternateEngine = failedEngine?.alternateEngine()
+                val msg = if (failedEngine != null && alternateEngine != null) {
+                    "${failedEngine.label} မအောင်မြင်ပါ - $rawReason\n\nRetry နှိပ်ပါက ${alternateEngine.label} သို့ ပြောင်းပြီး ဆက်လုပ်ပေးပါမည်။"
+                } else {
+                    rawReason
+                }
                 markStep(currentStep, PipelineStepStatus.FAILED, msg)
                 jobEntity = jobEntity.copy(
                     currentStageOrdinal = currentStep.ordinal,
@@ -1569,6 +1628,8 @@ class StudioViewModel(
                         canRenderFinalMp4 = false,
                         hasRecoverableJob = true,
                         pipelineError = msg,
+                        failedVoiceEngine = failedEngine,
+                        nextRetryVoiceEngine = alternateEngine,
                         statusHeadline = "${currentStep.label} အဆင့်တွင် အမှားဖြစ်ပွားသည်"
                     )
                 }
@@ -2193,6 +2254,151 @@ class StudioViewModel(
         }
     }
 
+    fun updateVoiceEngine(engine: com.example.model.VoiceEngine) {
+        _apiSettings.update { it.copy(voiceEngine = engine) }
+        _uiState.update {
+            it.copy(
+                voiceTestState = VoiceTestState(),
+                failedVoiceEngine = null,
+                nextRetryVoiceEngine = null
+            )
+        }
+        viewModelScope.launch {
+            runCatching { settingsRepo.saveVoiceEngine(engine) }
+        }
+    }
+
+    fun updateNaraVoicePreset(preset: com.example.model.NaraVoicePreset) {
+        _apiSettings.update { it.copy(naraVoicePreset = preset, voiceGender = preset.gender) }
+        viewModelScope.launch {
+            runCatching { settingsRepo.saveNaraVoicePreset(preset) }
+        }
+    }
+
+    fun updateEdgeVoicePreset(preset: com.example.model.EdgeVoicePreset) {
+        _apiSettings.update { it.copy(edgeVoicePreset = preset) }
+        viewModelScope.launch {
+            runCatching { settingsRepo.saveEdgeVoicePreset(preset) }
+        }
+    }
+
+    fun stopVoiceTestPlayback() {
+        runCatching {
+            voiceTestPlayer?.stop()
+        }
+        runCatching {
+            voiceTestPlayer?.release()
+        }
+        voiceTestPlayer = null
+        _uiState.update { st ->
+            if (st.voiceTestState.isPlaying) {
+                st.copy(voiceTestState = st.voiceTestState.copy(isPlaying = false))
+            } else st
+        }
+    }
+
+    fun retryVoiceTestWithAlternateEngine() {
+        val nextEngine = _uiState.value.voiceTestState.retryEngine
+            ?: _apiSettings.value.voiceEngine.alternateEngine()
+        updateVoiceEngine(nextEngine)
+        testVoiceEngineSample(overrideEngine = nextEngine)
+    }
+
+    fun testVoiceEngineSample(
+        sampleText: String = "မင်္ဂလာပါ၊ NT Recap မြန်မာအသံ စမ်းသပ်နေပါတယ်။",
+        overrideEngine: com.example.model.VoiceEngine? = null
+    ) {
+        stopVoiceTestPlayback()
+        voiceTestJob?.cancel()
+        val settings = if (overrideEngine != null) {
+            _apiSettings.value.copy(voiceEngine = overrideEngine)
+        } else {
+            _apiSettings.value
+        }
+        val creds = settingsRepo.resolveBackendCredentials(settings)
+        voiceTestJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    voiceTestState = VoiceTestState(
+                        isTesting = true,
+                        statusText = "${settings.voiceEngine.label} ဖြင့် အသံစမ်းသပ်နေသည်..."
+                    )
+                )
+            }
+            val outFile = File(context.cacheDir, "tts_preview_${System.currentTimeMillis()}.wav")
+            val res = runCatching {
+                voiceoverRouter.synthesizeSegment(
+                    text = sampleText,
+                    settings = settings,
+                    huggingFaceToken = creds.huggingFaceToken,
+                    baseUrlOverride = creds.naraBaseUrlOverride,
+                    outputAudioFile = outFile
+                )
+            }
+            res.fold(
+                onSuccess = { outcome ->
+                    val friendlyLabel = outcome.providerUsed.substringBefore(" (").trim()
+                    val statusMsg = "အောင်မြင်ပါသည်: $friendlyLabel (${outcome.voiceIdUsed})"
+                    _uiState.update {
+                        it.copy(
+                            voiceTestState = VoiceTestState(
+                                isTesting = false,
+                                isPlaying = true,
+                                statusText = statusMsg,
+                                isError = false
+                            )
+                        )
+                    }
+                    runCatching {
+                        val player = android.media.MediaPlayer()
+                        player.setDataSource(outFile.absolutePath)
+                        player.setOnCompletionListener {
+                            stopVoiceTestPlayback()
+                            runCatching { outFile.delete() }
+                        }
+                        player.setOnErrorListener { _, _, _ ->
+                            stopVoiceTestPlayback()
+                            runCatching { outFile.delete() }
+                            true
+                        }
+                        player.prepare()
+                        voiceTestPlayer = player
+                        player.start()
+                    }.onFailure {
+                        stopVoiceTestPlayback()
+                        _uiState.update {
+                            it.copy(
+                                voiceTestState = VoiceTestState(
+                                    statusText = "$statusMsg (ဖွင့်၍မရပါ)",
+                                    isError = true
+                                )
+                            )
+                        }
+                    }
+                },
+                onFailure = { err ->
+                    runCatching { if (outFile.exists()) outFile.delete() }
+                    if (err is CancellationException) throw err
+                    val failed = settings.voiceEngine
+                    val alternate = failed.alternateEngine()
+                    val reason = err.message ?: "အသံစမ်းသပ်၍ မရပါ။"
+                    _uiState.update {
+                        it.copy(
+                            voiceTestState = VoiceTestState(
+                                isTesting = false,
+                                isPlaying = false,
+                                statusText = "${failed.label} မအောင်မြင်ပါ - $reason\nRetry နှိပ်ပါက ${alternate.label} ဖြင့် ပြန်စမ်းပါမည်။",
+                                isError = true,
+                                failedEngine = failed,
+                                retryEngine = alternate
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
     fun setPromoTone(tone: com.example.model.ContentTone) {
         _uiState.update { it.copy(promoClipState = it.promoClipState.copy(contentTone = tone)) }
         scheduleScriptDraftSave()
@@ -2605,7 +2811,7 @@ class StudioViewModel(
                             isGeneratingVoice = false,
                             voiceWavPath = path,
                             voiceDurationMs = durationMs,
-                            voiceStatusText = "မြန်မာအသံ အဆင်သင့်ဖြစ်ပါပြီ (${settings.naraVoicePreset.displayName})",
+                            voiceStatusText = "မြန်မာအသံ အဆင်သင့်ဖြစ်ပါပြီ (${settings.activeVoiceLabel()})",
                             outputClipMp4Path = null,
                             savedClipGalleryUri = null
                         ),
@@ -3420,8 +3626,8 @@ internal suspend fun synthesizeSegmentsConcurrently(
                     0L
                 }
 
-                var providerUsed = seg.providerUsed.ifBlank { "Nara Mini v1 ($NARA_MINI_MODEL_ID)" }
-                var voiceIdUsed = seg.voiceIdUsed.ifBlank { settings.naraVoicePreset.voiceId }
+                var providerUsed = seg.providerUsed.ifBlank { settings.voiceEngine.label }
+                var voiceIdUsed = seg.voiceIdUsed.ifBlank { settings.activeVoiceId() }
                 var detectedLanguage = seg.detectedLanguage
                 var measuredMs = existingMs
 

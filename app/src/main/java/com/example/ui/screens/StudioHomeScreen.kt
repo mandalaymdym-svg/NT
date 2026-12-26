@@ -85,6 +85,8 @@ import com.example.model.ApiSettings
 import com.example.model.BlurOverlayConfig
 import com.example.model.ContentTone
 import com.example.model.CopyrightSafeConfig
+import com.example.model.EdgeVoicePreset
+import com.example.model.NaraVoicePreset
 import com.example.model.OverlayGridPosition
 import com.example.model.StudioToolTab
 import com.example.model.SubtitleAnimationStyle
@@ -93,6 +95,7 @@ import com.example.model.SubtitleFontFamily
 import com.example.model.SubtitleTextAlign
 import com.example.model.VideoAspectRatioOption
 import com.example.model.VideoQualityOption
+import com.example.model.VoiceEngine
 import com.example.model.WatermarkConfig
 import com.example.model.WatermarkFontWeight
 import com.example.ui.components.CinemaChip
@@ -100,6 +103,7 @@ import com.example.ui.components.CinemaGlowDivider
 import com.example.ui.components.CinemaIconButton
 import com.example.ui.components.CinemaPrimaryButton
 import com.example.ui.components.CinemaSecondaryButton
+import com.example.ui.components.VoiceEngineTestCard
 import com.example.ui.components.cinemaTextFieldColors
 import com.example.ui.components.LivePreviewStage
 import com.example.ui.theme.DarkBlueCard
@@ -139,7 +143,13 @@ fun StudioHomeScreen(
     onLogoPicked: (Uri) -> Unit = {},
     onClearLogo: () -> Unit = {},
     onSelectTone: (ContentTone) -> Unit = {},
-    onUpdateCopyrightSafe: ((CopyrightSafeConfig) -> CopyrightSafeConfig) -> Unit = {}
+    onUpdateCopyrightSafe: ((CopyrightSafeConfig) -> CopyrightSafeConfig) -> Unit = {},
+    onSelectVoiceEngine: (VoiceEngine) -> Unit = {},
+    onSelectNaraVoicePreset: (NaraVoicePreset) -> Unit = {},
+    onSelectEdgeVoicePreset: (EdgeVoicePreset) -> Unit = {},
+    onTestVoiceEngine: () -> Unit = {},
+    onRetryAlternateVoiceEngine: () -> Unit = onTestVoiceEngine,
+    onStopVoiceTest: () -> Unit = {}
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
 
@@ -209,7 +219,7 @@ fun StudioHomeScreen(
                                 modifier = Modifier.testTag("studio_brand_text")
                             )
                             Text(
-                                text = "${apiSettings.sttEngine.label} • ${apiSettings.llmEngine.label} • ${apiSettings.naraVoicePreset.displayName}",
+                                text = "${apiSettings.sttEngine.label} • ${apiSettings.llmEngine.label} • ${apiSettings.activeVoiceLabel()}",
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                                 color = SoftBlueText,
                                 maxLines = 1,
@@ -420,6 +430,18 @@ fun StudioHomeScreen(
                         }
                     }
                 }
+
+                // TTS Engine Selector (Nara Mini v1 & Microsoft Edge TTS — Retry switches on failure)
+                VoiceEngineTestCard(
+                    apiSettings = apiSettings,
+                    voiceTestState = uiState.voiceTestState,
+                    onSelectVoiceEngine = onSelectVoiceEngine,
+                    onSelectNaraPreset = onSelectNaraVoicePreset,
+                    onSelectEdgePreset = onSelectEdgeVoicePreset,
+                    onTestVoice = onTestVoiceEngine,
+                    onRetryAlternateEngine = onRetryAlternateVoiceEngine,
+                    onStopVoiceTest = onStopVoiceTest
+                )
             }
         }
     }

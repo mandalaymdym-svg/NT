@@ -1,8 +1,10 @@
 package com.example.network
 
+import com.example.audio.EdgeTtsClient
 import com.example.audio.InvalidVoiceInputException
 import com.example.audio.VoiceProviderUnavailableException
 import com.example.audio.VoiceSynthesizerGateway
+import com.example.model.EdgeVoicePreset
 import com.example.model.NARA_MINI_MODEL_ID
 import com.example.model.NaraVoicePreset
 import com.example.model.TranscriptSegment
@@ -54,6 +56,7 @@ class RecapApiClient(
     private val lastWorkingGeminiModel = ConcurrentHashMap<String, String>()
     private val lastWorkingGroqModel = ConcurrentHashMap<String, String>()
     private val proxyBaseUrl = AtomicReference(com.example.model.DEFAULT_CLOUDFLARE_WORKER_URL)
+    private val edgeTtsClient by lazy { EdgeTtsClient(client) }
 
     fun setProxyBaseUrl(rawUrl: String) {
         val normalized = rawUrl.trim()
@@ -1900,6 +1903,18 @@ class RecapApiClient(
             lastError
         )
     }
+
+    override suspend fun synthesizeWithEdgeTts(
+        text: String,
+        preset: EdgeVoicePreset,
+        speakingSpeed: Float,
+        outputAudioFile: File
+    ): String = edgeTtsClient.synthesizeToWav(
+        text = text,
+        preset = preset,
+        speakingSpeed = speakingSpeed,
+        outputAudioFile = outputAudioFile
+    )
 
     private fun invokeNaraGradioEndpoint(
         baseUrl: String,

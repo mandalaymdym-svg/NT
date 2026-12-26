@@ -90,12 +90,14 @@ import com.example.model.ApiKeyField
 import com.example.model.ApiSettings
 import com.example.model.AppLanguage
 import com.example.model.AppStrings
+import com.example.model.EdgeVoicePreset
 import com.example.model.LlmEngine
 import com.example.model.NaraVoicePreset
 import com.example.model.ProviderDiagnosticState
 import com.example.model.SubtitleFontFamily
 import com.example.model.VideoAspectRatioOption
 import com.example.model.VideoQualityOption
+import com.example.model.VoiceEngine
 import com.example.ui.components.CinemaChip
 import com.example.ui.components.CinemaDangerButton
 import com.example.ui.components.CinemaGlowDivider
@@ -593,29 +595,65 @@ fun SettingsScreen(
                 ) {
                     CinemaIconWell(icon = Icons.Rounded.RecordVoiceOver, tint = NeonCyan, size = 32.dp, iconSize = 16.dp)
                     Text(
-                        text = "မြန်မာအသံ ရွေးချယ်ရန်",
+                        text = "အသံ Engine (TTS) ရွေးချယ်ရန်",
                         style = MaterialTheme.typography.titleSmall,
                         color = TextWhite,
                         fontWeight = FontWeight.Bold
                     )
                 }
 
+                Text(
+                    text = "အဓိကသုံးမည့် TTS Engine (မရမှသာ Retry ဖြင့် နောက် Engine ပြောင်းပါမည်)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SoftBlueText
+                )
+
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    NaraVoicePreset.entries.forEach { preset ->
+                    VoiceEngine.entries.forEach { engine ->
                         CinemaChip(
-                            label = preset.displayName,
-                            selected = draft.naraVoicePreset == preset,
-                            onClick = {
-                                draft = draft.copy(
-                                    naraVoicePreset = preset,
-                                    voiceGender = preset.gender
-                                )
-                            },
-                            testTag = "nara_voice_${preset.voiceId}"
+                            label = engine.label,
+                            selected = draft.voiceEngine == engine,
+                            onClick = { draft = draft.copy(voiceEngine = engine) },
+                            testTag = "settings_tts_engine_${engine.name.lowercase()}"
                         )
+                    }
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (draft.voiceEngine == VoiceEngine.NARA_MINI_V1) {
+                        NaraVoicePreset.entries.forEach { preset ->
+                            CinemaChip(
+                                label = preset.displayName,
+                                selected = draft.naraVoicePreset == preset,
+                                onClick = {
+                                    draft = draft.copy(
+                                        naraVoicePreset = preset,
+                                        voiceGender = preset.gender
+                                    )
+                                },
+                                testTag = "nara_voice_${preset.voiceId}"
+                            )
+                        }
+                    } else {
+                        EdgeVoicePreset.entries.forEach { preset ->
+                            val roleLabel = if (preset == EdgeVoicePreset.NILAR) {
+                                "Nilar (မိန်းကလေး)"
+                            } else {
+                                "Thiha (ယောက်ျားလေး)"
+                            }
+                            CinemaChip(
+                                label = roleLabel,
+                                selected = draft.edgeVoicePreset == preset,
+                                onClick = { draft = draft.copy(edgeVoicePreset = preset) },
+                                testTag = "settings_edge_voice_${preset.name.lowercase()}"
+                            )
+                        }
                     }
                 }
 
