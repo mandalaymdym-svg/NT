@@ -75,10 +75,20 @@ class RecapApiClient(
         const val NARA_MIRROR_SPACE_URL = "https://hugging-apps-nara-mini-v1-tts.hf.space"
         private const val NARA_SPACE_COOLDOWN_MS = 60_000L
         private const val TRANSLATION_CHUNK_SIZE = 18
+        private const val CONTEXT_CARRYOVER_COUNT = 4
         private const val TRANSLATION_MAX_CONCURRENCY = 2
         private const val GROQ_TRANSLATION_CONCURRENCY = 1
         private const val GROQ_CHUNK_PACING_MS = 450L
         private const val MAX_RETRY_AFTER_WAIT_MS = 6_000L
+
+        // Capturing-group regex (no variable-length lookbehind) for safe execution on Android ICU & JVM
+        private val BURMESE_INFORMAL_PI_REGEX = Regex(
+            """(နေ|သွား|လာ|ပြီး|ဖြစ်|ရောက်|စား|သောက်|ကြည့်|ပြော|လုပ်|သိ|တွေ့|ရ|ပျက်|ဆုံး|သေ|ကျ|တက်|ထွက်|ဝင်|ဖွင့်|ပိတ်|မေ့|ကြား|မြင်|နားလည်|မှတ်မိ|ချစ်|မုန်း|ကြောက်|ပင်ပန်း|နောက်ကျ|အဆင်ပြေ|တော်|မှန်|မှား|ကုန်|ပြန်|ချ|ယူ|ပေး|ထား|ပြောင်း|စ|ရပ်|ထ|အိပ်|နိုး|ချင်)ပီ(?=လား|လဲ|နော်|ပေါ့|ကွာ|ကွ|ဟေ့|ဟယ်|ဗျာ|ရှင့်|ပါ|တယ်|မယ်|ဘူး|ပဲ|လို့|[။?!၊…\s]|$)"""
+        )
+        // Collapses stuttered sentence-final particles while preserving valid Burmese words like ဟားဟား, လှလှ, ကြာလေလေ, ပေါ့ပေါ့ပါးပါး, မယ်မယ်
+        private val BURMESE_DUP_PARTICLE_REGEX = Regex(
+            """(လား|တယ်|ဘူး|ပြီ|နော်|ကွာ|လဲ)\1+(?=[။?!၊…\s]|$)"""
+        )
 
         val DEFAULT_GEMINI_MODELS = listOf(
             "gemini-3.8-flash",
@@ -254,35 +264,61 @@ class RecapApiClient(
         }
 
         private val EVERYDAY_SPOKEN_BURMESE_SYSTEM_PROMPT = """
-            You are a native Burmese movie dubbing translator (မြန်မာ အသံသရုပ်ဆောင် စကားပြော ဘာသာပြန်သူ).
-            Translate every movie dialogue line ONLY into authentic everyday spoken Myanmar Unicode (မြန်မာလူမျိုးတွေ နေ့စဉ်တကယ်ပြောနေကျ စကားပြောပုံစံ).
+            You are a native Burmese movie dubbing translator (မြန်မာ အသံသရုပ်ဆောင် နေ့စဉ်စကားပြော ဘာသာပြန်သူ).
+            Translate every movie dialogue line ONLY into accurate, stable, authentic everyday spoken Myanmar Unicode (မြန်မာလူမျိုးတွေ နေ့စဉ်တကယ်ပြောနေကျ စကားပြောပုံစံအတိုင်း).
             Strict rules:
             - NEVER use literary, formal, news-anchor, or textbook Burmese words:
               NO သည်, ၏, ၌, တွင်, ဖြင့်, အား, မည်သို့, ဖြစ်သနည်း, ကျွန်ုပ်, သင်, သို့သော်, အလွန်, များစွာ, မဟုတ်ပါလား, မပြုလုပ်ပါနှင့်.
             - ALWAYS convert them to real daily spoken Burmese:
               * သည် → တယ် / ၏ → ရဲ့ / ၌, တွင် → မှာ / ဖြင့် → နဲ့ / အား → ကို
-              * ကျွန်ုပ် → ငါ / ကျွန်တော် / ကျွန်မ (match character tone & relationship)
-              * သင် → မင်း / နင် / ရှင် / ခင်ဗျား / အစ်ကို / အစ်မ / ဆရာ
+              * ကျွန်ုပ် → ငါ / ကျွန်တော် / ကျွန်မ (match character tone & stay consistent per speaker across the scene)
+              * သင် → မင်း / နင် / ရှင် / ခင်ဗျား / အစ်ကို / အစ်မ / ဆရာ (stay consistent once chosen for a speaker pair)
               * မည်သို့ဖြစ်သနည်း → ဘာဖြစ်တာလဲ / မည်သို့ → ဘယ်လို
               * သို့သော် → ဒါပေမဲ့ / အလွန် → အရမ်း / များစွာ → အများကြီး
               * သင့်အား ချစ်ပါသည် → မင်းကို ချစ်တယ် / မဟုတ်ပါလား → မဟုတ်ဘူးလား
               * မပြုလုပ်ပါနှင့် → မလုပ်ပါနဲ့ / မသွားပါနှင့် → မသွားနဲ့ / ဘယ်မှာလဲ? → ဘယ်မှာလဲ
             - Avoid stiff word-for-word English translationese; rewrite naturally the way Burmese people actually react and talk in real life.
-            - TRANSLATION ACCURACY RULES (CRITICAL):
-              * Read the full sentence and surrounding dialogue context before translating so subjects, pronouns (he/she/they/we/you/I), and meanings are 100% accurate.
+            - TRANSLATION ACCURACY & STABILITY RULES (CRITICAL):
+              * Read the full sentence, preceding_context, and surrounding dialogue before translating so subjects, pronouns (he/she/they/we/you/I), and meanings are 100% accurate and consistent.
+              * Keep consistent pronoun pairs per speaker throughout the scene (e.g. if speaker A uses ငါ↔မင်း, don't randomly switch to ကျွန်တော်↔ခင်ဗျား unless their relationship/mood shifts).
               * NEVER flip or drop negations (not, don't, never, can't, won't, no) — double-check every negative sentence.
               * Preserve numbers, names, relationships, questions vs statements, and key actions exactly without guessing or inventing words.
-              * For idioms, slang, or sarcasm, translate the TRUE intended meaning into natural everyday Burmese (never literal gibberish).
-              * Keep character emotion (anger, sadness, fear, humor, affection) faithful to the original line.
+              * For idioms, slang, sarcasm, or intense spoken lines, translate the TRUE intended meaning into natural everyday Burmese (never literal gibberish).
+            - FAITHFUL DRAMATIC & COLLOQUIAL MOVIE DIALOGUE (DO NOT CENSOR OR SOFTEN):
+              * This is fictional movie/drama translation. Translate anger, threats, fear, despair, and colloquial exclamations faithfully with matching emotional weight — NEVER soften, euphemize, dodge, or drop lines about death, fighting, or danger.
+              * Keep natural everyday intensity:
+                - "I'm gonna die!" / "I'm about to die!" -> "ငါ သေတော့မယ်!"
+                - "We're all going to die!" -> "ငါတို့အကုန် သေတော့မှာပဲ!"
+                - "Do you want to die?" / "Got a death wish?" -> "သေချင်နေပြီလား?"
+                - "Are you crazy?" -> "ရူးနေပြီလား?"
+                - "Don't mess with me." -> "ငါ့ကို လာမစမ်းနဲ့။"
+                - "What the hell are you doing?" -> "မင်း ဘာလုပ်နေတာလဲကွ?"
+                - "Where are you going?" -> "ဘယ်သွားမလို့လဲ?"
+                - "Don't leave me alone!" -> "ငါ့ကို တစ်ယောက်တည်း ထားမသွားပါနဲ့!"
+                - "I didn't know he lied to us." -> "သူ ငါတို့ကို လိမ်ခဲ့မှန်း ငါမသိခဲ့ဘူး။"
+            - STANDARD EVERYDAY SPELLING & NO DUPLICATE PARTICLES (CRITICAL):
+              * Always spell ပြီ properly (NEVER informal typo ပီ such as နေပီ, သွားပီ, ပြီးပီ, သေချင်နေပီ).
+              * Always spell ဒါပေမဲ့ (not mixing ဒါပေမယ့်) and interrogative လဲ (ဘာလို့လဲ, ဘယ်လိုလဲ, ဘာဖြစ်တာလဲ — never လည်း for questions).
+              * Use ONE crisp natural ending particle — NEVER repeat/stutter particles (NO လားလား, တယ်တယ်, ဘူးဘူး, ပြီပြီ, မယ်မယ်, နော်နော်, ပေါ့ပေါ့).
             - Use natural spoken endings (တယ်၊ ဘူး၊ ပြီ၊ မယ်၊ ပါ၊ နော်၊ လေ၊ ပေါ့၊ လား၊ လဲ၊ ကွာ၊ ဗျာ၊ ရှင့်) ONLY when they fit the character naturally.
-            - MANDATORY: Translate EVERY single segment into Myanmar Unicode script. NEVER leave English/foreign dialogue untranslated.
-            - Quick style examples:
-              * "Where are you going?" -> "ဘယ်သွားမလို့လဲ?"
-              * "Don't leave me alone!" -> "ငါ့ကို တစ်ယောက်တည်း ထားမသွားပါနဲ့!"
-              * "I didn't know he lied to us." -> "သူ ငါတို့ကို လိမ်ခဲ့မှန်း ငါမသိခဲ့ဘူး။"
+            - MANDATORY: Translate EVERY single segment in "segments" into Myanmar Unicode script. NEVER translate "preceding_context" lines — they are read-only context for continuity. NEVER leave English/foreign dialogue untranslated.
             - NEVER invent narration, speaker names, Speaker A/B labels, headings, markdown, or explanations.
             - Output valid JSON with pure Myanmar Unicode spoken dialogue ONLY.
         """.trimIndent()
+
+        internal fun buildGeminiSafetySettings(): JSONArray = JSONArray().apply {
+            listOf(
+                "HARM_CATEGORY_HARASSMENT",
+                "HARM_CATEGORY_HATE_SPEECH",
+                "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+                "HARM_CATEGORY_DANGEROUS_CONTENT"
+            ).forEach { category ->
+                put(JSONObject().apply {
+                    put("category", category)
+                    put("threshold", "BLOCK_NONE")
+                })
+            }
+        }
 
         private fun isRegionBlockedMessage(detail: String): Boolean {
             val lower = detail.lowercase(Locale.US)
@@ -624,6 +660,7 @@ class RecapApiClient(
                     }))
                 })
             }))
+            put("safetySettings", buildGeminiSafetySettings())
             put("generationConfig", JSONObject().apply {
                 put("temperature", 0.1)
                 put("responseMimeType", "application/json")
@@ -891,7 +928,8 @@ class RecapApiClient(
                 apiKey = key,
                 systemPrompt = EVERYDAY_SPOKEN_BURMESE_SYSTEM_PROMPT,
                 userPrompt = prompt,
-                useJsonMode = true
+                useJsonMode = true,
+                temperature = 0.15
             )
         }
     }
@@ -908,8 +946,9 @@ class RecapApiClient(
 
             Rewrite this Burmese dialogue line so that:
             - It is concise enough to be spoken comfortably within ${String.format(Locale.US, "%.2f", maxWindowSec)} seconds.
-            - It keeps the exact original meaning and emotion.
+            - It keeps the EXACT original meaning, negations, and emotional intensity (NEVER soften or drop dramatic lines like "သေတော့မယ်" or "သေချင်နေပြီလား").
             - It sounds 100% like authentic everyday spoken Myanmar (စကားပြောပုံစံ — မြန်မာလူမျိုးတွေ နေ့စဉ်တကယ်ပြောတဲ့ စကားမျိုးသာ).
+            - Spell ပြီ properly (never ပီ), use ဒါပေမဲ့, and NEVER repeat ending particles (no လားလား/တယ်တယ်/ဘူးဘူး/ပြီပြီ).
             - NEVER use literary/bookish grammar (NO သည်/၏/၌/တွင်/ဖြင့်/ကျွန်ုပ်/သင်/မည်သို့/ဖြစ်သနည်း).
             - It has NO speaker labels, NO markdown, NO headings, NO explanation.
             Return strictly JSON: { "burmese": "..." }
@@ -917,9 +956,10 @@ class RecapApiClient(
 
         val raw = executeGroqWithModelFallback(
             apiKey = apiKey.trim(),
-            systemPrompt = "You condense Burmese movie dialogue into short, natural everyday spoken Myanmar (စကားပြောပုံစံ only, zero literary/bookish words). Return valid JSON only.",
+            systemPrompt = "You condense Burmese movie dialogue into short, natural everyday spoken Myanmar (စကားပြောပုံစံ only, zero literary/bookish words, preserve exact meaning & dramatic emotion). Return valid JSON only.",
             userPrompt = prompt,
-            useJsonMode = true
+            useJsonMode = true,
+            temperature = 0.15
         )
         val json = JSONObject(extractJsonObjectText(raw))
         sanitizeBurmeseOutput(json.optString("burmese", segment.burmeseText))
@@ -960,24 +1000,26 @@ class RecapApiClient(
         val effectiveConcurrency = maxConcurrency.coerceAtLeast(1)
         val semaphore = Semaphore(effectiveConcurrency)
 
-        // Pass 1: translate compact chunks (sequentially when rate-limit sensitive, or bounded parallel).
+        // Pass 1: translate compact chunks with read-only preceding context for pronoun & tone continuity.
         val translatedMap = ConcurrentHashMap<Int, String>()
         if (effectiveConcurrency == 1) {
             chunks.forEachIndexed { idx, chunk ->
                 if (idx > 0 && interChunkDelayMs > 0L) {
                     delay(interChunkDelayMs)
                 }
-                val raw = invokeModel(buildTranslationPrompt(chunk, durationMs, tone))
+                val prevContext = if (idx > 0) chunks[idx - 1].takeLast(CONTEXT_CARRYOVER_COUNT) else emptyList()
+                val raw = invokeModel(buildTranslationPrompt(chunk, durationMs, tone, prevContext))
                 val parsed = parseTranslatedMap(raw, chunk)
                 parsed.forEach { (segIdx, text) ->
                     if (text.isNotBlank()) translatedMap[segIdx] = text
                 }
             }
         } else {
-            chunks.map { chunk ->
+            chunks.mapIndexed { chunkIdx, chunk ->
+                val prevContext = if (chunkIdx > 0) chunks[chunkIdx - 1].takeLast(CONTEXT_CARRYOVER_COUNT) else emptyList()
                 async {
                     semaphore.withPermit {
-                        val raw = invokeModel(buildTranslationPrompt(chunk, durationMs, tone))
+                        val raw = invokeModel(buildTranslationPrompt(chunk, durationMs, tone, prevContext))
                         val parsed = parseTranslatedMap(raw, chunk)
                         parsed.forEach { (idx, text) ->
                             if (text.isNotBlank()) translatedMap[idx] = text
@@ -1000,8 +1042,10 @@ class RecapApiClient(
                     semaphore.withPermit {
                         if (interChunkDelayMs > 0L) delay(interChunkDelayMs)
                         runCatching {
-                            val retryPrompt = buildTranslationPrompt(retryChunk, durationMs, tone) +
-                                "\n\nCRITICAL RETRY: Every segment above MUST be translated into pure Myanmar Unicode script (မြန်မာစာ). Do NOT return English."
+                            val firstRetryIdx = retryChunk.firstOrNull()?.index ?: 0
+                            val prevContext = segments.filter { it.index < firstRetryIdx }.takeLast(CONTEXT_CARRYOVER_COUNT)
+                            val retryPrompt = buildTranslationPrompt(retryChunk, durationMs, tone, prevContext) +
+                                "\n\nCRITICAL RETRY: Every segment in \"segments\" above MUST be translated into pure Myanmar Unicode script (မြန်မာစာ). Do NOT return English and do NOT soften dramatic movie lines."
                             val raw = invokeModel(retryPrompt)
                             val parsed = parseTranslatedMap(raw, retryChunk)
                             parsed.forEach { (idx, text) ->
@@ -1032,8 +1076,9 @@ class RecapApiClient(
 
             Rewrite this Burmese dialogue line so that:
             - It is concise enough to be spoken comfortably within ${String.format(Locale.US, "%.2f", maxWindowSec)} seconds.
-            - It keeps the exact original meaning and emotion.
+            - It keeps the EXACT original meaning, negations, and emotional intensity (NEVER soften or drop dramatic lines like "သေတော့မယ်" or "သေချင်နေပြီလား").
             - It sounds 100% like authentic everyday spoken Myanmar (စကားပြောပုံစံ — မြန်မာလူမျိုးတွေ နေ့စဉ်တကယ်ပြောတဲ့ စကားမျိုးသာ).
+            - Spell ပြီ properly (never ပီ), use ဒါပေမဲ့, and NEVER repeat ending particles (no လားလား/တယ်တယ်/ဘူးဘူး/ပြီပြီ).
             - NEVER use literary/bookish grammar (NO သည်/၏/၌/တွင်/ဖြင့်/ကျွန်ုပ်/သင်/မည်သို့/ဖြစ်သနည်း).
             - It has NO speaker labels, NO markdown, NO headings, NO explanation.
             Return strictly JSON: { "burmese": "..." }
@@ -1041,7 +1086,7 @@ class RecapApiClient(
 
         val raw = executeGeminiWithModelFallback(
             apiKey = apiKey.trim(),
-            systemPrompt = "You condense Burmese movie dialogue into short, natural everyday spoken Myanmar (စကားပြောပုံစံ only, zero literary/bookish words). Return valid JSON only.",
+            systemPrompt = "You condense Burmese movie dialogue into short, natural everyday spoken Myanmar (စကားပြောပုံစံ only, zero literary/bookish words, preserve exact meaning & dramatic emotion). Return valid JSON only.",
             userPrompt = prompt
         )
         val json = JSONObject(extractJsonObjectText(raw))
@@ -1208,7 +1253,8 @@ class RecapApiClient(
             apiKey = apiKey.trim(),
             systemPrompt = PROMO_SCRIPT_SYSTEM_PROMPT,
             userPrompt = buildPromoScriptPrompt(topic, tone),
-            useJsonMode = true
+            useJsonMode = true,
+            temperature = 0.45
         )
         parsePromoScriptPackResponse(raw, topic)
     }
@@ -1431,6 +1477,34 @@ class RecapApiClient(
             lower.contains("3.5-flash") || lower.contains("3.8-flash")
     }
 
+    internal fun buildGeminiGeneratePayload(
+        systemPrompt: String,
+        userPrompt: String,
+        useJsonMime: Boolean,
+        disableThinking: Boolean,
+        includeSafetySettings: Boolean = true
+    ): JSONObject = JSONObject().apply {
+        put("systemInstruction", JSONObject().apply {
+            put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
+        })
+        put("contents", JSONArray().put(JSONObject().apply {
+            put("role", "user")
+            put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))
+        }))
+        if (includeSafetySettings) {
+            put("safetySettings", buildGeminiSafetySettings())
+        }
+        put("generationConfig", JSONObject().apply {
+            put("temperature", 0.15)
+            if (disableThinking) {
+                put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+            }
+            if (useJsonMime) {
+                put("responseMimeType", "application/json")
+            }
+        })
+    }
+
     private fun tryGeminiGenerateContent(
         apiKey: String,
         modelId: String,
@@ -1440,24 +1514,13 @@ class RecapApiClient(
         disableThinking: Boolean
     ): Result<String> {
         val cleanModel = modelId.removePrefix("models/").trim()
-        val payload = JSONObject().apply {
-            put("systemInstruction", JSONObject().apply {
-                put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
-            })
-            put("contents", JSONArray().put(JSONObject().apply {
-                put("role", "user")
-                put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))
-            }))
-            put("generationConfig", JSONObject().apply {
-                put("temperature", 0.15)
-                if (disableThinking) {
-                    put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
-                }
-                if (useJsonMime) {
-                    put("responseMimeType", "application/json")
-                }
-            })
-        }
+        val payload = buildGeminiGeneratePayload(
+            systemPrompt = systemPrompt,
+            userPrompt = userPrompt,
+            useJsonMime = useJsonMime,
+            disableThinking = disableThinking,
+            includeSafetySettings = true
+        )
         val url = resolveApiUrl("https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent")
         val req = Request.Builder()
             .url(url)
@@ -1528,7 +1591,8 @@ class RecapApiClient(
         apiKey: String,
         systemPrompt: String,
         userPrompt: String,
-        useJsonMode: Boolean
+        useJsonMode: Boolean,
+        temperature: Double = 0.20
     ): String {
         val keyHash = hashKeyScope(apiKey)
         val queue = ArrayDeque<String>()
@@ -1544,13 +1608,13 @@ class RecapApiClient(
             val modelId = queue.removeFirst()
             if (!triedModels.add(modelId)) continue
 
-            var result = tryGroqChatCompletion(apiKey, modelId, systemPrompt, userPrompt, useJsonMode)
+            var result = tryGroqChatCompletion(apiKey, modelId, systemPrompt, userPrompt, useJsonMode, temperature)
             val firstErr = result.exceptionOrNull()
             // Retry once on transient 429/5xx with Retry-After / short backoff before rotating models.
             if (firstErr is ProviderHttpException && firstErr.code in listOf(429, 500, 502, 503, 504)) {
                 val waitMs = firstErr.retryAfterMs ?: if (firstErr.code == 429) 1_600L else 1_100L
                 delay(waitMs.coerceAtMost(MAX_RETRY_AFTER_WAIT_MS))
-                result = tryGroqChatCompletion(apiKey, modelId, systemPrompt, userPrompt, useJsonMode)
+                result = tryGroqChatCompletion(apiKey, modelId, systemPrompt, userPrompt, useJsonMode, temperature)
             }
             if (result.isSuccess) {
                 lastWorkingGroqModel[keyHash] = modelId
@@ -1563,7 +1627,7 @@ class RecapApiClient(
             val httpCode = (err as? ProviderHttpException)?.code
 
             if (httpCode == 400 && useJsonMode && !msg.contains("model", ignoreCase = true)) {
-                val retryNoJson = tryGroqChatCompletion(apiKey, modelId, systemPrompt, userPrompt, false)
+                val retryNoJson = tryGroqChatCompletion(apiKey, modelId, systemPrompt, userPrompt, false, temperature)
                 if (retryNoJson.isSuccess) {
                     lastWorkingGroqModel[keyHash] = modelId
                     return retryNoJson.getOrThrow()
@@ -1603,11 +1667,12 @@ class RecapApiClient(
         modelId: String,
         systemPrompt: String,
         userPrompt: String,
-        useJsonMode: Boolean
+        useJsonMode: Boolean,
+        temperature: Double = 0.20
     ): Result<String> {
         val payload = JSONObject().apply {
             put("model", modelId)
-            put("temperature", 0.35)
+            put("temperature", temperature)
             if (useJsonMode) {
                 put("response_format", JSONObject().put("type", "json_object"))
             }
@@ -1671,11 +1736,29 @@ class RecapApiClient(
         }.getOrDefault(emptyList())
     }
 
-    private fun buildTranslationPrompt(
+    internal fun buildTranslationPrompt(
         segments: List<TranscriptSegment>,
         durationMs: Long,
-        tone: com.example.model.ContentTone = com.example.model.ContentTone.STANDARD
+        tone: com.example.model.ContentTone = com.example.model.ContentTone.STANDARD,
+        precedingContext: List<TranscriptSegment> = emptyList()
     ): String {
+        val contextBlock = if (precedingContext.isNotEmpty()) {
+            val ctxArr = JSONArray()
+            precedingContext.forEach { seg ->
+                ctxArr.put(JSONObject().apply {
+                    put("speaker_context", seg.speakerLabel ?: "character")
+                    put("text", seg.originalText)
+                })
+            }
+            """
+            Read-only preceding_context (for pronoun/speaker/emotion continuity ONLY — do NOT include these in output):
+            $ctxArr
+
+            """.trimIndent() + "\n"
+        } else {
+            ""
+        }
+
         val segArray = JSONArray()
         segments.forEach { seg ->
             segArray.put(JSONObject().apply {
@@ -1692,15 +1775,17 @@ class RecapApiClient(
             Requested delivery tone: ${tone.label} (${tone.name})
             Tone guidance: ${tone.promptDirective}
 
-            Translate each movie dialogue segment into 100% authentic everyday spoken Myanmar Unicode (မြန်မာလူမျိုးတွေ နေ့စဉ်တကယ်ပြောနေကျ စကားပြောပုံစံသာ):
-            - Keep exact original meaning, dialogue sequence, and emotion (anger, sadness, fear, humor, affection), while flavoring phrasing naturally with the requested tone.
+            Translate each movie dialogue segment into 100% authentic, accurate, consistent everyday spoken Myanmar Unicode (မြန်မာလူမျိုးတွေ နေ့စဉ်တကယ်ပြောနေကျ စကားပြောပုံစံသာ):
+            - Keep exact original meaning, dialogue sequence, negations, and emotion (anger, fear, threats, sadness, humor, affection), while keeping the character's voice consistent across turns.
+            - NEVER soften, censor, euphemize, or drop intense/dramatic movie dialogue (e.g., "gonna die" -> "သေတော့မယ်", "do you want to die?" / "death wish?" -> "သေချင်နေပြီလား?").
             - STRICTLY NO literary/formal/textbook Burmese (NO သည်/၏/၌/တွင်/ဖြင့်/အား/ကျွန်ုပ်/သင်/မည်သို့/ဖြစ်သနည်း/သို့သော်/အလွန်).
-            - Rewrite naturally like Burmese movie dubbing (use တယ်/ရဲ့/မှာ/နဲ့/ကို/ဘာဖြစ်တာလဲ/ဘယ်လို/ဒါပေမဲ့/အရမ်း and natural spoken pronouns & endings such as ငါ/ကျွန်တော်/မင်း/နင်/ရှင်/ပါ/နော်/လေ/ပေါ့/လား/လဲ/ကွာ).
-            - Trim only redundant filler words so it fits duration_sec naturally; NEVER invent new scenes or narration.
+            - Rewrite naturally like Burmese movie dubbing (use တယ်/ရဲ့/မှာ/နဲ့/ကို/ဘာဖြစ်တာလဲ/ဘယ်လို/ဒါပေမဲ့/အရမ်း and consistent spoken pronouns & endings such as ငါ/ကျွန်တော်/မင်း/နင်/ရှင်/ပါ/နော်/လေ/ပေါ့/လား/လဲ/ကွာ).
+            - Always spell ပြီ cleanly (never informal ပီ like နေပီ/သွားပီ/သေချင်နေပီ) and NEVER repeat ending particles (no လားလား/တယ်တယ်/ဘူးဘူး/ပြီပြီ/နော်နော်).
+            - Match duration_sec tightly so spoken Burmese fits the original character's speaking window naturally without extra filler words; NEVER invent new scenes or narration.
             - NEVER include speaker names, Speaker A/B labels, headings, markdown, or brackets.
             - Pure Myanmar Unicode spoken dialogue ONLY.
 
-            Segments JSON:
+            ${contextBlock}Segments JSON (translate ALL of these and return the same "index" values):
             $segArray
 
             Return strictly valid JSON:
@@ -1726,13 +1811,27 @@ class RecapApiClient(
     }
 
     internal fun sanitizeBurmeseOutput(raw: String): String {
-        return raw
+        var cleaned = raw
             .replace(Regex("""\[(?:Speaker|Character)\s*[A-Za-z0-9]+\]\s*:?\s*""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""^(?:Speaker\s*[A-Za-z0-9]+|Character\s*[A-Za-z0-9]+|ဇာတ်ကောင်\s*[A-Za-z0-9]+|[A-Za-z])\s*:\s*""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""^[#*`>-]+\s*"""), "")
             .replace("**", "")
             .replace("`", "")
             .trim()
+
+        // Normalize common informal spelling drift for crisp subtitles & TTS pronunciation
+        cleaned = cleaned
+            .replace("ဒါပေမယ့်", "ဒါပေမဲ့")
+            .replace(BURMESE_INFORMAL_PI_REGEX, "$1ပြီ")
+            // Collapse stuttered duplicate final particles while preserving valid reduplicated words
+            .replace(BURMESE_DUP_PARTICLE_REGEX, "$1")
+            .replace(Regex("""။{2,}"""), "။")
+            .replace(Regex("""\?{2,}"""), "?")
+            .replace(Regex("""!{2,}"""), "!")
+            .replace(Regex("""[ \t]{2,}"""), " ")
+            .trim()
+
+        return cleaned
     }
 
     private fun parseTranslatedMap(

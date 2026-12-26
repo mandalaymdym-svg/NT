@@ -181,6 +181,29 @@ object VideoProcessor {
         } else 0L
     }
 
+    /**
+     * Measures actual spoken audio duration after trimming leading/trailing TTS silence,
+     * falling back to container duration when PCM decoding isn't available.
+     */
+    suspend fun measureSpeechDurationMs(path: String): Long = withContext(Dispatchers.IO) {
+        val file = File(path)
+        if (!file.exists() || file.length() == 0L) return@withContext 0L
+        val sampleRate = 16000
+        val wavPcm = decodeWavFileToMonoPcm(file, targetSampleRate = sampleRate)
+        if (wavPcm != null && wavPcm.isNotEmpty()) {
+            val trimmed = trimSilence(
+                samples = wavPcm,
+                threshold = SPEECH_TRIM_THRESHOLD,
+                leadingMarginSamples = sampleRate / 45,
+                trailingMarginSamples = sampleRate / 30
+            )
+            if (trimmed.isNotEmpty()) {
+                return@withContext (trimmed.size.toLong() * 1000L) / sampleRate.toLong()
+            }
+        }
+        measureAudioDurationMs(path)
+    }
+
     internal fun readWavDurationMs(file: File): Long? {
         return runCatching {
             val bytes = file.readBytes()
@@ -650,29 +673,56 @@ object VideoProcessor {
     ): TimelineAudioResult {
         val preparedClips = clips.mapNotNull { (seg, rawClip) ->
             val cleaned = VoiceAudioCleaner.cleanSpeech(rawClip, sampleRate)
-            val trimmed = trimSilence(cleaned, threshold = 110, keepMarginSamples = sampleRate / 30)
+            val trimmed = trimSilence(
+                samples = cleaned,
+                threshold = SPEECH_TRIM_THRESHOLD,
+                leadingMarginSamples = sampleRate / 45,  // ~22ms tight attack margin for crisp character sync
+                trailingMarginSamples = sampleRate / 30  // ~33ms decay margin so final syllables stay clean
+            )
             if (trimmed.isEmpty()) return@mapNotNull null
             Triple(seg, rawClip, normalizeLoudness(trimmed))
         }
 
-        val minPauseSamples = (sampleRate * 0.050).roundToInt()
+        val minPauseSamples = (sampleRate * 0.035).roundToInt() // 35ms natural turnaround between speakers
+        val minPauseMs = 35L
         var simulatedPrevEnd = 0
         var maxRequiredEndSample = 0
         val plannedPlacements = ArrayList<Pair<Triple<TranscriptSegment, ShortArray, ShortArray>, Int>>(preparedClips.size)
 
-        for (item in preparedClips) {
+        for (idx in preparedClips.indices) {
+            val item = preparedClips[idx]
             val seg = item.first
-            val normalized = item.third
+            var fitted = item.third
             val desiredStart = ((seg.startMs * sampleRate) / 1000L).toInt().coerceAtLeast(0)
             val startSample = if (simulatedPrevEnd > 0) {
                 max(desiredStart, simulatedPrevEnd + minPauseSamples)
             } else {
                 desiredStart
             }
-            val endSample = startSample + normalized.size
+            val startMs = (startSample.toLong() * 1000L) / sampleRate.toLong()
+            val nextSegStartMs = preparedClips.getOrNull(idx + 1)?.first?.startMs
+            val hardSlotMs = if (nextSegStartMs != null) {
+                (nextSegStartMs - startMs - minPauseMs).coerceAtLeast(350L)
+            } else {
+                max(seg.endMs - seg.startMs, durationMs - startMs).coerceAtLeast(350L)
+            }
+
+            // Gently fit moderate overflows using pitch-preserving WSOLA (max 1.25x) so Burmese
+            // voiceover stays tightly aligned to each character's entrance with zero cascading drift.
+            // Extreme outliers (>1.32x) are left untouched to preserve intelligibility & never truncate.
+            val currentDurationMs = (fitted.size.toLong() * 1000L) / sampleRate.toLong()
+            if (currentDurationMs > hardSlotMs + 25L && hardSlotMs >= 400L) {
+                val neededSpeed = currentDurationMs.toFloat() / hardSlotMs.toFloat()
+                if (neededSpeed in 1.03f..MAX_AUTO_SYNC_SPEED_ATTEMPT) {
+                    val safeSpeed = neededSpeed.coerceAtMost(MAX_AUTO_SYNC_SPEED)
+                    fitted = DialogueTimelineCompactor.timeScalePcm(fitted, sampleRate, safeSpeed)
+                }
+            }
+
+            val endSample = startSample + fitted.size
             if (endSample > maxRequiredEndSample) maxRequiredEndSample = endSample
             simulatedPrevEnd = endSample
-            plannedPlacements.add(item to startSample)
+            plannedPlacements.add(Triple(seg, item.second, fitted) to startSample)
         }
 
         val baseTotalSamples = max(sampleRate, ((durationMs * sampleRate) / 1000L).toInt())
@@ -686,7 +736,6 @@ object VideoProcessor {
         for (i in plannedPlacements.indices) {
             val (item, startSample) = plannedPlacements[i]
             val seg = item.first
-            val rawClip = item.second
             val normalized = item.third
             val writeLen = min(normalized.size, totalSamples - startSample)
             if (writeLen <= 0) continue
@@ -708,15 +757,15 @@ object VideoProcessor {
                 voiceTimeline[dst] += (normalized[k] * env * voiceGain).roundToInt()
             }
 
-            val actualDurationMs = (rawClip.size.toLong() * 1000L) / sampleRate.toLong()
+            val placedDurationMs = (writeLen.toLong() * 1000L) / sampleRate.toLong()
             val finalStartMs = (startSample.toLong() * 1000L) / sampleRate.toLong()
             val finalEndMs = ((startSample + writeLen).toLong() * 1000L) / sampleRate.toLong()
             val originalWindowMs = (seg.endMs - seg.startMs).coerceAtLeast(400L)
             val nextOriginalStartMs = plannedPlacements.getOrNull(i + 1)?.first?.first?.startMs
 
             val conflictReasons = buildList {
-                if (actualDurationMs > originalWindowMs + 120L) {
-                    add("မူရင်း Dialogue အချိန် (${originalWindowMs}ms) ထက် Voiceover (${actualDurationMs}ms) ပိုရှည်နေသည်")
+                if (placedDurationMs > originalWindowMs + 120L) {
+                    add("မူရင်း Dialogue အချိန် (${originalWindowMs}ms) ထက် Voiceover (${placedDurationMs}ms) ပိုရှည်နေသည်")
                 }
                 if (nextOriginalStartMs != null && finalEndMs > nextOriginalStartMs) {
                     add("နောက်စာကြောင်း စတင်ချိန် (${nextOriginalStartMs}ms) ထက် ကျော်လွန်နေသည်")
@@ -728,7 +777,7 @@ object VideoProcessor {
 
             syncedSegments.add(
                 seg.copy(
-                    measuredAudioDurationMs = seg.measuredAudioDurationMs.takeIf { it > 0L } ?: actualDurationMs,
+                    measuredAudioDurationMs = placedDurationMs,
                     finalStartMs = finalStartMs,
                     finalEndMs = max(finalStartMs + 200L, finalEndMs),
                     hasTimingConflict = hasConflict,
@@ -794,18 +843,24 @@ object VideoProcessor {
         }
     }
 
-    private fun trimSilence(
+    private const val SPEECH_TRIM_THRESHOLD = 110
+    private const val MAX_AUTO_SYNC_SPEED = 1.25f
+    private const val MAX_AUTO_SYNC_SPEED_ATTEMPT = 1.32f
+
+    internal fun trimSilence(
         samples: ShortArray,
         threshold: Int = 48,
-        keepMarginSamples: Int = 0
+        keepMarginSamples: Int = 0,
+        leadingMarginSamples: Int = keepMarginSamples,
+        trailingMarginSamples: Int = keepMarginSamples
     ): ShortArray {
         var start = 0
         while (start < samples.size && abs(samples[start].toInt()) < threshold) start++
         var end = samples.size - 1
         while (end > start && abs(samples[end].toInt()) < threshold) end--
         if (start >= end) return ShortArray(0)
-        val safeStart = (start - keepMarginSamples).coerceAtLeast(0)
-        val safeEnd = (end + keepMarginSamples).coerceAtMost(samples.size - 1)
+        val safeStart = (start - leadingMarginSamples).coerceAtLeast(0)
+        val safeEnd = (end + trailingMarginSamples).coerceAtMost(samples.size - 1)
         return samples.copyOfRange(safeStart, safeEnd + 1)
     }
 

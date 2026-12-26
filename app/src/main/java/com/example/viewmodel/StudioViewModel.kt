@@ -1274,7 +1274,7 @@ class StudioViewModel(
                         huggingFaceToken = creds.huggingFaceToken,
                         baseUrlOverride = creds.naraBaseUrlOverride,
                         maxConcurrency = ttsConcurrency,
-                        measureDurationMs = { path -> VideoProcessor.measureAudioDurationMs(path) },
+                        measureDurationMs = { path -> VideoProcessor.measureSpeechDurationMs(path) },
                         condenseSegment = { seg, targetWindowSec ->
                             try {
                                 runTranslationWithFallback(creds, settings.llmEngine) { isGemini, key ->
@@ -3648,32 +3648,70 @@ internal suspend fun synthesizeSegmentsConcurrently(
                     }
                 }
 
-                val originalWindowMs = (seg.endMs - seg.startMs).coerceAtLeast(500L)
+                val originalWindowMs = (seg.endMs - seg.startMs).coerceAtLeast(450L)
                 val nextStart = segments.getOrNull(i + 1)?.startMs ?: totalDurationMs
-                val maxAllowedWindowMs = minOf(originalWindowMs, (nextStart - seg.startMs - 50L).coerceAtLeast(450L))
+                val gapBoundMs = (nextStart - seg.startMs - 35L).coerceAtLeast(450L)
+                val maxAllowedWindowMs = minOf(maxOf(originalWindowMs, minOf(originalWindowMs + 180L, gapBoundMs)), gapBoundMs)
 
-                // Fast timing loop: only condense & re-synthesize once when overflow is noticeable (> 250ms).
-                if (measuredMs > maxAllowedWindowMs + 250L && textToSpeak.length > 10) {
+                // Timing loop: condense & re-synthesize once when real spoken duration noticeably overflows (> 150ms),
+                // backing up the original WAV so a worse retry never replaces a cleaner/shorter take.
+                if (measuredMs > maxAllowedWindowMs + 150L && textToSpeak.length > 8) {
+                    val prevText = textToSpeak
+                    val prevMs = measuredMs
+                    val prevProvider = providerUsed
+                    val prevVoiceId = voiceIdUsed
+                    val prevLang = detectedLanguage
                     val condensed = try {
-                        condenseSegment(seg, maxAllowedWindowMs / 1000.0)
+                        condenseSegment(seg.copy(burmeseText = textToSpeak), maxAllowedWindowMs / 1000.0)
                     } catch (ce: CancellationException) {
                         throw ce
                     } catch (_: Exception) {
                         null
                     }
-                    if (!condensed.isNullOrBlank() && condensed != textToSpeak) {
-                        textToSpeak = condensed
-                        val retryOutcome = voiceoverRouter.synthesizeSegment(
-                            text = textToSpeak,
-                            settings = settings,
-                            huggingFaceToken = huggingFaceToken,
-                            baseUrlOverride = baseUrlOverride,
-                            outputAudioFile = audioOut
-                        )
-                        providerUsed = retryOutcome.providerUsed
-                        voiceIdUsed = retryOutcome.voiceIdUsed
-                        detectedLanguage = retryOutcome.detectedLanguage
-                        measuredMs = measureDurationMs(audioOut.absolutePath)
+                    if (!condensed.isNullOrBlank() && condensed != textToSpeak && condensed.length <= textToSpeak.length) {
+                        val backupFile = File(workDir, "nara_vo_${i}_bak.wav")
+                        val backedUp = runCatching {
+                            if (audioOut.exists()) {
+                                audioOut.copyTo(backupFile, overwrite = true)
+                                true
+                            } else false
+                        }.getOrDefault(false)
+                        try {
+                            val retryOutcome = voiceoverRouter.synthesizeSegment(
+                                text = condensed,
+                                settings = settings,
+                                huggingFaceToken = huggingFaceToken,
+                                baseUrlOverride = baseUrlOverride,
+                                outputAudioFile = audioOut
+                            )
+                            val retryMs = measureDurationMs(audioOut.absolutePath)
+                            if (retryMs in 1..prevMs) {
+                                textToSpeak = condensed
+                                providerUsed = retryOutcome.providerUsed
+                                voiceIdUsed = retryOutcome.voiceIdUsed
+                                detectedLanguage = retryOutcome.detectedLanguage
+                                measuredMs = retryMs
+                            } else if (backedUp && backupFile.exists()) {
+                                backupFile.copyTo(audioOut, overwrite = true)
+                                textToSpeak = prevText
+                                providerUsed = prevProvider
+                                voiceIdUsed = prevVoiceId
+                                detectedLanguage = prevLang
+                                measuredMs = prevMs
+                            }
+                        } catch (ce: CancellationException) {
+                            if (backedUp && backupFile.exists()) runCatching { backupFile.copyTo(audioOut, overwrite = true) }
+                            throw ce
+                        } catch (_: Exception) {
+                            if (backedUp && backupFile.exists()) runCatching { backupFile.copyTo(audioOut, overwrite = true) }
+                            textToSpeak = prevText
+                            providerUsed = prevProvider
+                            voiceIdUsed = prevVoiceId
+                            detectedLanguage = prevLang
+                            measuredMs = prevMs
+                        } finally {
+                            runCatching { if (backupFile.exists()) backupFile.delete() }
+                        }
                     }
                 }
 
