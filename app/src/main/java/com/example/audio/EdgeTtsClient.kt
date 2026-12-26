@@ -16,7 +16,6 @@ import okio.ByteString
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
-import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -37,9 +36,10 @@ class EdgeTtsClient(
     private val client: OkHttpClient
 ) {
     companion object {
-        const val TRUSTED_CLIENT_TOKEN = "6A5AA1D4EAFF4E9FB37E23D68491D6F4"
-        const val SEC_MS_GEC_VERSION = "1-143.0.3650.75"
-        const val WIN_EPOCH_SECONDS = 11_644_473_600L
+        const val TRUSTED_CLIENT_TOKEN = EdgeSecMsGecV2.TRUSTED_CLIENT_TOKEN
+        const val CHROMIUM_FULL_VERSION = "143.0.3650.75"
+        const val SEC_MS_GEC_VERSION = "2-$CHROMIUM_FULL_VERSION"
+        const val WIN_EPOCH_SECONDS = EdgeSecMsGecV2.WIN_EPOCH_SECONDS
         const val WSS_BASE_URL =
             "wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1"
         private const val CHROMIUM_ORIGIN =
@@ -50,20 +50,9 @@ class EdgeTtsClient(
         private const val OUTPUT_FORMAT = "audio-24khz-48kbitrate-mono-mp3"
         private const val TIMEOUT_MS = 35_000L
 
-        internal fun generateSecMsGec(unixSeconds: Long = System.currentTimeMillis() / 1000L): String {
-            var ticks = unixSeconds + WIN_EPOCH_SECONDS
-            ticks -= ticks % 300L
-            ticks *= 10_000_000L
-            val toHash = "${ticks}${TRUSTED_CLIENT_TOKEN}"
-            val digest = MessageDigest.getInstance("SHA-256").digest(toHash.toByteArray(Charsets.US_ASCII))
-            return buildString(digest.size * 2) {
-                for (b in digest) {
-                    val v = b.toInt() and 0xFF
-                    append("0123456789ABCDEF"[v ushr 4])
-                    append("0123456789ABCDEF"[v and 0x0F])
-                }
-            }
-        }
+        internal fun generateSecMsGec(
+            unixSeconds: Long = EdgeSecMsGecV2.currentAdjustedUnixSeconds()
+        ): String = EdgeSecMsGecV2.generate(unixSeconds)
 
         internal fun speedToProsodyRate(speed: Float): String {
             val deltaPct = ((speed.coerceIn(0.60f, 1.60f) - 1.0f) * 100f).roundToInt()
@@ -162,7 +151,31 @@ class EdgeTtsClient(
         preset.voiceId
     }
 
+    private class EdgeHandshakeClockSkewException(
+        message: String,
+        val serverDateHeader: String?,
+        cause: Throwable? = null
+    ) : IllegalStateException(message, cause)
+
     private suspend fun streamEdgeMp3Bytes(
+        text: String,
+        voiceId: String,
+        speakingSpeed: Float,
+        allowSkewRetry: Boolean = true
+    ): ByteArray {
+        return try {
+            streamEdgeMp3BytesOnce(text, voiceId, speakingSpeed)
+        } catch (e: EdgeHandshakeClockSkewException) {
+            val adjusted = EdgeSecMsGecV2.adjustClockSkewFromServerDate(e.serverDateHeader)
+            if (allowSkewRetry && adjusted) {
+                streamEdgeMp3BytesOnce(text, voiceId, speakingSpeed)
+            } else {
+                throw e
+            }
+        }
+    }
+
+    private suspend fun streamEdgeMp3BytesOnce(
         text: String,
         voiceId: String,
         speakingSpeed: Float
@@ -170,16 +183,19 @@ class EdgeTtsClient(
         val connId = UUID.randomUUID().toString().replace("-", "")
         val reqId = UUID.randomUUID().toString().replace("-", "")
         val gec = generateSecMsGec()
+        val muid = EdgeSecMsGecV2.generateMuid()
         val url = "$WSS_BASE_URL?TrustedClientToken=$TRUSTED_CLIENT_TOKEN" +
-            "&Sec-MS-GEC=$gec&Sec-MS-GEC-Version=$SEC_MS_GEC_VERSION&ConnectionId=$connId"
+            "&ConnectionId=$connId&Sec-MS-GEC=$gec&Sec-MS-GEC-Version=$SEC_MS_GEC_VERSION"
 
         val request = Request.Builder()
             .url(url)
-            .header("Origin", CHROMIUM_ORIGIN)
             .header("Pragma", "no-cache")
             .header("Cache-Control", "no-cache")
+            .header("Origin", CHROMIUM_ORIGIN)
             .header("User-Agent", USER_AGENT)
+            .header("Accept-Encoding", "gzip, deflate, br, zstd")
             .header("Accept-Language", "en-US,en;q=0.9")
+            .header("Cookie", "muid=$muid;")
             .build()
 
         val audioBuffer = ByteArrayOutputStream(32 * 1024)
@@ -244,11 +260,20 @@ class EdgeTtsClient(
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (finished.compareAndSet(false, true)) {
-                    val codeInfo = response?.code?.let { "HTTP $it " }.orEmpty()
+                    val code = response?.code
+                    val codeInfo = code?.let { "HTTP $it " }.orEmpty()
+                    val serverDate = response?.header("Date")
                     if (cont.isActive) {
-                        cont.resumeWithException(
+                        val err = if (code == 403 && !serverDate.isNullOrBlank()) {
+                            EdgeHandshakeClockSkewException(
+                                "${codeInfo}${t.message ?: "WebSocket rejected"}",
+                                serverDateHeader = serverDate,
+                                cause = t
+                            )
+                        } else {
                             IllegalStateException("${codeInfo}${t.message ?: "WebSocket error"}", t)
-                        )
+                        }
+                        cont.resumeWithException(err)
                     }
                 }
             }

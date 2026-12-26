@@ -50,13 +50,22 @@ class EdgeTtsAndRoutingTest {
     }
 
     @Test
-    fun `edge generateSecMsGec produces 64 char uppercase hex deterministic per 300s bucket`() {
+    fun `edge generateSecMsGec v2 matches official golden vectors and 300s bucket`() {
         val g1 = EdgeTtsClient.generateSecMsGec(1_700_000_000L)
         val g2 = EdgeTtsClient.generateSecMsGec(1_700_000_050L)
         val g3 = EdgeTtsClient.generateSecMsGec(1_700_000_150L)
+        val g4 = EdgeTtsClient.generateSecMsGec(1_766_756_000L)
 
-        assertEquals(64, g1.length)
-        assertTrue(g1.matches(Regex("^[0-9A-F]{64}$")))
+        assertEquals(
+            "2CD23A2CA0B2595A-F3C846C370E05F9CC83ACC5F995C5F5D87A4D0F14CE8936A0F902E64099E38A2",
+            g1
+        )
+        assertEquals(
+            "180242276FA39F8E-4D96D69AB8AF1B0B3DC341087B74324DD5E4BEB0F001539E91F9319BD298EBB6",
+            g4
+        )
+        assertEquals("2-143.0.3650.75", EdgeTtsClient.SEC_MS_GEC_VERSION)
+        assertTrue(g1.matches(Regex("^[0-9A-F]{16}-[0-9A-F]{64}$")))
         assertEquals(g1, g2)
         assertNotEquals(g1, g3)
     }
