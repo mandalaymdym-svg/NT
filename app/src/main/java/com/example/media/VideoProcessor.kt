@@ -676,15 +676,15 @@ object VideoProcessor {
             val trimmed = trimSilence(
                 samples = cleaned,
                 threshold = SPEECH_TRIM_THRESHOLD,
-                leadingMarginSamples = sampleRate / 45,  // ~22ms tight attack margin for crisp character sync
-                trailingMarginSamples = sampleRate / 30  // ~33ms decay margin so final syllables stay clean
+                leadingMarginSamples = sampleRate / 65,  // ~15ms tight attack margin for crisp character lip sync
+                trailingMarginSamples = sampleRate / 35  // ~28ms decay margin so final syllables stay clean
             )
             if (trimmed.isEmpty()) return@mapNotNull null
             Triple(seg, rawClip, normalizeLoudness(trimmed))
         }
 
-        val minPauseSamples = (sampleRate * 0.035).roundToInt() // 35ms natural turnaround between speakers
-        val minPauseMs = 35L
+        val minPauseSamples = (sampleRate * 0.025).roundToInt() // 25ms tight natural turnaround between speakers
+        val minPauseMs = 25L
         var simulatedPrevEnd = 0
         var maxRequiredEndSample = 0
         val plannedPlacements = ArrayList<Pair<Triple<TranscriptSegment, ShortArray, ShortArray>, Int>>(preparedClips.size)
@@ -693,30 +693,32 @@ object VideoProcessor {
             val item = preparedClips[idx]
             val seg = item.first
             var fitted = item.third
-            val desiredStart = ((seg.startMs * sampleRate) / 1000L).toInt().coerceAtLeast(0)
+            val desiredStart = ((seg.startMs * sampleRate.toLong() + 500L) / 1000L).toInt().coerceAtLeast(0)
             val startSample = if (simulatedPrevEnd > 0) {
                 max(desiredStart, simulatedPrevEnd + minPauseSamples)
             } else {
                 desiredStart
             }
-            val startMs = (startSample.toLong() * 1000L) / sampleRate.toLong()
+            val startMs = (startSample.toLong() * 1000L + sampleRate / 2L) / sampleRate.toLong()
+            val originalWindowMs = (seg.endMs - seg.startMs).coerceAtLeast(350L)
             val nextSegStartMs = preparedClips.getOrNull(idx + 1)?.first?.startMs
             val hardSlotMs = if (nextSegStartMs != null) {
                 (nextSegStartMs - startMs - minPauseMs).coerceAtLeast(350L)
             } else {
-                max(seg.endMs - seg.startMs, durationMs - startMs).coerceAtLeast(350L)
+                max(originalWindowMs, durationMs - startMs).coerceAtLeast(350L)
             }
 
-            // Gently fit moderate overflows using pitch-preserving WSOLA (max 1.25x) so Burmese
-            // voiceover stays tightly aligned to each character's entrance with zero cascading drift.
-            // Extreme outliers (>1.32x) are left untouched to preserve intelligibility & never truncate.
-            val currentDurationMs = (fitted.size.toLong() * 1000L) / sampleRate.toLong()
-            if (currentDurationMs > hardSlotMs + 25L && hardSlotMs >= 400L) {
-                val neededSpeed = currentDurationMs.toFloat() / hardSlotMs.toFloat()
-                if (neededSpeed in 1.03f..MAX_AUTO_SYNC_SPEED_ATTEMPT) {
-                    val safeSpeed = neededSpeed.coerceAtMost(MAX_AUTO_SYNC_SPEED)
-                    fitted = DialogueTimelineCompactor.timeScalePcm(fitted, sampleRate, safeSpeed)
-                }
+            // Dual-target pitch-preserving WSOLA sync:
+            // 1. Strongly fit collisions against nextSegStartMs (up to 1.28x, attempted up to 1.45x) to stop cascading drift.
+            // 2. Gently tighten overflows past the character's original mouth-close window (up to 1.16x) even when silence follows.
+            val currentDurationMs = (fitted.size.toLong() * 1000L + sampleRate / 2L) / sampleRate.toLong()
+            val syncSpeed = computeAutoSyncSpeed(
+                currentDurationMs = currentDurationMs,
+                originalWindowMs = originalWindowMs,
+                hardSlotMs = hardSlotMs
+            )
+            if (syncSpeed > 1.01f) {
+                fitted = DialogueTimelineCompactor.timeScalePcm(fitted, sampleRate, syncSpeed)
             }
 
             val endSample = startSample + fitted.size
@@ -725,7 +727,7 @@ object VideoProcessor {
             plannedPlacements.add(Triple(seg, item.second, fitted) to startSample)
         }
 
-        val baseTotalSamples = max(sampleRate, ((durationMs * sampleRate) / 1000L).toInt())
+        val baseTotalSamples = max(sampleRate, ((durationMs * sampleRate.toLong() + 500L) / 1000L).toInt())
         val totalSamples = max(baseTotalSamples, maxRequiredEndSample)
 
         val voiceTimeline = IntArray(totalSamples)
@@ -740,7 +742,7 @@ object VideoProcessor {
             val writeLen = min(normalized.size, totalSamples - startSample)
             if (writeLen <= 0) continue
 
-            val fadeSamples = min(writeLen / 6, (sampleRate * 0.010).roundToInt())
+            val fadeSamples = min(writeLen / 6, (sampleRate * 0.009).roundToInt())
             for (k in 0 until writeLen) {
                 val dst = startSample + k
                 val env = when {
@@ -757,9 +759,9 @@ object VideoProcessor {
                 voiceTimeline[dst] += (normalized[k] * env * voiceGain).roundToInt()
             }
 
-            val placedDurationMs = (writeLen.toLong() * 1000L) / sampleRate.toLong()
-            val finalStartMs = (startSample.toLong() * 1000L) / sampleRate.toLong()
-            val finalEndMs = ((startSample + writeLen).toLong() * 1000L) / sampleRate.toLong()
+            val placedDurationMs = (writeLen.toLong() * 1000L + sampleRate / 2L) / sampleRate.toLong()
+            val finalStartMs = (startSample.toLong() * 1000L + sampleRate / 2L) / sampleRate.toLong()
+            val finalEndMs = ((startSample + writeLen).toLong() * 1000L + sampleRate / 2L) / sampleRate.toLong()
             val originalWindowMs = (seg.endMs - seg.startMs).coerceAtLeast(400L)
             val nextOriginalStartMs = plannedPlacements.getOrNull(i + 1)?.first?.first?.startMs
 
@@ -844,8 +846,34 @@ object VideoProcessor {
     }
 
     private const val SPEECH_TRIM_THRESHOLD = 110
-    private const val MAX_AUTO_SYNC_SPEED = 1.25f
-    private const val MAX_AUTO_SYNC_SPEED_ATTEMPT = 1.32f
+    private const val MAX_AUTO_SYNC_SPEED = 1.28f
+    private const val MAX_AUTO_SYNC_SPEED_ATTEMPT = 1.45f
+    private const val MAX_WINDOW_TRIM_SPEED = 1.16f
+
+    internal fun computeAutoSyncSpeed(
+        currentDurationMs: Long,
+        originalWindowMs: Long,
+        hardSlotMs: Long
+    ): Float {
+        if (currentDurationMs <= 0L) return 1.0f
+        if (hardSlotMs >= 350L && currentDurationMs > hardSlotMs + 20L) {
+            val neededForSlot = currentDurationMs.toFloat() / hardSlotMs.toFloat()
+            return if (neededForSlot in 1.02f..MAX_AUTO_SYNC_SPEED_ATTEMPT) {
+                neededForSlot.coerceAtMost(MAX_AUTO_SYNC_SPEED)
+            } else {
+                // Leave extreme outliers untouched so intelligibility stays high and conflicts are flagged cleanly
+                1.0f
+            }
+        }
+        val hasTrailingSilence = hardSlotMs > originalWindowMs + 150L
+        if (hasTrailingSilence && originalWindowMs >= 450L && currentDurationMs > originalWindowMs + 80L) {
+            val neededForWindow = currentDurationMs.toFloat() / originalWindowMs.toFloat()
+            if (neededForWindow in 1.04f..1.35f) {
+                return neededForWindow.coerceAtMost(MAX_WINDOW_TRIM_SPEED)
+            }
+        }
+        return 1.0f
+    }
 
     internal fun trimSilence(
         samples: ShortArray,

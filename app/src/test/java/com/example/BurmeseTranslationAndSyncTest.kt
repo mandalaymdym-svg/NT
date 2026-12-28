@@ -48,19 +48,57 @@ class BurmeseTranslationAndSyncTest {
     @Test
     fun `translation prompt includes everyday fidelity rules and read-only preceding context`() {
         val ctx = listOf(
-            TranscriptSegment(0, startMs = 0L, endMs = 1500L, originalText = "Get out of my way!", speakerLabel = "A")
+            TranscriptSegment(
+                index = 0,
+                startMs = 0L,
+                endMs = 1500L,
+                originalText = "Get out of my way!",
+                burmeseText = "ခင်ဗျားတို့ ကျုပ်ရှေ့က ဖယ်ကြ!",
+                speakerLabel = "A"
+            )
+        )
+        val upcoming = listOf(
+            TranscriptSegment(2, startMs = 3200L, endMs = 4500L, originalText = "No, I just want to talk.", speakerLabel = "B")
         )
         val chunk = listOf(
             TranscriptSegment(1, startMs = 1600L, endMs = 3100L, originalText = "Do you want to die?", speakerLabel = "A")
         )
-        val prompt = client.buildTranslationPrompt(chunk, durationMs = 10_000L, tone = ContentTone.THRILLER, precedingContext = ctx)
+        val prompt = client.buildTranslationPrompt(
+            segments = chunk,
+            durationMs = 10_000L,
+            tone = ContentTone.THRILLER,
+            precedingContext = ctx,
+            upcomingContext = upcoming
+        )
 
         assertTrue(prompt.contains("preceding_context"))
+        assertTrue(prompt.contains("previous_burmese"))
+        assertTrue(prompt.contains("established_pronouns"))
+        assertTrue(prompt.contains("ကျုပ်/ခင်ဗျား"))
+        assertTrue(prompt.contains("upcoming_context"))
+        assertTrue(prompt.contains("No, I just want to talk."))
         assertTrue(prompt.contains("Get out of my way!"))
+        assertTrue(prompt.contains("သစ်သားအိမ်တစ်လုံး"))
+        assertTrue(prompt.contains("ခင်ဗျားတို့ ကျုပ်ကို ဘာတွေလုပ်လိုက်တာလဲ!"))
         assertTrue(prompt.contains("သေတော့မယ်"))
         assertTrue(prompt.contains("သေချင်နေပြီလား"))
         assertTrue(prompt.contains("Do you want to die?"))
         assertTrue(prompt.contains("လားလား"))
+    }
+
+    @Test
+    fun `sanitizeBurmeseOutput fixes classifier slips and interactive pronoun spelling while keeping valid people counts`() {
+        assertEquals(
+            "ဂုဏ်ယူပါတယ်၊ မင်း တောထဲမှာ သစ်သားအိမ်တစ်လုံး ဆောက်နိုင်သွားပြီ!",
+            client.sanitizeBurmeseOutput("ဂုဏ်ယူပါတယ်၊ မင်း တောထဲမှာ သစ်သားအိမ်တယောက် ဆောက်လုပ်နိုင်သွားပီ!")
+        )
+        assertEquals(
+            "ခင်ဗျားတို့ ကျုပ်ကို ဘာတွေလုပ်လိုက်တာလဲ!",
+            client.sanitizeBurmeseOutput("ခင်များတို့ ကျုပ်ကို ဘာတွေလုပ်လိုက်တာလဲ!")
+        )
+        assertEquals("ကားတစ်စီး ဝယ်လိုက်ပြီ", client.sanitizeBurmeseOutput("ကားတယောက် ဝယ်လိုက်ပီ"))
+        assertEquals("သေနတ်တစ်လက် ရှိတယ်", client.sanitizeBurmeseOutput("သေနတ်တစ်ယောက် ရှိတယ်"))
+        assertEquals("အိမ်ထဲမှာ လူတစ်ယောက် ရှိတယ်", client.sanitizeBurmeseOutput("အိမ်ထဲမှာ လူတစ်ယောက် ရှိတယ်"))
     }
 
     @Test
@@ -136,5 +174,64 @@ class BurmeseTranslationAndSyncTest {
             abs(s2.finalStartMs - 1240L) <= 30L
         )
         assertFalse("Expected s1 conflict cleared after gentle WSOLA fit", s1.hasTimingConflict)
+    }
+
+    @Test
+    fun `computeAutoSyncSpeed handles soft mouth-close trim and hard collision slot cleanly`() {
+        // Already fits inside original window -> no stretching
+        assertEquals(1.0f, VideoProcessor.computeAutoSyncSpeed(980L, 1000L, 2000L), 0.001f)
+        // Bleeds moderately past original mouth-close window into trailing silence -> gentle natural trim capped at 1.16x
+        val softSpeed = VideoProcessor.computeAutoSyncSpeed(1900L, 1500L, 4000L)
+        assertEquals(1.16f, softSpeed, 0.001f)
+        // Collides with next speaker at 1.38x -> pulls back smoothly with cap at 1.28x instead of cascading drift
+        val hardSpeed = VideoProcessor.computeAutoSyncSpeed(1380L, 1000L, 1000L)
+        assertEquals(1.28f, hardSpeed, 0.001f)
+        // Extreme outlier (>1.45x) without trailing window overflow handled separately -> falls back safely to soft trim max
+        val extremeHardOnly = VideoProcessor.computeAutoSyncSpeed(1600L, 2000L, 1000L)
+        assertEquals(1.0f, extremeHardOnly, 0.001f)
+    }
+
+    @Test
+    fun `compactPcm anchors every slice to outputStartMs with zero cumulative rounding drift`() {
+        val sampleRate = 44100
+        val fullPcm = ShortArray(sampleRate * 5) { 0 }
+        // Place distinct marker impulses at 100ms, 1100ms, and 2500ms
+        fullPcm[(sampleRate * 0.100).roundToInt()] = 20000
+        fullPcm[(sampleRate * 1.100).roundToInt()] = 22000
+        fullPcm[(sampleRate * 2.500).roundToInt()] = 24000
+
+        val ranges = listOf(
+            com.example.media.KeepTimeRange(sourceStartMs = 100L, sourceEndMs = 433L, outputStartMs = 0L),
+            com.example.media.KeepTimeRange(sourceStartMs = 1100L, sourceEndMs = 1433L, outputStartMs = 333L),
+            com.example.media.KeepTimeRange(sourceStartMs = 2500L, sourceEndMs = 2900L, outputStartMs = 666L)
+        )
+        val plan = com.example.media.CompactedTimelinePlan(
+            ranges = ranges,
+            remappedCues = emptyList(),
+            totalOutputDurationMs = 1066L,
+            skippedDurationMs = 1834L,
+            isCompacted = true,
+            playbackSpeedFactor = 1.0f
+        )
+
+        val compacted = com.example.media.DialogueTimelineCompactor.compactPcm(fullPcm, sampleRate, plan)
+        // Each range starts with an 8ms fade ramp (sample 0 is attenuated), so verify exact marker at +10ms inside range 3
+        val marker3Src = (sampleRate * 2.510).roundToInt()
+        fullPcm[marker3Src] = 25000
+        val compactedWithMarker = com.example.media.DialogueTimelineCompactor.compactPcm(fullPcm, sampleRate, plan)
+        val expectedDst = ((676L * sampleRate.toLong() + 500L) / 1000L).toInt()
+        assertEquals(25000.toShort(), compactedWithMarker[expectedDst])
+        assertTrue(compacted.size >= expectedDst)
+    }
+
+    @Test
+    fun `normalizeAndClampPtsUs zero-aligns AAC priming offset and enforces strict monotonicity`() {
+        val firstRawPts = 23_219L
+        val p0 = com.example.media.GlVideoRenderer.normalizeAndClampPtsUs(firstRawPts, firstRawPts, -1L)
+        val p1 = com.example.media.GlVideoRenderer.normalizeAndClampPtsUs(46_439L, firstRawPts, p0)
+        val pDup = com.example.media.GlVideoRenderer.normalizeAndClampPtsUs(46_000L, firstRawPts, p1)
+        assertEquals(0L, p0)
+        assertEquals(23_220L, p1)
+        assertEquals(p1 + 1L, pDup)
     }
 }

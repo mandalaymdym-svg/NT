@@ -58,6 +58,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 object GlVideoRenderer {
 
@@ -105,6 +106,19 @@ object GlVideoRenderer {
         val evenW = (rawW / 2) * 2
         val evenH = (rawH / 2) * 2
         return evenW.coerceAtLeast(320) to evenH.coerceAtLeast(320)
+    }
+
+    internal fun normalizeAndClampPtsUs(
+        rawPtsUs: Long,
+        firstPtsUs: Long,
+        prevWrittenPtsUs: Long
+    ): Long {
+        val shifted = (rawPtsUs - firstPtsUs).coerceAtLeast(0L)
+        return if (prevWrittenPtsUs >= 0L && shifted <= prevWrittenPtsUs) {
+            prevWrittenPtsUs + 1L
+        } else {
+            shifted
+        }
     }
 
     fun computeAdjustedDurationMs(baseDurationMs: Long, copyrightSafeConfig: CopyrightSafeConfig): Long {
@@ -280,6 +294,8 @@ object GlVideoRenderer {
         var sampleCursor = 0
         var inputDone = false
         var outputDone = false
+        var firstAudioOutPtsUs = -1L
+        var lastAudioOutPtsUs = -1L
 
         try {
             while (!outputDone) {
@@ -289,7 +305,7 @@ object GlVideoRenderer {
                         val inBuf = encoder.getInputBuffer(inIdx)!!
                         inBuf.clear()
                         if (sampleCursor >= pcm.size) {
-                            val endPtsUs = (pcm.size.toLong() * 1_000_000L) / AUDIO_SAMPLE_RATE
+                            val endPtsUs = ((pcm.size.toDouble() * 1_000_000.0) / AUDIO_SAMPLE_RATE.toDouble()).roundToLong()
                             encoder.queueInputBuffer(
                                 inIdx, 0, 0, endPtsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM
                             )
@@ -302,7 +318,7 @@ object GlVideoRenderer {
                                 .asShortBuffer()
                                 .put(pcm, sampleCursor, count)
                             inBuf.put(byteBuf)
-                            val ptsUs = (sampleCursor.toLong() * 1_000_000L) / AUDIO_SAMPLE_RATE
+                            val ptsUs = ((sampleCursor.toDouble() * 1_000_000.0) / AUDIO_SAMPLE_RATE.toDouble()).roundToLong()
                             encoder.queueInputBuffer(inIdx, 0, byteBuf.size, ptsUs, 0)
                             sampleCursor += count
                         }
@@ -321,6 +337,14 @@ object GlVideoRenderer {
                     outIdx >= 0 -> {
                         val outBuf = encoder.getOutputBuffer(outIdx)
                         if (outBuf != null && (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && bufferInfo.size > 0 && muxerStarted) {
+                            if (firstAudioOutPtsUs < 0L) firstAudioOutPtsUs = bufferInfo.presentationTimeUs
+                            val syncedPtsUs = normalizeAndClampPtsUs(
+                                rawPtsUs = bufferInfo.presentationTimeUs,
+                                firstPtsUs = firstAudioOutPtsUs,
+                                prevWrittenPtsUs = lastAudioOutPtsUs
+                            )
+                            bufferInfo.presentationTimeUs = syncedPtsUs
+                            lastAudioOutPtsUs = syncedPtsUs
                             outBuf.position(bufferInfo.offset)
                             outBuf.limit(bufferInfo.offset + bufferInfo.size)
                             muxer.writeSampleData(trackIndex, outBuf, bufferInfo)
@@ -359,7 +383,7 @@ object GlVideoRenderer {
         onProgress: (Float) -> Unit
     ) {
         val totalDurationMs = max(1000L, targetDurationMs)
-        val totalFrames = max(30L, (totalDurationMs * FPS) / 1000L)
+        val totalFrames = max(30L, ((totalDurationMs * FPS) + 500L) / 1000L)
         val targetAspect = outWidth.toFloat() / outHeight.toFloat()
 
         val encFormat = MediaFormat.createVideoFormat(
@@ -471,9 +495,9 @@ object GlVideoRenderer {
             var previousSourcePtsUs = -1L
             val speedFactor = copyrightSafeConfig.activeSpeedFactor
             for (frameIdx in 0 until totalFrames) {
-                val targetPtsUs = (frameIdx * 1_000_000L) / FPS
+                val targetPtsUs = ((frameIdx.toDouble() * 1_000_000.0) / FPS.toDouble()).roundToLong()
                 val targetPtsNs = targetPtsUs * 1000L
-                val currentMs = targetPtsUs / 1000L
+                val currentMs = (targetPtsUs + 500L) / 1000L
 
                 val timelineQueryMs = if (speedFactor > 1.005f) {
                     (currentMs * speedFactor).roundToInt().toLong()
@@ -877,19 +901,34 @@ object GlVideoRenderer {
             val buf = ByteBuffer.allocate(512 * 1024)
             val info = MediaCodec.BufferInfo()
 
+            var firstVideoPtsUs = -1L
+            var lastVideoPtsUs = -1L
             while (true) {
                 val size = vExt.readSampleData(buf, 0)
                 if (size < 0) break
-                info.offset = 0; info.size = size; info.presentationTimeUs = vExt.sampleTime
+                val rawPts = vExt.sampleTime
+                if (firstVideoPtsUs < 0L) firstVideoPtsUs = rawPts
+                val normPts = normalizeAndClampPtsUs(rawPts, firstVideoPtsUs, lastVideoPtsUs)
+                lastVideoPtsUs = normPts
+                info.offset = 0; info.size = size; info.presentationTimeUs = normPts
                 info.flags = if ((vExt.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
                 muxer.writeSampleData(outVideoTrack, buf, info)
                 vExt.advance()
             }
 
+            // Keep both tracks zero-aligned and prevent trailing AAC frames from extending past video end
+            val maxAudioPtsUs = if (lastVideoPtsUs >= 0L) lastVideoPtsUs + 40_000L else Long.MAX_VALUE
+            var firstAudioPtsUs = -1L
+            var lastAudioPtsUs = -1L
             while (true) {
                 val size = aExt.readSampleData(buf, 0)
                 if (size < 0) break
-                info.offset = 0; info.size = size; info.presentationTimeUs = aExt.sampleTime
+                val rawPts = aExt.sampleTime
+                if (firstAudioPtsUs < 0L) firstAudioPtsUs = rawPts
+                val normPts = normalizeAndClampPtsUs(rawPts, firstAudioPtsUs, lastAudioPtsUs)
+                if (normPts > maxAudioPtsUs) break
+                lastAudioPtsUs = normPts
+                info.offset = 0; info.size = size; info.presentationTimeUs = normPts
                 info.flags = if ((aExt.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
                 muxer.writeSampleData(outAudioTrack, buf, info)
                 aExt.advance()

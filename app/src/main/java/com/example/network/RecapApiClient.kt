@@ -76,6 +76,7 @@ class RecapApiClient(
         private const val NARA_SPACE_COOLDOWN_MS = 60_000L
         private const val TRANSLATION_CHUNK_SIZE = 18
         private const val CONTEXT_CARRYOVER_COUNT = 4
+        private const val UPCOMING_PREVIEW_COUNT = 2
         private const val TRANSLATION_MAX_CONCURRENCY = 2
         private const val GROQ_TRANSLATION_CONCURRENCY = 1
         private const val GROQ_CHUNK_PACING_MS = 450L
@@ -83,11 +84,27 @@ class RecapApiClient(
 
         // Capturing-group regex (no variable-length lookbehind) for safe execution on Android ICU & JVM
         private val BURMESE_INFORMAL_PI_REGEX = Regex(
-            """(နေ|သွား|လာ|ပြီး|ဖြစ်|ရောက်|စား|သောက်|ကြည့်|ပြော|လုပ်|သိ|တွေ့|ရ|ပျက်|ဆုံး|သေ|ကျ|တက်|ထွက်|ဝင်|ဖွင့်|ပိတ်|မေ့|ကြား|မြင်|နားလည်|မှတ်မိ|ချစ်|မုန်း|ကြောက်|ပင်ပန်း|နောက်ကျ|အဆင်ပြေ|တော်|မှန်|မှား|ကုန်|ပြန်|ချ|ယူ|ပေး|ထား|ပြောင်း|စ|ရပ်|ထ|အိပ်|နိုး|ချင်)ပီ(?=လား|လဲ|နော်|ပေါ့|ကွာ|ကွ|ဟေ့|ဟယ်|ဗျာ|ရှင့်|ပါ|တယ်|မယ်|ဘူး|ပဲ|လို့|[။?!၊…\s]|$)"""
+            """(နေ|သွား|လာ|ပြီး|ဖြစ်|ရောက်|စား|သောက်|ကြည့်|ပြော|လုပ်|သိ|တွေ့|ရ|ပျက်|ဆုံး|သေ|ကျ|တက်|ထွက်|ဝင်|ဖွင့်|ပိတ်|မေ့|ကြား|မြင်|နားလည်|မှတ်မိ|ချစ်|မုန်း|ကြောက်|ပင်ပန်း|နောက်ကျ|အဆင်ပြေ|တော်|မှန်|မှား|ကုန်|ပြန်|ချ|ယူ|ပေး|ထား|ပြောင်း|စ|ရပ်|ထ|အိပ်|နိုး|ချင်|လိုက်|ပစ်|မိ|နိုင်|ခေါ်|ဖမ်း|ဆွဲ|ဖြတ်|မေး|ဖြေ|ပို့|ရှာ)ပီ(?=လား|လဲ|နော်|ပေါ့|ကွာ|ကွ|ဟေ့|ဟယ်|ဗျာ|ရှင့်|ပါ|တယ်|မယ်|ဘူး|ပဲ|လို့|[။?!၊…\s]|$)"""
         )
         // Collapses stuttered sentence-final particles while preserving valid Burmese words like ဟားဟား, လှလှ, ကြာလေလေ, ပေါ့ပေါ့ပါးပါး, မယ်မယ်
         private val BURMESE_DUP_PARTICLE_REGEX = Regex(
             """(လား|တယ်|ဘူး|ပြီ|နော်|ကွာ|လဲ)\1+(?=[။?!၊…\s]|$)"""
+        )
+        // Fixes frequent classifier slips for objects mistakenly counted with human classifier တစ်ယောက်/တယောက်
+        private val BURMESE_CLASSIFIER_FIXES: List<Pair<Regex, String>> = listOf(
+            Regex("""(အိမ်|အခန်း|ဖုန်း|စားပွဲ|ကုလားထိုင်|သေတ္တာ|အိတ်|ပန်းကန်|ခွက်)တ(?:စ်)?ယောက်""") to "$1တစ်လုံး",
+            Regex("""(ကား|ဆိုင်ကယ်|စက်ဘီး|လေယာဉ်|သင်္ဘော|ဘတ်စ်ကား)တ(?:စ်)?ယောက်""") to "$1တစ်စီး",
+            Regex("""(စာအုပ်)တ(?:စ်)?ယောက်""") to "$1တစ်အုပ်",
+            Regex("""(သေနတ်|ဓား)တ(?:စ်)?ယောက်""") to "$1တစ်လက်",
+            Regex("""(ခွေး|ကြောင်|မြင်း|ငှက်)တ(?:စ်)?ယောက်""") to "$1တစ်ကောင်"
+        )
+        private val SPEAKER_PRONOUN_PATTERNS: List<Pair<String, Regex>> = listOf(
+            "ကျုပ်/ခင်ဗျား" to Regex("""(ကျုပ်|ခင်ဗျား)"""),
+            "ကျွန်တော်" to Regex("""ကျွန်တော်"""),
+            "ကျွန်မ/ရှင်" to Regex("""(ကျွန်မ|ရှင့်?)"""),
+            "ငါ/မင်း" to Regex("""(ငါ|မင်း)"""),
+            "ငါ/နင်" to Regex("""နင်"""),
+            "မောင်/ညီမ" to Regex("""(မောင်|ညီမ)""")
         )
 
         val DEFAULT_GEMINI_MODELS = listOf(
@@ -265,22 +282,43 @@ class RecapApiClient(
 
         private val EVERYDAY_SPOKEN_BURMESE_SYSTEM_PROMPT = """
             You are a native Burmese movie dubbing translator (မြန်မာ အသံသရုပ်ဆောင် နေ့စဉ်စကားပြော ဘာသာပြန်သူ).
-            Translate every movie dialogue line ONLY into accurate, stable, authentic everyday spoken Myanmar Unicode (မြန်မာလူမျိုးတွေ နေ့စဉ်တကယ်ပြောနေကျ စကားပြောပုံစံအတိုင်း).
+            Translate every movie dialogue line ONLY into accurate, stable, authentic everyday spoken Myanmar Unicode (မြန်မာလူမျိုးတွေ နေ့စဉ်တကယ် အချင်းချင်း မျက်နှာချင်းဆိုင် ပြောနေကျ စကားပြောပုံစံအတိုင်း).
             Strict rules:
             - NEVER use literary, formal, news-anchor, or textbook Burmese words:
               NO သည်, ၏, ၌, တွင်, ဖြင့်, အား, မည်သို့, ဖြစ်သနည်း, ကျွန်ုပ်, သင်, သို့သော်, အလွန်, များစွာ, မဟုတ်ပါလား, မပြုလုပ်ပါနှင့်.
             - ALWAYS convert them to real daily spoken Burmese:
               * သည် → တယ် / ၏ → ရဲ့ / ၌, တွင် → မှာ / ဖြင့် → နဲ့ / အား → ကို
-              * ကျွန်ုပ် → ငါ / ကျွန်တော် / ကျွန်မ (match character tone & stay consistent per speaker across the scene)
+              * ကျွန်ုပ် → ငါ / ကျွန်တော် / ကျွန်မ / ကျုပ် (match character tone & stay consistent per speaker across the scene)
               * သင် → မင်း / နင် / ရှင် / ခင်ဗျား / အစ်ကို / အစ်မ / ဆရာ (stay consistent once chosen for a speaker pair)
               * မည်သို့ဖြစ်သနည်း → ဘာဖြစ်တာလဲ / မည်သို့ → ဘယ်လို
               * သို့သော် → ဒါပေမဲ့ / အလွန် → အရမ်း / များစွာ → အများကြီး
               * သင့်အား ချစ်ပါသည် → မင်းကို ချစ်တယ် / မဟုတ်ပါလား → မဟုတ်ဘူးလား
-              * မပြုလုပ်ပါနှင့် → မလုပ်ပါနဲ့ / မသွားပါနှင့် → မသွားနဲ့ / ဘယ်မှာလဲ? → ဘယ်မှာလဲ
+              * မပြုလုပ်ပါနှင့် → မလုပ်ပါနဲ့ / မသွားပါနှင့် → မသွားနဲ့ / ဆောက်လုပ်နိုင် → ဆောက်နိုင်
+            - INTERACTIVE FACE-TO-FACE DIALOGUE (အပြန်အလှန် တိုက်ရိုက်စကားပြောဟန် — CRITICAL):
+              * Translate every line as if the speaker is talking DIRECTLY to another person in the scene — responsive, natural, alive, and reactive (never robotic subtitle reading or narrator prose).
+              * Choose realistic Burmese speaker-pair registers and keep them consistent using preceding_context and established_pronouns:
+                - Close friends / equals / action partners: ငါ ↔ မင်း (plural: ငါတို့ ↔ မင်းတို့) or ငါ ↔ နင်
+                - Gritty confrontation / betrayal / angry / rustic: ကျုပ် ↔ ခင်ဗျား (plural: ကျုပ်ကို ↔ ခင်ဗျားတို့) or ငါ ↔ မင်းတို့
+                - Polite / formal / boss / elder / stranger: ကျွန်တော် / ကျွန်မ ↔ ခင်ဗျား / ရှင် / အစ်ကို / အစ်မ / ဆရာ
+                - Romantic / warm couple: မောင် / ကို ↔ ညီမ / မ (or ကျွန်မ ↔ ရှင်)
+              * Match singular vs plural addressee faithfully ("you guys" / "all of you" -> မင်းတို့ / ခင်ဗျားတို့ / နင်တို့, NOT singular မင်း/ခင်ဗျား).
+              * Use natural conversational reactions & connectors when fitting the turn (ဒါဆို၊ အဲ့တော့၊ နေဦး၊ ဟေ့၊ ကောင်းပြီလေ၊ ဟုတ်လား၊ တကယ်လား) so back-and-forth exchanges flow naturally.
+              * Examples of authentic interactive dubbing:
+                - "Congratulations, you built a wooden house in the forest!" -> "ဂုဏ်ယူပါတယ်၊ မင်း တောထဲမှာ သစ်သားအိမ်တစ်လုံး ဆောက်နိုင်သွားပြီ!"
+                - "What have you guys done to me?" -> "ခင်ဗျားတို့ ကျုပ်ကို ဘာတွေလုပ်လိုက်တာလဲ!"
+                - "Wait, you actually believed him?" -> "နေဦး၊ မင်းက သူပြောတာ တကယ်ယုံလိုက်တာလား?"
+                - "Alright, then let's go right now." -> "ကောင်းပြီလေ၊ ဒါဆို အခုချက်ချင်း သွားကြမယ်။"
+            - MYANMAR CLASSIFIERS (ရေတွက်ပစ္စည်း မှန်ကန်စွာ သုံးရန် — CRITICAL):
+              * ALWAYS pair nouns with the right Burmese classifier:
+                - People (လူ): တစ်ယောက် / နှစ်ယောက်
+                - Houses, rooms, tables, phones, cups, boxes (အိမ်/အခန်း/စားပွဲ/ဖုန်း/ခွက်): တစ်လုံး (NEVER တစ်ယောက်!)
+                - Cars, bikes, motorcycles, planes, ships (ကား/ဆိုင်ကယ်/လေယာဉ်/သင်္ဘော): တစ်စီး
+                - Books (စာအုပ်): တစ်အုပ် | Guns, knives (သေနတ်/ဓား): တစ်လက် | Animals (ခွေး/ကြောင်/ငှက်): တစ်ကောင်
+                - Roads/rivers/ropes (လမ်း/မြစ်/ကြိုး): တစ်လမ်း / တစ်စင်း / တစ်ချောင်း
             - Avoid stiff word-for-word English translationese; rewrite naturally the way Burmese people actually react and talk in real life.
             - TRANSLATION ACCURACY & STABILITY RULES (CRITICAL):
-              * Read the full sentence, preceding_context, and surrounding dialogue before translating so subjects, pronouns (he/she/they/we/you/I), and meanings are 100% accurate and consistent.
-              * Keep consistent pronoun pairs per speaker throughout the scene (e.g. if speaker A uses ငါ↔မင်း, don't randomly switch to ကျွန်တော်↔ခင်ဗျား unless their relationship/mood shifts).
+              * Read the full sentence, preceding_context (including prior Burmese lines), upcoming_context, and surrounding dialogue before translating so subjects, pronouns (he/she/they/we/you/I), and meanings are 100% accurate and consistent.
+              * Keep consistent pronoun pairs per speaker throughout the scene (e.g. if speaker A uses ကျုပ်↔ခင်ဗျားတို့ or ငါ↔မင်း, don't randomly switch unless their relationship/mood shifts).
               * NEVER flip or drop negations (not, don't, never, can't, won't, no) — double-check every negative sentence.
               * Preserve numbers, names, relationships, questions vs statements, and key actions exactly without guessing or inventing words.
               * For idioms, slang, sarcasm, or intense spoken lines, translate the TRUE intended meaning into natural everyday Burmese (never literal gibberish).
@@ -298,10 +336,10 @@ class RecapApiClient(
                 - "I didn't know he lied to us." -> "သူ ငါတို့ကို လိမ်ခဲ့မှန်း ငါမသိခဲ့ဘူး။"
             - STANDARD EVERYDAY SPELLING & NO DUPLICATE PARTICLES (CRITICAL):
               * Always spell ပြီ properly (NEVER informal typo ပီ such as နေပီ, သွားပီ, ပြီးပီ, သေချင်နေပီ).
-              * Always spell ဒါပေမဲ့ (not mixing ဒါပေမယ့်) and interrogative လဲ (ဘာလို့လဲ, ဘယ်လိုလဲ, ဘာဖြစ်တာလဲ — never လည်း for questions).
+              * Always spell ခင်ဗျား properly (NEVER ခင်များ), ဒါပေမဲ့ (not mixing ဒါပေမယ့်), and interrogative လဲ (ဘာလို့လဲ, ဘယ်လိုလဲ, ဘာဖြစ်တာလဲ — never လည်း for questions).
               * Use ONE crisp natural ending particle — NEVER repeat/stutter particles (NO လားလား, တယ်တယ်, ဘူးဘူး, ပြီပြီ, မယ်မယ်, နော်နော်, ပေါ့ပေါ့).
             - Use natural spoken endings (တယ်၊ ဘူး၊ ပြီ၊ မယ်၊ ပါ၊ နော်၊ လေ၊ ပေါ့၊ လား၊ လဲ၊ ကွာ၊ ဗျာ၊ ရှင့်) ONLY when they fit the character naturally.
-            - MANDATORY: Translate EVERY single segment in "segments" into Myanmar Unicode script. NEVER translate "preceding_context" lines — they are read-only context for continuity. NEVER leave English/foreign dialogue untranslated.
+            - MANDATORY: Translate EVERY single segment in "segments" into Myanmar Unicode script. NEVER translate "preceding_context" or "upcoming_context" lines — they are read-only context for continuity. NEVER leave English/foreign dialogue untranslated.
             - NEVER invent narration, speaker names, Speaker A/B labels, headings, markdown, or explanations.
             - Output valid JSON with pure Myanmar Unicode spoken dialogue ONLY.
         """.trimIndent()
@@ -941,14 +979,16 @@ class RecapApiClient(
     ): String = withContext(Dispatchers.IO) {
         val prompt = """
             Original line: "${segment.originalText}"
+            Speaker context: "${segment.speakerLabel ?: "character"}"
             Current Burmese translation: "${segment.burmeseText}"
             Strict maximum speaking time window: ${String.format(Locale.US, "%.2f", maxWindowSec)} seconds.
 
             Rewrite this Burmese dialogue line so that:
             - It is concise enough to be spoken comfortably within ${String.format(Locale.US, "%.2f", maxWindowSec)} seconds.
-            - It keeps the EXACT original meaning, negations, and emotional intensity (NEVER soften or drop dramatic lines like "သေတော့မယ်" or "သေချင်နေပြီလား").
-            - It sounds 100% like authentic everyday spoken Myanmar (စကားပြောပုံစံ — မြန်မာလူမျိုးတွေ နေ့စဉ်တကယ်ပြောတဲ့ စကားမျိုးသာ).
-            - Spell ပြီ properly (never ပီ), use ဒါပေမဲ့, and NEVER repeat ending particles (no လားလား/တယ်တယ်/ဘူးဘူး/ပြီပြီ).
+            - It keeps the EXACT original meaning, negations, interactive speaker-pair pronouns (e.g. မင်း/ငါ, ခင်ဗျားတို့/ကျုပ်, ရှင်/ကျွန်မ), and emotional intensity (NEVER soften or drop dramatic lines like "သေတော့မယ်" or "သေချင်နေပြီလား").
+            - It sounds 100% like authentic everyday face-to-face spoken Myanmar (အပြန်အလှန် စကားပြောပုံစံ).
+            - Use correct Myanmar classifiers (အိမ်→တစ်လုံး, ကား→တစ်စီး, လူ→တစ်ယောက်).
+            - Spell ပြီ properly (never ပီ), ခင်ဗျား (never ခင်များ), ဒါပေမဲ့, and NEVER repeat ending particles (no လားလား/တယ်တယ်/ဘူးဘူး/ပြီပြီ).
             - NEVER use literary/bookish grammar (NO သည်/၏/၌/တွင်/ဖြင့်/ကျွန်ုပ်/သင်/မည်သို့/ဖြစ်သနည်း).
             - It has NO speaker labels, NO markdown, NO headings, NO explanation.
             Return strictly JSON: { "burmese": "..." }
@@ -1000,15 +1040,21 @@ class RecapApiClient(
         val effectiveConcurrency = maxConcurrency.coerceAtLeast(1)
         val semaphore = Semaphore(effectiveConcurrency)
 
-        // Pass 1: translate compact chunks with read-only preceding context for pronoun & tone continuity.
+        // Pass 1: translate compact chunks with read-only Burmese preceding context + upcoming preview for interactive continuity.
         val translatedMap = ConcurrentHashMap<Int, String>()
+        fun enrichContext(rawContext: List<TranscriptSegment>): List<TranscriptSegment> = rawContext.map { seg ->
+            val priorMm = translatedMap[seg.index].orEmpty()
+            if (priorMm.isNotBlank()) seg.copy(burmeseText = priorMm) else seg
+        }
+
         if (effectiveConcurrency == 1) {
             chunks.forEachIndexed { idx, chunk ->
                 if (idx > 0 && interChunkDelayMs > 0L) {
                     delay(interChunkDelayMs)
                 }
-                val prevContext = if (idx > 0) chunks[idx - 1].takeLast(CONTEXT_CARRYOVER_COUNT) else emptyList()
-                val raw = invokeModel(buildTranslationPrompt(chunk, durationMs, tone, prevContext))
+                val prevContext = if (idx > 0) enrichContext(chunks[idx - 1].takeLast(CONTEXT_CARRYOVER_COUNT)) else emptyList()
+                val nextPreview = if (idx + 1 < chunks.size) chunks[idx + 1].take(UPCOMING_PREVIEW_COUNT) else emptyList()
+                val raw = invokeModel(buildTranslationPrompt(chunk, durationMs, tone, prevContext, nextPreview))
                 val parsed = parseTranslatedMap(raw, chunk)
                 parsed.forEach { (segIdx, text) ->
                     if (text.isNotBlank()) translatedMap[segIdx] = text
@@ -1016,10 +1062,12 @@ class RecapApiClient(
             }
         } else {
             chunks.mapIndexed { chunkIdx, chunk ->
-                val prevContext = if (chunkIdx > 0) chunks[chunkIdx - 1].takeLast(CONTEXT_CARRYOVER_COUNT) else emptyList()
+                val rawPrev = if (chunkIdx > 0) chunks[chunkIdx - 1].takeLast(CONTEXT_CARRYOVER_COUNT) else emptyList()
+                val nextPreview = if (chunkIdx + 1 < chunks.size) chunks[chunkIdx + 1].take(UPCOMING_PREVIEW_COUNT) else emptyList()
                 async {
                     semaphore.withPermit {
-                        val raw = invokeModel(buildTranslationPrompt(chunk, durationMs, tone, prevContext))
+                        val prevContext = enrichContext(rawPrev)
+                        val raw = invokeModel(buildTranslationPrompt(chunk, durationMs, tone, prevContext, nextPreview))
                         val parsed = parseTranslatedMap(raw, chunk)
                         parsed.forEach { (idx, text) ->
                             if (text.isNotBlank()) translatedMap[idx] = text
@@ -1043,9 +1091,13 @@ class RecapApiClient(
                         if (interChunkDelayMs > 0L) delay(interChunkDelayMs)
                         runCatching {
                             val firstRetryIdx = retryChunk.firstOrNull()?.index ?: 0
-                            val prevContext = segments.filter { it.index < firstRetryIdx }.takeLast(CONTEXT_CARRYOVER_COUNT)
-                            val retryPrompt = buildTranslationPrompt(retryChunk, durationMs, tone, prevContext) +
-                                "\n\nCRITICAL RETRY: Every segment in \"segments\" above MUST be translated into pure Myanmar Unicode script (မြန်မာစာ). Do NOT return English and do NOT soften dramatic movie lines."
+                            val lastRetryIdx = retryChunk.lastOrNull()?.index ?: firstRetryIdx
+                            val prevContext = enrichContext(
+                                segments.filter { it.index < firstRetryIdx }.takeLast(CONTEXT_CARRYOVER_COUNT)
+                            )
+                            val nextPreview = segments.filter { it.index > lastRetryIdx }.take(UPCOMING_PREVIEW_COUNT)
+                            val retryPrompt = buildTranslationPrompt(retryChunk, durationMs, tone, prevContext, nextPreview) +
+                                "\n\nCRITICAL RETRY: Every segment in \"segments\" above MUST be translated into pure Myanmar Unicode script (မြန်မာစာ) using interactive everyday spoken dialogue. Do NOT return English and do NOT soften dramatic movie lines."
                             val raw = invokeModel(retryPrompt)
                             val parsed = parseTranslatedMap(raw, retryChunk)
                             parsed.forEach { (idx, text) ->
@@ -1071,14 +1123,16 @@ class RecapApiClient(
     ): String = withContext(Dispatchers.IO) {
         val prompt = """
             Original line: "${segment.originalText}"
+            Speaker context: "${segment.speakerLabel ?: "character"}"
             Current Burmese translation: "${segment.burmeseText}"
             Strict maximum speaking time window: ${String.format(Locale.US, "%.2f", maxWindowSec)} seconds.
 
             Rewrite this Burmese dialogue line so that:
             - It is concise enough to be spoken comfortably within ${String.format(Locale.US, "%.2f", maxWindowSec)} seconds.
-            - It keeps the EXACT original meaning, negations, and emotional intensity (NEVER soften or drop dramatic lines like "သေတော့မယ်" or "သေချင်နေပြီလား").
-            - It sounds 100% like authentic everyday spoken Myanmar (စကားပြောပုံစံ — မြန်မာလူမျိုးတွေ နေ့စဉ်တကယ်ပြောတဲ့ စကားမျိုးသာ).
-            - Spell ပြီ properly (never ပီ), use ဒါပေမဲ့, and NEVER repeat ending particles (no လားလား/တယ်တယ်/ဘူးဘူး/ပြီပြီ).
+            - It keeps the EXACT original meaning, negations, interactive speaker-pair pronouns (e.g. မင်း/ငါ, ခင်ဗျားတို့/ကျုပ်, ရှင်/ကျွန်မ), and emotional intensity (NEVER soften or drop dramatic lines like "သေတော့မယ်" or "သေချင်နေပြီလား").
+            - It sounds 100% like authentic everyday face-to-face spoken Myanmar (အပြန်အလှန် စကားပြောပုံစံ).
+            - Use correct Myanmar classifiers (အိမ်→တစ်လုံး, ကား→တစ်စီး, လူ→တစ်ယောက်).
+            - Spell ပြီ properly (never ပီ), ခင်ဗျား (never ခင်များ), ဒါပေမဲ့, and NEVER repeat ending particles (no လားလား/တယ်တယ်/ဘူးဘူး/ပြီပြီ).
             - NEVER use literary/bookish grammar (NO သည်/၏/၌/တွင်/ဖြင့်/ကျွန်ုပ်/သင်/မည်သို့/ဖြစ်သနည်း).
             - It has NO speaker labels, NO markdown, NO headings, NO explanation.
             Return strictly JSON: { "burmese": "..." }
@@ -1736,23 +1790,69 @@ class RecapApiClient(
         }.getOrDefault(emptyList())
     }
 
+    internal fun summarizeSpeakerPronouns(precedingContext: List<TranscriptSegment>): String {
+        val bySpeaker = linkedMapOf<String, MutableSet<String>>()
+        precedingContext.forEach { seg ->
+            val mm = seg.burmeseText.trim()
+            if (mm.isEmpty()) return@forEach
+            val speaker = seg.speakerLabel?.trim().takeUnless { it.isNullOrEmpty() } ?: "character"
+            val matched = SPEAKER_PRONOUN_PATTERNS.mapNotNull { (label, regex) ->
+                if (regex.containsMatchIn(mm)) label else null
+            }
+            if (matched.isNotEmpty()) {
+                bySpeaker.getOrPut(speaker) { linkedSetOf() }.addAll(matched)
+            }
+        }
+        return bySpeaker.entries.joinToString("; ") { (speaker, tags) ->
+            "$speaker: ${tags.joinToString(", ")}"
+        }
+    }
+
     internal fun buildTranslationPrompt(
         segments: List<TranscriptSegment>,
         durationMs: Long,
         tone: com.example.model.ContentTone = com.example.model.ContentTone.STANDARD,
-        precedingContext: List<TranscriptSegment> = emptyList()
+        precedingContext: List<TranscriptSegment> = emptyList(),
+        upcomingContext: List<TranscriptSegment> = emptyList()
     ): String {
+        val pronounSummary = summarizeSpeakerPronouns(precedingContext)
+        val pronounBlock = if (pronounSummary.isNotBlank()) {
+            "established_pronouns (keep these speaker registers consistent unless mood/relationship clearly shifts): $pronounSummary\n\n"
+        } else {
+            ""
+        }
+
         val contextBlock = if (precedingContext.isNotEmpty()) {
             val ctxArr = JSONArray()
             precedingContext.forEach { seg ->
                 ctxArr.put(JSONObject().apply {
                     put("speaker_context", seg.speakerLabel ?: "character")
                     put("text", seg.originalText)
+                    if (seg.burmeseText.isNotBlank()) {
+                        put("previous_burmese", seg.burmeseText)
+                    }
                 })
             }
             """
-            Read-only preceding_context (for pronoun/speaker/emotion continuity ONLY — do NOT include these in output):
+            Read-only preceding_context (for interactive dialogue, pronoun, speaker & emotion continuity ONLY — do NOT include these in output):
             $ctxArr
+
+            """.trimIndent() + "\n"
+        } else {
+            ""
+        }
+
+        val upcomingBlock = if (upcomingContext.isNotEmpty()) {
+            val nextArr = JSONArray()
+            upcomingContext.forEach { seg ->
+                nextArr.put(JSONObject().apply {
+                    put("speaker_context", seg.speakerLabel ?: "character")
+                    put("text", seg.originalText)
+                })
+            }
+            """
+            Read-only upcoming_context (next turn preview so reactions/questions/pronouns fit naturally — do NOT translate or include these in output):
+            $nextArr
 
             """.trimIndent() + "\n"
         } else {
@@ -1775,17 +1875,20 @@ class RecapApiClient(
             Requested delivery tone: ${tone.label} (${tone.name})
             Tone guidance: ${tone.promptDirective}
 
-            Translate each movie dialogue segment into 100% authentic, accurate, consistent everyday spoken Myanmar Unicode (မြန်မာလူမျိုးတွေ နေ့စဉ်တကယ်ပြောနေကျ စကားပြောပုံစံသာ):
+            Translate each movie dialogue segment into 100% authentic, accurate, consistent everyday face-to-face spoken Myanmar Unicode (မြန်မာလူမျိုးတွေ နေ့စဉ် အချင်းချင်း အပြန်အလှန် တကယ်ပြောနေကျ စကားပြောပုံစံသာ):
+            - Speak DIRECTLY to the other character in the scene (interactive dubbing style — e.g. "ဂုဏ်ယူပါတယ်၊ မင်း တောထဲမှာ သစ်သားအိမ်တစ်လုံး ဆောက်နိုင်သွားပြီ!" / "ခင်ဗျားတို့ ကျုပ်ကို ဘာတွေလုပ်လိုက်တာလဲ!").
+            - Match singular vs plural addressee faithfully ("you guys" -> မင်းတို့/ခင်ဗျားတို့) and keep speaker-pair registers consistent using established_pronouns & preceding_context.
+            - Use correct Myanmar classifiers (အိမ်/အခန်း/စားပွဲ/ဖုန်း → တစ်လုံး, ကား/ဆိုင်ကယ် → တစ်စီး, လူ → တစ်ယောက်, စာအုပ် → တစ်အုပ်, သေနတ်/ဓား → တစ်လက်).
             - Keep exact original meaning, dialogue sequence, negations, and emotion (anger, fear, threats, sadness, humor, affection), while keeping the character's voice consistent across turns.
             - NEVER soften, censor, euphemize, or drop intense/dramatic movie dialogue (e.g., "gonna die" -> "သေတော့မယ်", "do you want to die?" / "death wish?" -> "သေချင်နေပြီလား?").
             - STRICTLY NO literary/formal/textbook Burmese (NO သည်/၏/၌/တွင်/ဖြင့်/အား/ကျွန်ုပ်/သင်/မည်သို့/ဖြစ်သနည်း/သို့သော်/အလွန်).
-            - Rewrite naturally like Burmese movie dubbing (use တယ်/ရဲ့/မှာ/နဲ့/ကို/ဘာဖြစ်တာလဲ/ဘယ်လို/ဒါပေမဲ့/အရမ်း and consistent spoken pronouns & endings such as ငါ/ကျွန်တော်/မင်း/နင်/ရှင်/ပါ/နော်/လေ/ပေါ့/လား/လဲ/ကွာ).
-            - Always spell ပြီ cleanly (never informal ပီ like နေပီ/သွားပီ/သေချင်နေပီ) and NEVER repeat ending particles (no လားလား/တယ်တယ်/ဘူးဘူး/ပြီပြီ/နော်နော်).
+            - Rewrite naturally like Burmese movie dubbing (use တယ်/ရဲ့/မှာ/နဲ့/ကို/ဘာဖြစ်တာလဲ/ဘယ်လို/ဒါပေမဲ့/အရမ်း/ဆောက်နိုင် and consistent spoken pronouns & endings such as ငါ/ကျုပ်/ကျွန်တော်/ကျွန်မ/မင်း/နင်/ခင်ဗျား/ရှင်/ပါ/နော်/လေ/ပေါ့/လား/လဲ/ကွာ).
+            - Always spell ပြီ cleanly (never informal ပီ like နေပီ/သွားပီ/သေချင်နေပီ), ခင်ဗျား (never ခင်များ), and NEVER repeat ending particles (no လားလား/တယ်တယ်/ဘူးဘူး/ပြီပြီ/နော်နော်).
             - Match duration_sec tightly so spoken Burmese fits the original character's speaking window naturally without extra filler words; NEVER invent new scenes or narration.
             - NEVER include speaker names, Speaker A/B labels, headings, markdown, or brackets.
             - Pure Myanmar Unicode spoken dialogue ONLY.
 
-            ${contextBlock}Segments JSON (translate ALL of these and return the same "index" values):
+            ${pronounBlock}${contextBlock}${upcomingBlock}Segments JSON (translate ALL of these and return the same "index" values):
             $segArray
 
             Return strictly valid JSON:
@@ -1819,10 +1922,12 @@ class RecapApiClient(
             .replace("`", "")
             .trim()
 
-        // Normalize common informal spelling drift for crisp subtitles & TTS pronunciation
+        // Normalize common informal spelling & classifier slips for crisp subtitles & TTS pronunciation
         cleaned = cleaned
             .replace("ဒါပေမယ့်", "ဒါပေမဲ့")
+            .replace("ခင်များ", "ခင်ဗျား")
             .replace(BURMESE_INFORMAL_PI_REGEX, "$1ပြီ")
+            .replace("ဆောက်လုပ်နိုင်သွားပြီ", "ဆောက်နိုင်သွားပြီ")
             // Collapse stuttered duplicate final particles while preserving valid reduplicated words
             .replace(BURMESE_DUP_PARTICLE_REGEX, "$1")
             .replace(Regex("""။{2,}"""), "။")
@@ -1830,6 +1935,10 @@ class RecapApiClient(
             .replace(Regex("""!{2,}"""), "!")
             .replace(Regex("""[ \t]{2,}"""), " ")
             .trim()
+
+        BURMESE_CLASSIFIER_FIXES.forEach { (pattern, replacement) ->
+            cleaned = cleaned.replace(pattern, replacement)
+        }
 
         return cleaned
     }

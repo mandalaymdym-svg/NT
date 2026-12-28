@@ -243,35 +243,36 @@ object DialogueTimelineCompactor {
         if (!plan.isCompacted || plan.ranges.isEmpty() || sampleRate <= 0) return fullPcm
 
         val unscaledDurationMs = plan.ranges.sumOf { it.durationMs }.coerceAtLeast(500L)
-        val totalSamples = ((unscaledDurationMs * sampleRate.toLong()) / 1000L)
+        val totalSamples = ((unscaledDurationMs * sampleRate.toLong() + 500L) / 1000L)
             .toInt()
             .coerceAtLeast(sampleRate / 2)
         val concatenated = ShortArray(totalSamples)
         val fadeSamples = min(sampleRate / 125, 352) // ~8ms at 44.1kHz
 
-        var writeCursor = 0
         for (range in plan.ranges) {
-            val srcStart = ((range.sourceStartMs * sampleRate.toLong()) / 1000L)
+            val srcStart = ((range.sourceStartMs * sampleRate.toLong() + 500L) / 1000L)
                 .toInt()
                 .coerceIn(0, fullPcm.size)
-            val srcEnd = ((range.sourceEndMs * sampleRate.toLong()) / 1000L)
+            val srcEnd = ((range.sourceEndMs * sampleRate.toLong() + 500L) / 1000L)
                 .toInt()
                 .coerceIn(srcStart, fullPcm.size)
-            val sliceLen = min(srcEnd - srcStart, totalSamples - writeCursor)
+            val dstStart = ((range.outputStartMs * sampleRate.toLong() + 500L) / 1000L)
+                .toInt()
+                .coerceIn(0, totalSamples)
+            val sliceLen = min(srcEnd - srcStart, totalSamples - dstStart)
             if (sliceLen <= 0) continue
 
-            System.arraycopy(fullPcm, srcStart, concatenated, writeCursor, sliceLen)
+            System.arraycopy(fullPcm, srcStart, concatenated, dstStart, sliceLen)
 
             val rampLen = min(fadeSamples, sliceLen / 4)
             if (rampLen > 0) {
                 for (i in 0 until rampLen) {
                     val gain = i.toFloat() / rampLen.toFloat()
-                    concatenated[writeCursor + i] = (concatenated[writeCursor + i] * gain).toInt().toShort()
-                    val tailIdx = writeCursor + sliceLen - 1 - i
+                    concatenated[dstStart + i] = (concatenated[dstStart + i] * gain).toInt().toShort()
+                    val tailIdx = dstStart + sliceLen - 1 - i
                     concatenated[tailIdx] = (concatenated[tailIdx] * gain).toInt().toShort()
                 }
             }
-            writeCursor += sliceLen
         }
 
         return if (plan.playbackSpeedFactor > 1.01f) {
