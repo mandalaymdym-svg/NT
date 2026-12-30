@@ -639,6 +639,27 @@ data class ScriptPipelineStepUi(
 fun defaultScriptPipelineSteps(): List<ScriptPipelineStepUi> =
     ScriptPipelineStepType.entries.map { ScriptPipelineStepUi(type = it) }
 
+enum class ThumbnailTitleStyle(val label: String) {
+    GOLD_POSTER("ရွှေရောင် 3D"),
+    FIRE_DRAMA("မီးတောက်"),
+    CYAN_NEON("နီယွန်"),
+    CLASSIC_WHITE("အဖြူ")
+}
+
+enum class ThumbnailTitlePosition(val label: String) {
+    TOP("အပေါ်"),
+    CENTER("အလယ်"),
+    BOTTOM("အောက်")
+}
+
+data class ThumbnailDesignConfig(
+    val titleStyle: ThumbnailTitleStyle = ThumbnailTitleStyle.GOLD_POSTER,
+    val titlePosition: ThumbnailTitlePosition = ThumbnailTitlePosition.TOP,
+    val posterColorBoost: Boolean = true,
+    val stackedTitle: Boolean = true,
+    val autoGenerate3DPosterOnRender: Boolean = true
+)
+
 data class PromoClipState(
     val sourceMode: PromoSourceMode = PromoSourceMode.RECORDING_VIDEO,
     val recordingVideoMeta: VideoMeta? = null,
@@ -668,8 +689,10 @@ data class PromoClipState(
     val thumbnailCandidatePaths: List<String> = emptyList(),
     val thumbnailRawFramePath: String = "",
     val isGeneratingThumbnail: Boolean = false,
+    val isGeneratingAiPoster: Boolean = false,
     val isSavingThumbnail: Boolean = false,
     val savedThumbnailUri: String? = null,
+    val thumbnailDesignConfig: ThumbnailDesignConfig = ThumbnailDesignConfig(),
     val scriptPipelineSteps: List<ScriptPipelineStepUi> = defaultScriptPipelineSteps(),
     val scriptPipelineError: String? = null,
     val shouldNavigateToScriptResult: Boolean = false,

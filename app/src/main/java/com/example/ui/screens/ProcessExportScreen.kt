@@ -92,10 +92,14 @@ import com.example.ui.components.CinemaIconWell
 import com.example.ui.components.CinemaPrimaryButton
 import com.example.ui.components.CinemaSecondaryButton
 import com.example.ui.components.CinemaSectionCard
+import com.example.ui.components.AutoPosterGeneratingBadge
 import com.example.ui.components.CinemaStatusBadge
 import com.example.ui.components.CinemaSuccessButton
+import com.example.ui.components.PosterCaptionOverlay
+import com.example.ui.components.ThumbnailPosterStyleControls
 import com.example.ui.components.cinemaSliderColors
 import com.example.ui.components.cinemaTextFieldColors
+import com.example.ui.components.rememberPosterColorFilter
 import com.example.ui.components.resolveComposeSubtitleFont
 import com.example.ui.theme.DarkBlueCard
 import com.example.ui.theme.DarkBlueHighest
@@ -128,7 +132,9 @@ fun ProcessExportScreen(
     onSelectThumbnailCandidate: (String) -> Unit = {},
     onRegenerateThumbnail: () -> Unit = {},
     onDownloadThumbnail: () -> Unit = {},
-    onPrepareThumbnailForShare: (String, String, (File?) -> Unit) -> Unit = { _, _, cb -> cb(null) }
+    onThumbnailDesignConfigChange: (com.example.model.ThumbnailDesignConfig) -> Unit = {},
+    onGenerateAiPoster: () -> Unit = {},
+    onPrepareThumbnailForShare: (String, String, com.example.model.ThumbnailDesignConfig, (File?) -> Unit) -> Unit = { _, _, _, cb -> cb(null) }
 ) {
     val context = LocalContext.current
     val strings = AppStrings.of(appLanguage)
@@ -514,22 +520,30 @@ fun ProcessExportScreen(
                 }
             }
 
-            // 2. AI TikTok Thumbnail (9:16) with 3-4 Candidate Picker + Editable Top-Center Caption + Download
+            // 2. AI TikTok Thumbnail (9:16) with Poster Styles + 3D Character Poster Generator + Candidate Picker
             TikTokThumbnailCard(
                 strings = strings,
                 rawBgPath = uiState.thumbnailRawFramePath,
                 candidatePaths = uiState.thumbnailCandidatePaths,
                 caption = uiState.thumbnailCaption,
                 subtitleFontFamily = uiState.overlayConfig.subtitleConfig.fontFamily,
+                designConfig = uiState.thumbnailDesignConfig,
                 isGenerating = uiState.isGeneratingThumbnail,
+                isGeneratingAiPoster = uiState.isGeneratingAiPoster,
                 isSaving = uiState.isSavingThumbnail,
                 isSaved = uiState.savedThumbnailUri != null,
                 onSelectCandidate = onSelectThumbnailCandidate,
                 onCaptionChange = onThumbnailCaptionChange,
+                onDesignConfigChange = onThumbnailDesignConfigChange,
+                onGenerateAiPoster = onGenerateAiPoster,
                 onRegenerate = onRegenerateThumbnail,
                 onDownload = onDownloadThumbnail,
                 onShareThumbnail = {
-                    onPrepareThumbnailForShare(uiState.thumbnailRawFramePath, uiState.thumbnailCaption) { outFile ->
+                    onPrepareThumbnailForShare(
+                        uiState.thumbnailRawFramePath,
+                        uiState.thumbnailCaption,
+                        uiState.thumbnailDesignConfig
+                    ) { outFile ->
                         val target = outFile ?: uiState.thumbnailRawFramePath.takeIf { it.isNotBlank() }?.let { File(it) }
                         if (target != null && target.exists()) {
                             com.example.util.ShareHelper.shareMediaFile(
@@ -587,17 +601,30 @@ private fun TikTokThumbnailCard(
     candidatePaths: List<String>,
     caption: String,
     subtitleFontFamily: com.example.model.SubtitleFontFamily,
+    designConfig: com.example.model.ThumbnailDesignConfig,
     isGenerating: Boolean,
+    isGeneratingAiPoster: Boolean,
     isSaving: Boolean,
     isSaved: Boolean,
     onSelectCandidate: (String) -> Unit,
     onCaptionChange: (String) -> Unit,
+    onDesignConfigChange: (com.example.model.ThumbnailDesignConfig) -> Unit,
+    onGenerateAiPoster: () -> Unit,
     onRegenerate: () -> Unit,
     onDownload: () -> Unit,
     onShareThumbnail: () -> Unit = {}
 ) {
     val bgFile = remember(rawBgPath) { rawBgPath.takeIf { it.isNotBlank() }?.let { File(it) } }
     val hasBg = bgFile != null && bgFile.exists()
+    val hasRealVideoFrame = remember(candidatePaths, rawBgPath) {
+        (listOf(rawBgPath) + candidatePaths)
+            .filter { it.isNotBlank() }
+            .any { path ->
+                val f = File(path)
+                f.exists() && !f.name.startsWith("NT_3D_Poster_")
+            }
+    }
+    val previewColorFilter = rememberPosterColorFilter(designConfig.posterColorBoost)
 
     CinemaSectionCard(
         borderColor = OutlineCyanGlow,
@@ -650,6 +677,7 @@ private fun TikTokThumbnailCard(
                         model = bgFile,
                         contentDescription = "AI TikTok Thumbnail",
                         contentScale = ContentScale.Crop,
+                        colorFilter = previewColorFilter,
                         modifier = Modifier.fillMaxSize()
                     )
                 } else if (isGenerating) {
@@ -680,55 +708,20 @@ private fun TikTokThumbnailCard(
                     }
                 }
 
-                // Live Top-Center Caption Overlay (matches exact exported 1080x1920 JPEG!)
-                if (caption.isNotBlank()) {
-                    val fontFamily = resolveComposeSubtitleFont(subtitleFontFamily)
-                    val displayText = remember(caption, subtitleFontFamily) {
-                        MyanmarSubtitleConverter.toDisplayText(caption.trim(), subtitleFontFamily)
-                    }
-                    val fontSizeSp = when {
-                        caption.length <= 18 -> 16.sp
-                        caption.length <= 32 -> 14.sp
-                        else -> 12.sp
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 20.dp, start = 12.dp, end = 12.dp),
-                        contentAlignment = Alignment.TopCenter
-                    ) {
-                        Text(
-                            text = displayText,
-                            textAlign = TextAlign.Center,
-                            maxLines = 4,
-                            overflow = TextOverflow.Ellipsis,
-                            style = TextStyle(
-                                fontFamily = fontFamily,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = fontSizeSp,
-                                lineHeight = (fontSizeSp.value * 1.28f).sp,
-                                color = Color.Black,
-                                drawStyle = Stroke(width = 5f, join = StrokeJoin.Round)
-                            )
-                        )
-                        Text(
-                            text = displayText,
-                            textAlign = TextAlign.Center,
-                            maxLines = 4,
-                            overflow = TextOverflow.Ellipsis,
-                            style = TextStyle(
-                                fontFamily = fontFamily,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = fontSizeSp,
-                                lineHeight = (fontSizeSp.value * 1.28f).sp,
-                                color = Color.White
-                            )
-                        )
-                    }
-                }
+                // Live Poster-Style Myanmar Caption Overlay (matches exact exported 1080x1920 JPEG!)
+                PosterCaptionOverlay(
+                    caption = caption,
+                    fontFamily = subtitleFontFamily,
+                    designConfig = designConfig
+                )
+
+                AutoPosterGeneratingBadge(
+                    visible = isGeneratingAiPoster,
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
             }
 
-            // 3–4 Candidate Thumbnail Picker Strip
+            // Up to 5 Candidate Thumbnail Picker Strip (includes newly generated 3D Poster)
             if (candidatePaths.size > 1) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -742,11 +735,12 @@ private fun TikTokThumbnailCard(
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
                     ) {
-                        candidatePaths.take(4).forEachIndexed { idx, path ->
+                        candidatePaths.take(5).forEachIndexed { idx, path ->
                             val isSelected = path == rawBgPath
                             val candFile = remember(path) { File(path) }
+                            val isAiPoster = candFile.name.startsWith("NT_3D_Poster_")
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
@@ -763,10 +757,26 @@ private fun TikTokThumbnailCard(
                             ) {
                                 AsyncImage(
                                     model = candFile,
-                                    contentDescription = "Thumbnail option ${idx + 1}",
+                                    contentDescription = if (isAiPoster) "3D Poster option" else "Thumbnail option ${idx + 1}",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
                                 )
+                                if (isAiPoster) {
+                                    Surface(
+                                        color = Color(0xCC3B1D00),
+                                        shape = RoundedCornerShape(4.dp),
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .padding(3.dp)
+                                    ) {
+                                        Text(
+                                            text = "3D",
+                                            color = Color(0xFFFFD24C),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, fontWeight = FontWeight.ExtraBold),
+                                            modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
                                 if (isSelected) {
                                     Box(
                                         modifier = Modifier
@@ -790,6 +800,16 @@ private fun TikTokThumbnailCard(
                 }
             }
 
+            // Poster Title Style, Position, Boost/Stacked Toggles, and Character-Faithful 3D Poster Button
+            ThumbnailPosterStyleControls(
+                designConfig = designConfig,
+                hasReferenceFrame = hasRealVideoFrame,
+                isGeneratingAiPoster = isGeneratingAiPoster,
+                onConfigChange = onDesignConfigChange,
+                onGenerateAiPoster = onGenerateAiPoster,
+                testTagPrefix = "recap_poster"
+            )
+
             // Editable Top-Center Caption Field
             OutlinedTextField(
                 value = caption,
@@ -808,7 +828,7 @@ private fun TikTokThumbnailCard(
                 text = if (isSaved) strings.thumbnailSaved else strings.downloadThumbnail,
                 icon = if (isSaved) Icons.Rounded.CheckCircle else Icons.Rounded.Download,
                 onClick = onDownload,
-                enabled = hasBg && !isGenerating,
+                enabled = hasBg && !isGenerating && !isGeneratingAiPoster,
                 loading = isSaving,
                 height = 50.dp,
                 modifier = Modifier.fillMaxWidth(),

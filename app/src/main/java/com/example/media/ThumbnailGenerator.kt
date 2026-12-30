@@ -357,75 +357,290 @@ object ThumbnailGenerator {
     }
 
     /**
-     * Renders the user's editable Caption directly at the TOP-CENTER of the 1080x1920 TikTok cover JPEG.
+     * Composes raw AI-generated poster bytes into a crisp full-bleed 1080x1920 JPEG.
+     */
+    fun composeAiPosterBackgroundToFile(imageBytes: ByteArray, outFile: File): File {
+        val decoded = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
+            ?: throw IllegalStateException("AI Poster ပုံဒေတာကို ဖတ်ရှု၍ မရပါ။")
+        val out = Bitmap.createBitmap(TIKTOK_WIDTH, TIKTOK_HEIGHT, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val cropRect = computeCenterCropRect(
+            decoded.width,
+            decoded.height,
+            TIKTOK_WIDTH.toFloat() / TIKTOK_HEIGHT.toFloat()
+        )
+        canvas.drawBitmap(decoded, cropRect, Rect(0, 0, TIKTOK_WIDTH, TIKTOK_HEIGHT), paint)
+        decoded.recycle()
+
+        outFile.parentFile?.mkdirs()
+        FileOutputStream(outFile).use { fos ->
+            out.compress(Bitmap.CompressFormat.JPEG, 94, fos)
+        }
+        out.recycle()
+        return outFile
+    }
+
+    /**
+     * Splits a Myanmar caption into balanced poster lines (max 3 lines) without breaking
+     * Myanmar combining marks so the final punchline can be rendered larger & bolder.
+     */
+    internal fun splitTitleLinesForPoster(caption: String, maxLines: Int = 3): List<String> {
+        val explicit = caption
+            .replace(Regex("""[ \t\r]+"""), " ")
+            .split('\n')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        if (explicit.isEmpty()) return emptyList()
+        if (explicit.size > 1) return explicit.take(maxLines)
+        val clean = explicit.first()
+
+        val words = clean.split(' ').filter { it.isNotBlank() }
+        if (words.size >= 2) {
+            return when {
+                words.size == 2 -> words
+                words.size == 3 && clean.length > 14 -> listOf(words.take(2).joinToString(" "), words[2])
+                words.size >= 4 -> {
+                    val splitAt = (words.size / 2).coerceAtLeast(1)
+                    val first = words.take(splitAt).joinToString(" ")
+                    val second = words.drop(splitAt).joinToString(" ")
+                    if (second.length > 26 && words.size >= 6) {
+                        val thirdSplit = (words.size * 2 / 3).coerceAtLeast(splitAt + 1)
+                        listOf(
+                            first,
+                            words.subList(splitAt, thirdSplit).joinToString(" "),
+                            words.drop(thirdSplit).joinToString(" ")
+                        )
+                    } else {
+                        listOf(first, second)
+                    }
+                }
+                else -> listOf(clean)
+            }.take(maxLines)
+        }
+
+        if (clean.length <= 18) return listOf(clean)
+        val mid = clean.length / 2
+        var splitAt = mid
+        for (offset in 0..min(8, mid)) {
+            val right = mid + offset
+            if (right < clean.length && !isMyanmarCombiningChar(clean[right])) {
+                splitAt = right
+                break
+            }
+            val left = mid - offset
+            if (left > 1 && !isMyanmarCombiningChar(clean[left])) {
+                splitAt = left
+                break
+            }
+        }
+        return listOf(clean.substring(0, splitAt).trim(), clean.substring(splitAt).trim())
+            .filter { it.isNotEmpty() }
+            .take(maxLines)
+    }
+
+    private fun isMyanmarCombiningChar(ch: Char): Boolean {
+        val code = ch.code
+        return (code in 0x102B..0x103E) ||
+            (code in 0x1056..0x1059) ||
+            (code in 0x105E..0x1060) ||
+            (code in 0x1062..0x1064) ||
+            (code in 0x1067..0x106D) ||
+            (code in 0x1071..0x1074) ||
+            (code in 0x1082..0x108D) ||
+            code == 0x108F ||
+            code in 0x109A..0x109D
+    }
+
+    private fun applyPosterColorBoost(src: Bitmap): Bitmap {
+        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val satMatrix = android.graphics.ColorMatrix().apply { setSaturation(1.26f) }
+        val contrast = 1.12f
+        val translate = (-0.5f * contrast + 0.5f) * 255f
+        val gradeMatrix = android.graphics.ColorMatrix(
+            floatArrayOf(
+                contrast * 1.03f, 0f, 0f, 0f, translate + 4f,
+                0f, contrast * 1.01f, 0f, 0f, translate + 2f,
+                0f, 0f, contrast * 0.97f, 0f, translate,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+        satMatrix.postConcat(gradeMatrix)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            colorFilter = android.graphics.ColorMatrixColorFilter(satMatrix)
+        }
+        canvas.drawBitmap(src, 0f, 0f, paint)
+
+        // Subtle cinematic vignette around outer edges so subjects and title pop
+        val vignettePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = android.graphics.RadialGradient(
+                src.width / 2f,
+                src.height * 0.48f,
+                max(src.width, src.height) * 0.68f,
+                intArrayOf(Color.TRANSPARENT, Color.argb(40, 0, 0, 0), Color.argb(145, 8, 5, 2)),
+                floatArrayOf(0.45f, 0.78f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, 0f, src.width.toFloat(), src.height.toFloat(), vignettePaint)
+        return out
+    }
+
+    /**
+     * Renders the user's editable Myanmar Caption onto the 1080x1920 TikTok cover JPEG
+     * using the selected poster style (3D Metallic Gold, Fire Drama, Neon Cyan, or Classic White),
+     * position (Top, Center, Bottom), optional stacked headline sizing, and warm poster color boost.
      */
     suspend fun renderFinalThumbnailWithCaption(
         context: Context,
         rawBgFile: File,
         caption: String,
         fontFamily: SubtitleFontFamily,
-        outFile: File
+        outFile: File,
+        designConfig: com.example.model.ThumbnailDesignConfig = com.example.model.ThumbnailDesignConfig()
     ): File = withContext(Dispatchers.IO) {
-        val base = BitmapFactory.decodeFile(rawBgFile.absolutePath)
+        val decoded = BitmapFactory.decodeFile(rawBgFile.absolutePath)
             ?: throw IllegalStateException("Thumbnail နောက်ခံပုံ ဖတ်ရှု၍ မရပါ။")
-        val mutable = base.copy(Bitmap.Config.ARGB_8888, true)
-        base.recycle()
+        val mutable = if (designConfig.posterColorBoost) {
+            val boosted = applyPosterColorBoost(decoded)
+            decoded.recycle()
+            boosted
+        } else {
+            val copy = decoded.copy(Bitmap.Config.ARGB_8888, true)
+            decoded.recycle()
+            copy
+        }
 
         val canvas = Canvas(mutable)
         val trimmedCaption = caption.trim()
         if (trimmedCaption.isNotEmpty()) {
+            drawPosterScrim(canvas, mutable.width.toFloat(), mutable.height.toFloat(), designConfig.titlePosition)
+
             val fontRes = when (fontFamily) {
                 SubtitleFontFamily.ZAWGYI_ONE -> R.font.zawgyi_one
                 SubtitleFontFamily.NOTO_SANS_MYANMAR -> R.font.noto_sans_myanmar
                 SubtitleFontFamily.PADAUK -> R.font.padauk
             }
-            val typeface = runCatching { ResourcesCompat.getFont(context, fontRes) }.getOrNull()
+            val baseTypeface = runCatching { ResourcesCompat.getFont(context, fontRes) }.getOrNull()
                 ?: Typeface.DEFAULT_BOLD
-            val displayText = MyanmarSubtitleConverter.toDisplayText(trimmedCaption, fontFamily)
+            val boldTypeface = Typeface.create(baseTypeface, Typeface.BOLD)
 
-            val horizontalPad = 84
-            val maxTextWidth = (mutable.width - horizontalPad * 2).coerceAtLeast(200)
-            val textSizePx = when {
-                trimmedCaption.length <= 18 -> 78f
-                trimmedCaption.length <= 32 -> 66f
-                trimmedCaption.length <= 48 -> 56f
-                else -> 48f
+            val horizontalPad = 76
+            val maxTextWidth = (mutable.width - horizontalPad * 2).coerceAtLeast(240)
+            val baseSizePx = when {
+                trimmedCaption.length <= 16 -> 92f
+                trimmedCaption.length <= 28 -> 78f
+                trimmedCaption.length <= 44 -> 66f
+                else -> 56f
             }
 
-            val strokePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.typeface = Typeface.create(typeface, Typeface.BOLD)
-                textSize = textSizePx
-                color = Color.BLACK
-                style = Paint.Style.STROKE
-                strokeWidth = 14f
-                strokeJoin = Paint.Join.ROUND
-                strokeCap = Paint.Cap.ROUND
+            val rawLines = if (designConfig.stackedTitle) {
+                splitTitleLinesForPoster(trimmedCaption, maxLines = 3)
+            } else {
+                listOf(trimmedCaption)
             }
-            val fillPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.typeface = Typeface.create(typeface, Typeface.BOLD)
-                textSize = textSizePx
-                color = Color.WHITE
-                style = Paint.Style.FILL
-                setShadowLayer(12f, 0f, 5f, Color.argb(220, 0, 0, 0))
+            val lineEntries = rawLines.mapIndexed { idx, line ->
+                val display = MyanmarSubtitleConverter.toDisplayText(line, fontFamily)
+                val sizeScale = when {
+                    !designConfig.stackedTitle || rawLines.size == 1 -> 1.0f
+                    idx == rawLines.lastIndex -> 1.12f
+                    else -> 0.80f
+                }
+                display to (baseSizePx * sizeScale).coerceIn(44f, 108f)
             }
 
-            val strokeLayout = StaticLayout.Builder.obtain(displayText, 0, displayText.length, strokePaint, maxTextWidth)
-                .setAlignment(Layout.Alignment.ALIGN_CENTER)
-                .setLineSpacing(0f, 1.24f)
-                .setIncludePad(true)
-                .build()
-            val fillLayout = StaticLayout.Builder.obtain(displayText, 0, displayText.length, fillPaint, maxTextWidth)
-                .setAlignment(Layout.Alignment.ALIGN_CENTER)
-                .setLineSpacing(0f, 1.24f)
-                .setIncludePad(true)
-                .build()
+            val lineLayouts = lineEntries.map { (display, sz) ->
+                val measurePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                    typeface = boldTypeface
+                    textSize = sz
+                }
+                val lay = StaticLayout.Builder.obtain(display, 0, display.length, measurePaint, maxTextWidth)
+                    .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                    .setLineSpacing(0f, 1.16f)
+                    .setIncludePad(true)
+                    .build()
+                Triple(display, sz, lay)
+            }
+            val lineGap = 6f
+            val totalBlockHeight = lineLayouts.sumOf { it.third.height.toDouble() }.toFloat() +
+                (lineLayouts.size - 1).coerceAtLeast(0) * lineGap
 
-            val topMarginPx = 140f // safe below TikTok top UI bar
-            canvas.save()
-            canvas.translate(horizontalPad.toFloat(), topMarginPx)
-            strokeLayout.draw(canvas)
-            fillLayout.draw(canvas)
-            canvas.restore()
+            var cursorY = when (designConfig.titlePosition) {
+                com.example.model.ThumbnailTitlePosition.TOP -> 150f
+                com.example.model.ThumbnailTitlePosition.CENTER -> (mutable.height - totalBlockHeight) / 2f
+                com.example.model.ThumbnailTitlePosition.BOTTOM -> (mutable.height - totalBlockHeight - 230f).coerceAtLeast(220f)
+            }
+
+            val palette = resolvePosterPalette(designConfig.titleStyle)
+
+            for ((display, sz, measureLayout) in lineLayouts) {
+                val blockH = measureLayout.height.toFloat().coerceAtLeast(sz)
+
+                // Pass 1: deep 3D stacked drop shadow for embossed movie-poster feel
+                val shadowPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                    typeface = boldTypeface
+                    textSize = sz
+                    color = Color.argb(215, 0, 0, 0)
+                    style = Paint.Style.FILL_AND_STROKE
+                    strokeWidth = (sz * 0.19f).coerceIn(10f, 22f)
+                    strokeJoin = Paint.Join.ROUND
+                    strokeCap = Paint.Cap.ROUND
+                    setShadowLayer(22f, 0f, 10f, palette.glowColor)
+                }
+                // Pass 2: thick dark outline stroke
+                val strokePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                    typeface = boldTypeface
+                    textSize = sz
+                    color = palette.strokeColor
+                    style = Paint.Style.STROKE
+                    strokeWidth = (sz * 0.19f).coerceIn(10f, 22f)
+                    strokeJoin = Paint.Join.ROUND
+                    strokeCap = Paint.Cap.ROUND
+                }
+                // Pass 3: glossy vertical metallic gradient fill
+                val fillPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                    typeface = boldTypeface
+                    textSize = sz
+                    style = Paint.Style.FILL
+                    shader = LinearGradient(
+                        0f, 0f, 0f, blockH * 0.92f,
+                        palette.gradientColors,
+                        floatArrayOf(0f, 0.48f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                    setShadowLayer(6f, 0f, 2f, Color.argb(140, 0, 0, 0))
+                }
+
+                val shadowLayout = StaticLayout.Builder.obtain(display, 0, display.length, shadowPaint, maxTextWidth)
+                    .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                    .setLineSpacing(0f, 1.16f)
+                    .setIncludePad(true)
+                    .build()
+                val strokeLayout = StaticLayout.Builder.obtain(display, 0, display.length, strokePaint, maxTextWidth)
+                    .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                    .setLineSpacing(0f, 1.16f)
+                    .setIncludePad(true)
+                    .build()
+                val fillLayout = StaticLayout.Builder.obtain(display, 0, display.length, fillPaint, maxTextWidth)
+                    .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                    .setLineSpacing(0f, 1.16f)
+                    .setIncludePad(true)
+                    .build()
+
+                canvas.save()
+                canvas.translate(horizontalPad.toFloat() + 4f, cursorY + 8f)
+                shadowLayout.draw(canvas)
+                canvas.restore()
+
+                canvas.save()
+                canvas.translate(horizontalPad.toFloat(), cursorY)
+                strokeLayout.draw(canvas)
+                fillLayout.draw(canvas)
+                canvas.restore()
+
+                cursorY += blockH + lineGap
+            }
         }
 
         outFile.parentFile?.mkdirs()
@@ -434,6 +649,92 @@ object ThumbnailGenerator {
         }
         mutable.recycle()
         outFile
+    }
+
+    private data class PosterPalette(
+        val gradientColors: IntArray,
+        val strokeColor: Int,
+        val glowColor: Int
+    )
+
+    private fun resolvePosterPalette(style: com.example.model.ThumbnailTitleStyle): PosterPalette = when (style) {
+        com.example.model.ThumbnailTitleStyle.GOLD_POSTER -> PosterPalette(
+            gradientColors = intArrayOf(
+                Color.parseColor("#FFF8C4"),
+                Color.parseColor("#FFD24C"),
+                Color.parseColor("#DF860C")
+            ),
+            strokeColor = Color.parseColor("#2B1103"),
+            glowColor = Color.argb(180, 255, 168, 28)
+        )
+        com.example.model.ThumbnailTitleStyle.FIRE_DRAMA -> PosterPalette(
+            gradientColors = intArrayOf(
+                Color.parseColor("#FFF0A6"),
+                Color.parseColor("#FF8C1A"),
+                Color.parseColor("#D31F16")
+            ),
+            strokeColor = Color.parseColor("#240502"),
+            glowColor = Color.argb(190, 255, 85, 20)
+        )
+        com.example.model.ThumbnailTitleStyle.CYAN_NEON -> PosterPalette(
+            gradientColors = intArrayOf(
+                Color.parseColor("#FFFFFF"),
+                Color.parseColor("#73F4FF"),
+                Color.parseColor("#18A8FF")
+            ),
+            strokeColor = Color.parseColor("#041A2E"),
+            glowColor = Color.argb(180, 0, 212, 255)
+        )
+        com.example.model.ThumbnailTitleStyle.CLASSIC_WHITE -> PosterPalette(
+            gradientColors = intArrayOf(
+                Color.parseColor("#FFFFFF"),
+                Color.parseColor("#F5F7FA"),
+                Color.parseColor("#DCE3EC")
+            ),
+            strokeColor = Color.BLACK,
+            glowColor = Color.argb(200, 0, 0, 0)
+        )
+    }
+
+    private fun drawPosterScrim(
+        canvas: Canvas,
+        width: Float,
+        height: Float,
+        position: com.example.model.ThumbnailTitlePosition
+    ) {
+        val paint = Paint()
+        when (position) {
+            com.example.model.ThumbnailTitlePosition.TOP -> {
+                paint.shader = LinearGradient(
+                    0f, 0f, 0f, height * 0.38f,
+                    intArrayOf(Color.argb(170, 0, 0, 0), Color.argb(75, 0, 0, 0), Color.TRANSPARENT),
+                    floatArrayOf(0f, 0.55f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                canvas.drawRect(0f, 0f, width, height * 0.38f, paint)
+            }
+            com.example.model.ThumbnailTitlePosition.CENTER -> {
+                val top = height * 0.28f
+                val bottom = height * 0.72f
+                paint.shader = LinearGradient(
+                    0f, top, 0f, bottom,
+                    intArrayOf(Color.TRANSPARENT, Color.argb(145, 0, 0, 0), Color.argb(145, 0, 0, 0), Color.TRANSPARENT),
+                    floatArrayOf(0f, 0.32f, 0.68f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                canvas.drawRect(0f, top, width, bottom, paint)
+            }
+            com.example.model.ThumbnailTitlePosition.BOTTOM -> {
+                val top = height * 0.58f
+                paint.shader = LinearGradient(
+                    0f, top, 0f, height,
+                    intArrayOf(Color.TRANSPARENT, Color.argb(120, 0, 0, 0), Color.argb(210, 0, 0, 0)),
+                    floatArrayOf(0f, 0.48f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                canvas.drawRect(0f, top, width, height, paint)
+            }
+        }
     }
 
     suspend fun saveThumbnailToGallery(

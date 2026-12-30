@@ -455,8 +455,10 @@ private fun StudioShell(
                     onPostCaptionChange = studioViewModel::updateThumbnailPostCaption,
                     onHashtagsChange = studioViewModel::updateThumbnailHashtagsText,
                     onSelectThumbnailCandidate = studioViewModel::selectThumbnailCandidate,
-                    onRegenerateThumbnail = { studioViewModel.generateTikTokThumbnailAndHashtags(forceRegenerate = true) },
+                    onRegenerateThumbnail = { studioViewModel.generateTikTokThumbnailAndHashtags(forceRegenerate = true, autoGenerate3DPoster = true) },
                     onDownloadThumbnail = studioViewModel::downloadThumbnailToGallery,
+                    onThumbnailDesignConfigChange = studioViewModel::updateThumbnailDesignConfig,
+                    onGenerateAiPoster = studioViewModel::generateAiPosterForRecap,
                     onPrepareThumbnailForShare = studioViewModel::prepareCaptionedThumbnailFile
                 )
             }
@@ -511,7 +513,7 @@ private fun StudioShell(
                     onSelectThumbnailCandidate = studioViewModel::selectPromoThumbnailCandidate,
                     onThumbnailCaptionChange = studioViewModel::updatePromoThumbnailCaption,
                     onHashtagsChange = studioViewModel::updatePromoHashtagsText,
-                    onRegenerateThumbnail = { studioViewModel.generatePromoThumbnailAndHashtags() },
+                    onRegenerateThumbnail = { studioViewModel.generatePromoThumbnailAndHashtags(autoGenerate3DPoster = true) },
                     onSaveThumbnail = studioViewModel::savePromoThumbnailToGallery,
                     onViewLastResult = {
                         if (uiState.promoClipState.isRenderingClip) {
@@ -555,6 +557,7 @@ private fun StudioShell(
             composable(ROUTE_SCRIPT_RESULT) {
                 ScriptResultScreen(
                     state = uiState.promoClipState,
+                    subtitleFontFamily = uiState.overlayConfig.subtitleConfig.fontFamily,
                     onBack = { navController.popBackStack() },
                     onOpenSettings = { openSettings() },
                     onSaveClipToGallery = studioViewModel::savePromoClipToGallery,
@@ -562,8 +565,10 @@ private fun StudioShell(
                     onThumbnailCaptionChange = studioViewModel::updatePromoThumbnailCaption,
                     onPostCaptionChange = studioViewModel::updatePromoPostCaption,
                     onHashtagsChange = studioViewModel::updatePromoHashtagsText,
-                    onRegenerateThumbnail = { studioViewModel.generatePromoThumbnailAndHashtags() },
+                    onRegenerateThumbnail = { studioViewModel.generatePromoThumbnailAndHashtags(autoGenerate3DPoster = true) },
                     onSaveThumbnail = studioViewModel::savePromoThumbnailToGallery,
+                    onThumbnailDesignConfigChange = studioViewModel::updatePromoThumbnailDesignConfig,
+                    onGenerateAiPoster = studioViewModel::generateAiPosterForPromo,
                     onPrepareThumbnailForShare = studioViewModel::prepareCaptionedThumbnailFile
                 )
             }

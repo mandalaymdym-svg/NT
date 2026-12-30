@@ -24,6 +24,9 @@ import com.example.model.SubtitleAnimationStyle
 import com.example.model.SubtitleConfig
 import com.example.model.SubtitleFontFamily
 import com.example.model.SubtitleTextAlign
+import com.example.model.ThumbnailDesignConfig
+import com.example.model.ThumbnailTitlePosition
+import com.example.model.ThumbnailTitleStyle
 import com.example.model.VideoAspectRatioOption
 import com.example.model.VideoQualityOption
 import com.example.model.VoiceEngine
@@ -101,6 +104,7 @@ class SettingsRepository(
     private val keyBlurConfigJson = scopedStringKey("blur_config_json")
     private val keyCopyrightSafeConfigJson = scopedStringKey("copyright_safe_config_json")
     private val keyWatermarkConfigJson = scopedStringKey("watermark_config_json")
+    private val keyThumbnailDesignConfigJson = scopedStringKey("thumbnail_design_config_json")
     private val keyCloudflareWorkerUrl = scopedStringKey("cloudflare_worker_url")
 
     // Per-device + per-UID user credentials ONLY — zero developer or shared API keys are ever read or embedded.
@@ -201,6 +205,9 @@ class SettingsRepository(
         }
     }
     val savedAudioMixFlow: Flow<Float?> = context.studioDataStore.data.map { it[keyOriginalAudioMix] }
+    val savedThumbnailDesignConfigFlow: Flow<ThumbnailDesignConfig> = context.studioDataStore.data.map { prefs ->
+        decodeThumbnailDesignConfig(prefs[keyThumbnailDesignConfigJson]) ?: ThumbnailDesignConfig()
+    }
 
     /**
      * Resolves stateless per-request credentials strictly from this user's encrypted personal vault.
@@ -456,6 +463,36 @@ class SettingsRepository(
             prefs[keyWatermarkLogoOpacity] = config.logoOpacity.coerceIn(0.20f, 1.0f)
             prefs[keyWatermarkLogoGrid] = config.logoGridPosition.name
         }
+    }
+
+    suspend fun saveThumbnailDesignConfig(config: ThumbnailDesignConfig) {
+        context.studioDataStore.edit { prefs ->
+            prefs[keyThumbnailDesignConfigJson] = encodeThumbnailDesignConfig(config)
+        }
+    }
+
+    private fun encodeThumbnailDesignConfig(c: ThumbnailDesignConfig): String = JSONObject().apply {
+        put("titleStyle", c.titleStyle.name)
+        put("titlePosition", c.titlePosition.name)
+        put("posterColorBoost", c.posterColorBoost)
+        put("stackedTitle", c.stackedTitle)
+        put("autoGenerate3DPosterOnRender", c.autoGenerate3DPosterOnRender)
+    }.toString()
+
+    private fun decodeThumbnailDesignConfig(raw: String?): ThumbnailDesignConfig? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching {
+            val j = JSONObject(raw)
+            ThumbnailDesignConfig(
+                titleStyle = runCatching { ThumbnailTitleStyle.valueOf(j.optString("titleStyle")) }
+                    .getOrDefault(ThumbnailTitleStyle.GOLD_POSTER),
+                titlePosition = runCatching { ThumbnailTitlePosition.valueOf(j.optString("titlePosition")) }
+                    .getOrDefault(ThumbnailTitlePosition.TOP),
+                posterColorBoost = j.optBoolean("posterColorBoost", true),
+                stackedTitle = j.optBoolean("stackedTitle", true),
+                autoGenerate3DPosterOnRender = j.optBoolean("autoGenerate3DPosterOnRender", true)
+            )
+        }.getOrNull()
     }
 
     private fun encodeSubtitleConfig(c: SubtitleConfig): String = JSONObject().apply {

@@ -79,9 +79,13 @@ import com.example.ui.components.CinemaIconWell
 import com.example.ui.components.CinemaPrimaryButton
 import com.example.ui.components.CinemaSecondaryButton
 import com.example.ui.components.CinemaSectionCard
+import com.example.ui.components.AutoPosterGeneratingBadge
 import com.example.ui.components.CinemaStatusBadge
 import com.example.ui.components.CinemaSuccessButton
+import com.example.ui.components.PosterCaptionOverlay
+import com.example.ui.components.ThumbnailPosterStyleControls
 import com.example.ui.components.cinemaTextFieldColors
+import com.example.ui.components.rememberPosterColorFilter
 import com.example.ui.theme.DarkBlueCard
 import com.example.ui.theme.DarkBlueSurface
 import com.example.ui.theme.DeepNavy
@@ -100,6 +104,7 @@ import java.io.File
 @Composable
 fun ScriptResultScreen(
     state: PromoClipState,
+    subtitleFontFamily: com.example.model.SubtitleFontFamily = com.example.model.SubtitleFontFamily.NOTO_SANS_MYANMAR,
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
     onSaveClipToGallery: () -> Unit,
@@ -109,7 +114,9 @@ fun ScriptResultScreen(
     onHashtagsChange: (String) -> Unit,
     onRegenerateThumbnail: () -> Unit,
     onSaveThumbnail: () -> Unit,
-    onPrepareThumbnailForShare: (String, String, (File?) -> Unit) -> Unit = { _, _, cb -> cb(null) }
+    onThumbnailDesignConfigChange: (com.example.model.ThumbnailDesignConfig) -> Unit = {},
+    onGenerateAiPoster: () -> Unit = {},
+    onPrepareThumbnailForShare: (String, String, com.example.model.ThumbnailDesignConfig, (File?) -> Unit) -> Unit = { _, _, _, cb -> cb(null) }
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -484,16 +491,21 @@ fun ScriptResultScreen(
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize()
                                         )
+                                        val isAiPoster = File(path).name.startsWith("NT_3D_Poster_")
                                         Surface(
-                                            color = Color(0xAA0F172A),
+                                            color = if (isAiPoster) Color(0xCC3B1D00) else Color(0xAA0F172A),
                                             shape = CircleShape,
                                             modifier = Modifier
                                                 .align(Alignment.TopStart)
                                                 .padding(4.dp)
                                         ) {
                                             Text(
-                                                text = "${idx + 1}",
-                                                color = if (isSelected) NeonCyan else Color.White,
+                                                text = if (isAiPoster) "3D" else "${idx + 1}",
+                                                color = when {
+                                                    isAiPoster -> Color(0xFFFFD24C)
+                                                    isSelected -> NeonCyan
+                                                    else -> Color.White
+                                                },
                                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
                                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                             )
@@ -503,6 +515,16 @@ fun ScriptResultScreen(
                             }
                         }
 
+                        val hasRealVideoFrame = remember(state.thumbnailCandidatePaths, state.thumbnailRawFramePath) {
+                            (listOf(state.thumbnailRawFramePath) + state.thumbnailCandidatePaths)
+                                .filter { it.isNotBlank() }
+                                .any { path ->
+                                    val f = File(path)
+                                    f.exists() && !f.name.startsWith("NT_3D_Poster_")
+                                }
+                        }
+                        val previewColorFilter = rememberPosterColorFilter(state.thumbnailDesignConfig.posterColorBoost)
+
                         if (state.thumbnailRawFramePath.isNotBlank() && File(state.thumbnailRawFramePath).exists()) {
                             Box(
                                 contentAlignment = Alignment.Center,
@@ -510,7 +532,7 @@ fun ScriptResultScreen(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .widthIn(max = 190.dp)
+                                        .widthIn(max = 200.dp)
                                         .fillMaxWidth()
                                         .aspectRatio(9f / 16f)
                                         .clip(RoundedCornerShape(12.dp))
@@ -521,49 +543,36 @@ fun ScriptResultScreen(
                                         model = File(state.thumbnailRawFramePath),
                                         contentDescription = "TikTok Cover Thumbnail Preview",
                                         contentScale = ContentScale.Crop,
+                                        colorFilter = previewColorFilter,
                                         modifier = Modifier.fillMaxSize()
                                     )
-                                    if (state.thumbnailCaption.isNotBlank()) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .align(Alignment.TopCenter)
-                                                .background(
-                                                    Brush.verticalGradient(
-                                                        colors = listOf(Color(0xAA000000), Color.Transparent)
-                                                    )
-                                                )
-                                                .padding(horizontal = 10.dp, vertical = 14.dp),
-                                            contentAlignment = Alignment.TopCenter
-                                        ) {
-                                            Text(
-                                                text = state.thumbnailCaption,
-                                                color = Color.White,
-                                                textAlign = TextAlign.Center,
-                                                maxLines = 4,
-                                                overflow = TextOverflow.Ellipsis,
-                                                style = MaterialTheme.typography.labelLarge.copy(
-                                                    fontSize = 13.sp,
-                                                    lineHeight = 17.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    shadow = Shadow(
-                                                        color = Color.Black,
-                                                        offset = Offset(1f, 2f),
-                                                        blurRadius = 6f
-                                                    )
-                                                )
-                                            )
-                                        }
-                                    }
+                                    PosterCaptionOverlay(
+                                        caption = state.thumbnailCaption,
+                                        fontFamily = subtitleFontFamily,
+                                        designConfig = state.thumbnailDesignConfig
+                                    )
+                                    AutoPosterGeneratingBadge(
+                                        visible = state.isGeneratingAiPoster,
+                                        modifier = Modifier.align(Alignment.BottomCenter)
+                                    )
                                 }
                             }
                         }
+
+                        ThumbnailPosterStyleControls(
+                            designConfig = state.thumbnailDesignConfig,
+                            hasReferenceFrame = hasRealVideoFrame,
+                            isGeneratingAiPoster = state.isGeneratingAiPoster,
+                            onConfigChange = onThumbnailDesignConfigChange,
+                            onGenerateAiPoster = onGenerateAiPoster,
+                            testTagPrefix = "promo_poster"
+                        )
 
                         OutlinedTextField(
                             value = state.thumbnailCaption,
                             onValueChange = onThumbnailCaptionChange,
                             label = {
-                                Text("Thumbnail Caption (Top-Center)", style = MaterialTheme.typography.labelSmall, color = SoftBlueText)
+                                Text("Thumbnail Caption (မြန်မာခေါင်းစဉ်)", style = MaterialTheme.typography.labelSmall, color = SoftBlueText)
                             },
                             placeholder = {
                                 Text("ပုံပေါ်မှာ ပြမယ့် မြန်မာခေါင်းစဉ် ရေးပါ...", style = MaterialTheme.typography.bodySmall, color = MutedBlueText)
@@ -586,7 +595,7 @@ fun ScriptResultScreen(
                             },
                             icon = if (state.savedThumbnailUri != null) Icons.Rounded.CheckCircle else Icons.Rounded.Download,
                             onClick = onSaveThumbnail,
-                            enabled = state.thumbnailRawFramePath.isNotBlank(),
+                            enabled = state.thumbnailRawFramePath.isNotBlank() && !state.isGeneratingAiPoster,
                             loading = state.isSavingThumbnail,
                             modifier = Modifier.fillMaxWidth(),
                             testTag = "promo_download_thumb_btn"
@@ -596,7 +605,11 @@ fun ScriptResultScreen(
                             text = "Share Thumbnail (9:16)",
                             icon = Icons.Rounded.Share,
                             onClick = {
-                                onPrepareThumbnailForShare(state.thumbnailRawFramePath, state.thumbnailCaption) { outFile ->
+                                onPrepareThumbnailForShare(
+                                    state.thumbnailRawFramePath,
+                                    state.thumbnailCaption,
+                                    state.thumbnailDesignConfig
+                                ) { outFile ->
                                     val target = outFile ?: state.thumbnailRawFramePath.takeIf { it.isNotBlank() }?.let { File(it) }
                                     if (target != null && target.exists()) {
                                         com.example.util.ShareHelper.shareMediaFile(
@@ -609,7 +622,7 @@ fun ScriptResultScreen(
                                     }
                                 }
                             },
-                            enabled = state.thumbnailRawFramePath.isNotBlank(),
+                            enabled = state.thumbnailRawFramePath.isNotBlank() && !state.isGeneratingAiPoster,
                             accentColor = NeonCyan,
                             modifier = Modifier.fillMaxWidth(),
                             testTag = "promo_share_thumb_btn"

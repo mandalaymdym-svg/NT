@@ -91,8 +91,10 @@ data class StudioUiState(
     val thumbnailRawFramePath: String = "",
     val thumbnailCandidatePaths: List<String> = emptyList(),
     val isGeneratingThumbnail: Boolean = false,
+    val isGeneratingAiPoster: Boolean = false,
     val isSavingThumbnail: Boolean = false,
     val savedThumbnailUri: String? = null,
+    val thumbnailDesignConfig: com.example.model.ThumbnailDesignConfig = com.example.model.ThumbnailDesignConfig(),
     val promoClipState: com.example.model.PromoClipState = com.example.model.PromoClipState(),
     val stylePresets: List<com.example.model.StylePreset> = emptyList(),
     val userNotice: String? = null,
@@ -174,9 +176,11 @@ class StudioViewModel(
             val currentCfg = settingsRepo.apiSettingsFlow.first()
             val savedAudioMix = 0f
             val savedDraft = runCatching { settingsRepo.scriptDraftFlow.first() }.getOrNull()
+            val savedThumbDesign = runCatching { settingsRepo.savedThumbnailDesignConfigFlow.first() }
+                .getOrDefault(com.example.model.ThumbnailDesignConfig())
 
             _uiState.update { state ->
-                val restoredPromo = if (savedDraft != null) {
+                val restoredPromo = (if (savedDraft != null) {
                     val validBgmPath = savedDraft.customBgmPath?.takeIf { File(it).exists() }
                     state.promoClipState.copy(
                         topicPrompt = savedDraft.topicPrompt,
@@ -197,7 +201,7 @@ class StudioViewModel(
                     )
                 } else {
                     state.promoClipState.copy(contentTone = currentCfg.contentTone)
-                }
+                }).copy(thumbnailDesignConfig = savedThumbDesign)
                 val restoredSubtitle = savedSubtitle ?: state.overlayConfig.subtitleConfig.copy(
                     enabled = currentCfg.subtitleEnabled,
                     fontFamily = currentCfg.subtitleFont,
@@ -215,6 +219,7 @@ class StudioViewModel(
                         aspectRatioOption = currentCfg.videoAspectRatio,
                         qualityOption = currentCfg.videoQuality
                     ),
+                    thumbnailDesignConfig = savedThumbDesign,
                     promoClipState = restoredPromo
                 )
             }
@@ -1909,8 +1914,8 @@ class StudioViewModel(
                     completionTitle = "NT Recap ပြီးပါပြီ!",
                     completionDetail = "ဗီဒီယို အဆင်သင့်ဖြစ်ပါပြီ"
                 )
-                // Automatically generate AI TikTok 9:16 Thumbnail (best scene + top-center caption) & Hashtags!
-                generateTikTokThumbnailAndHashtags(forceRegenerate = true)
+                // Automatically generate AI TikTok 9:16 Thumbnail (best scene + style caption + 3D character poster) & Hashtags!
+                generateTikTokThumbnailAndHashtags(forceRegenerate = true, autoGenerate3DPoster = true)
             } catch (te: TimeoutCancellationException) {
                 com.example.service.RenderForegroundService.stop(context)
                 runCatching { if (outMp4File.exists()) outMp4File.delete() }
@@ -2071,7 +2076,100 @@ class StudioViewModel(
         }
     }
 
-    fun generateTikTokThumbnailAndHashtags(forceRegenerate: Boolean = false) {
+    fun updateThumbnailDesignConfig(config: com.example.model.ThumbnailDesignConfig) {
+        _uiState.update {
+            it.copy(
+                thumbnailDesignConfig = config,
+                savedThumbnailUri = null,
+                promoClipState = it.promoClipState.copy(thumbnailDesignConfig = config)
+            )
+        }
+        viewModelScope.launch { runCatching { settingsRepo.saveThumbnailDesignConfig(config) } }
+    }
+
+    fun generateAiPosterForRecap() {
+        val state = _uiState.value
+        if (state.isGeneratingAiPoster) return
+
+        // Prefer the currently selected real rendered-video frame; if user currently selected
+        // an already-generated AI poster, fall back to the first real video frame candidate so
+        // regenerating keeps faithful character likeness from the rendered video.
+        val selectedFile = state.thumbnailRawFramePath.takeIf { it.isNotBlank() }?.let { File(it) }
+            ?.takeIf { it.exists() }
+        val referenceFrame = if (selectedFile != null && !selectedFile.name.startsWith("NT_3D_Poster_")) {
+            selectedFile
+        } else {
+            state.thumbnailCandidatePaths
+                .map { File(it) }
+                .firstOrNull { it.exists() && !it.name.startsWith("NT_3D_Poster_") }
+                ?: selectedFile
+        }
+
+        val export = state.exportResult
+        val segments = export?.segments.orEmpty().ifEmpty {
+            lastPersistedJob?.segmentsJson?.let { RecapJobRepository.decodeSegments(it) } ?: emptyList()
+        }
+        val storyContext = buildString {
+            if (state.thumbnailCaption.isNotBlank()) append(state.thumbnailCaption.trim()).append(". ")
+            if (state.thumbnailPostCaption.isNotBlank()) append(state.thumbnailPostCaption.trim()).append(". ")
+            val snippet = segments.take(10).joinToString(" ") {
+                it.burmeseText.ifBlank { it.originalText }.trim()
+            }
+            if (snippet.isNotBlank()) append(snippet)
+        }.trim().take(1200)
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isGeneratingAiPoster = true, savedThumbnailUri = null) }
+            try {
+                val settings = apiSettings.value
+                val creds = runCatching { settingsRepo.resolveBackendCredentials(settings) }.getOrNull()
+                val geminiKey = creds?.geminiKey.orEmpty()
+
+                val poster = com.example.network.PosterImageGenerator.generateCharacter3DPoster(
+                    referenceFrameFile = referenceFrame,
+                    storyContext = storyContext,
+                    tone = settings.contentTone,
+                    geminiApiKey = geminiKey
+                )
+                val outDir = File(context.filesDir, "exports").apply { mkdirs() }
+                val outFile = File(outDir, "NT_3D_Poster_${System.currentTimeMillis()}.jpg")
+                com.example.network.PosterImageGenerator.savePosterBackgroundFile(poster.imageBytes, outFile)
+
+                val notice = if (poster.usedReferenceFrame) {
+                    "${poster.providerLabel} ထုတ်ပြီးပါပြီ"
+                } else {
+                    "${poster.providerLabel} ထုတ်ပြီးပါပြီ (Gemini API Key ထည့်ထားပါက Video ဇာတ်ကောင်များနှင့် ပိုမိုတူညီစွာ ထုတ်ပေးပါမည်)"
+                }
+
+                _uiState.update { cur ->
+                    val updatedCandidates = (listOf(outFile.absolutePath) + cur.thumbnailCandidatePaths)
+                        .distinct()
+                        .take(5)
+                    cur.copy(
+                        thumbnailRawFramePath = outFile.absolutePath,
+                        thumbnailCandidatePaths = updatedCandidates,
+                        isGeneratingAiPoster = false,
+                        savedThumbnailUri = null,
+                        userNotice = notice
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isGeneratingAiPoster = false,
+                        userNotice = e.message ?: "AI 3D Poster ထုတ်ယူမှု မအောင်မြင်ပါ"
+                    )
+                }
+            }
+        }
+    }
+
+    fun generateTikTokThumbnailAndHashtags(
+        forceRegenerate: Boolean = false,
+        autoGenerate3DPoster: Boolean = false
+    ) {
         val state = _uiState.value
         if (state.isGeneratingThumbnail) return
         if (!forceRegenerate && state.thumbnailRawFramePath.isNotBlank() && File(state.thumbnailRawFramePath).exists()) {
@@ -2153,6 +2251,12 @@ class StudioViewModel(
                 previousPaths.filter { it !in candidatePaths }.forEach { oldPath ->
                     runCatching { File(oldPath).delete() }
                 }
+                if (autoGenerate3DPoster &&
+                    _uiState.value.thumbnailDesignConfig.autoGenerate3DPosterOnRender &&
+                    primaryPath.isNotBlank()
+                ) {
+                    generateAiPosterForRecap()
+                }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Exception) {
@@ -2188,7 +2292,8 @@ class StudioViewModel(
                     rawBgFile = File(rawPath),
                     caption = state.thumbnailCaption,
                     fontFamily = state.overlayConfig.subtitleConfig.fontFamily,
-                    outFile = finalFile
+                    outFile = finalFile,
+                    designConfig = state.thumbnailDesignConfig
                 )
                 val safeTitle = (state.videoMeta?.displayName ?: "NT_Recap")
                     .substringBeforeLast('.')
@@ -2528,6 +2633,7 @@ class StudioViewModel(
     fun prepareCaptionedThumbnailFile(
         rawFramePath: String,
         caption: String,
+        designConfig: com.example.model.ThumbnailDesignConfig = _uiState.value.thumbnailDesignConfig,
         onReady: (File?) -> Unit
     ) {
         if (rawFramePath.isBlank() || !File(rawFramePath).exists()) {
@@ -2543,7 +2649,8 @@ class StudioViewModel(
                     rawBgFile = File(rawFramePath),
                     caption = caption,
                     fontFamily = _uiState.value.overlayConfig.subtitleConfig.fontFamily,
-                    outFile = outFile
+                    outFile = outFile,
+                    designConfig = designConfig
                 )
                 outFile
             }.getOrNull()
@@ -3388,6 +3495,12 @@ class StudioViewModel(
                         userNotice = "Clip Video, Thumbnail နှင့် Hashtags အားလုံး ပြီးပါပြီ"
                     )
                 }
+                val promoAfter = _uiState.value.promoClipState
+                if (promoAfter.thumbnailDesignConfig.autoGenerate3DPosterOnRender &&
+                    promoAfter.thumbnailRawFramePath.isNotBlank()
+                ) {
+                    generateAiPosterForPromo()
+                }
             }.onFailure { err ->
                 com.example.service.RenderForegroundService.stop(context)
                 markActiveScriptStepFailed(err.message ?: "Error")
@@ -3397,13 +3510,20 @@ class StudioViewModel(
 
     fun generatePromoThumbnailAndHashtags(
         mp4Path: String? = _uiState.value.promoClipState.outputClipMp4Path,
-        durationMs: Long = _uiState.value.promoClipState.outputClipDurationMs
+        durationMs: Long = _uiState.value.promoClipState.outputClipDurationMs,
+        autoGenerate3DPoster: Boolean = false
     ) {
         if (mp4Path.isNullOrBlank() || !File(mp4Path).exists()) return
         if (_uiState.value.promoClipState.isGeneratingThumbnail) return
 
         viewModelScope.launch {
-            generatePromoThumbnailAndHashtagsInternal(mp4Path, durationMs)
+            val count = generatePromoThumbnailAndHashtagsInternal(mp4Path, durationMs)
+            if (autoGenerate3DPoster &&
+                count > 0 &&
+                _uiState.value.promoClipState.thumbnailDesignConfig.autoGenerate3DPosterOnRender
+            ) {
+                generateAiPosterForPromo()
+            }
         }
     }
 
@@ -3492,6 +3612,93 @@ class StudioViewModel(
         }
     }
 
+    fun updatePromoThumbnailDesignConfig(config: com.example.model.ThumbnailDesignConfig) {
+        _uiState.update {
+            it.copy(
+                thumbnailDesignConfig = config,
+                promoClipState = it.promoClipState.copy(
+                    thumbnailDesignConfig = config,
+                    savedThumbnailUri = null
+                )
+            )
+        }
+        viewModelScope.launch { runCatching { settingsRepo.saveThumbnailDesignConfig(config) } }
+    }
+
+    fun generateAiPosterForPromo() {
+        val promo = _uiState.value.promoClipState
+        if (promo.isGeneratingAiPoster) return
+
+        val selectedFile = promo.thumbnailRawFramePath.takeIf { it.isNotBlank() }?.let { File(it) }
+            ?.takeIf { it.exists() }
+        val referenceFrame = if (selectedFile != null && !selectedFile.name.startsWith("NT_3D_Poster_")) {
+            selectedFile
+        } else {
+            promo.thumbnailCandidatePaths
+                .map { File(it) }
+                .firstOrNull { it.exists() && !it.name.startsWith("NT_3D_Poster_") }
+                ?: selectedFile
+        }
+
+        val storyContext = buildString {
+            if (promo.thumbnailCaption.isNotBlank()) append(promo.thumbnailCaption.trim()).append(". ")
+            if (promo.topicPrompt.isNotBlank()) append(promo.topicPrompt.trim()).append(". ")
+            if (promo.scriptText.isNotBlank()) append(promo.scriptText.trim())
+        }.trim().take(1200)
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(promoClipState = it.promoClipState.copy(isGeneratingAiPoster = true, savedThumbnailUri = null))
+            }
+            try {
+                val settings = apiSettings.value
+                val creds = runCatching { settingsRepo.resolveBackendCredentials(settings) }.getOrNull()
+                val geminiKey = creds?.geminiKey.orEmpty()
+
+                val poster = com.example.network.PosterImageGenerator.generateCharacter3DPoster(
+                    referenceFrameFile = referenceFrame,
+                    storyContext = storyContext,
+                    tone = promo.contentTone,
+                    geminiApiKey = geminiKey
+                )
+                val outDir = File(context.cacheDir, "promo_thumbs").apply { mkdirs() }
+                val outFile = File(outDir, "NT_3D_Poster_${System.currentTimeMillis()}.jpg")
+                com.example.network.PosterImageGenerator.savePosterBackgroundFile(poster.imageBytes, outFile)
+
+                val notice = if (poster.usedReferenceFrame) {
+                    "${poster.providerLabel} ထုတ်ပြီးပါပြီ"
+                } else {
+                    "${poster.providerLabel} ထုတ်ပြီးပါပြီ (Gemini API Key ထည့်ထားပါက Video ဇာတ်ကောင်များနှင့် ပိုမိုတူညီစွာ ထုတ်ပေးပါမည်)"
+                }
+
+                _uiState.update { cur ->
+                    val p = cur.promoClipState
+                    val updatedCandidates = (listOf(outFile.absolutePath) + p.thumbnailCandidatePaths)
+                        .distinct()
+                        .take(5)
+                    cur.copy(
+                        promoClipState = p.copy(
+                            thumbnailRawFramePath = outFile.absolutePath,
+                            thumbnailCandidatePaths = updatedCandidates,
+                            isGeneratingAiPoster = false,
+                            savedThumbnailUri = null
+                        ),
+                        userNotice = notice
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        promoClipState = it.promoClipState.copy(isGeneratingAiPoster = false),
+                        userNotice = e.message ?: "AI 3D Poster ထုတ်ယူမှု မအောင်မြင်ပါ"
+                    )
+                }
+            }
+        }
+    }
+
     fun updatePromoThumbnailCaption(text: String) {
         _uiState.update {
             it.copy(promoClipState = it.promoClipState.copy(thumbnailCaption = text, savedThumbnailUri = null))
@@ -3525,7 +3732,8 @@ class StudioViewModel(
                     rawBgFile = File(rawPath),
                     caption = _uiState.value.promoClipState.thumbnailCaption,
                     fontFamily = _uiState.value.overlayConfig.subtitleConfig.fontFamily,
-                    outFile = finalFile
+                    outFile = finalFile,
+                    designConfig = _uiState.value.promoClipState.thumbnailDesignConfig
                 )
                 com.example.media.ThumbnailGenerator.saveThumbnailToGallery(
                     context = context,
