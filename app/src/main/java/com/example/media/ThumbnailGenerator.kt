@@ -357,31 +357,6 @@ object ThumbnailGenerator {
     }
 
     /**
-     * Composes raw AI-generated poster bytes into a crisp full-bleed 1080x1920 JPEG.
-     */
-    fun composeAiPosterBackgroundToFile(imageBytes: ByteArray, outFile: File): File {
-        val decoded = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
-            ?: throw IllegalStateException("AI Poster ပုံဒေတာကို ဖတ်ရှု၍ မရပါ။")
-        val out = Bitmap.createBitmap(TIKTOK_WIDTH, TIKTOK_HEIGHT, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(out)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        val cropRect = computeCenterCropRect(
-            decoded.width,
-            decoded.height,
-            TIKTOK_WIDTH.toFloat() / TIKTOK_HEIGHT.toFloat()
-        )
-        canvas.drawBitmap(decoded, cropRect, Rect(0, 0, TIKTOK_WIDTH, TIKTOK_HEIGHT), paint)
-        decoded.recycle()
-
-        outFile.parentFile?.mkdirs()
-        FileOutputStream(outFile).use { fos ->
-            out.compress(Bitmap.CompressFormat.JPEG, 94, fos)
-        }
-        out.recycle()
-        return outFile
-    }
-
-    /**
      * Splits a Myanmar caption into balanced poster lines (max 3 lines) without breaking
      * Myanmar combining marks so the final punchline can be rendered larger & bolder.
      */

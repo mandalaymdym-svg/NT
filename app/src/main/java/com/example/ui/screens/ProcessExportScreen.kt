@@ -92,7 +92,6 @@ import com.example.ui.components.CinemaIconWell
 import com.example.ui.components.CinemaPrimaryButton
 import com.example.ui.components.CinemaSecondaryButton
 import com.example.ui.components.CinemaSectionCard
-import com.example.ui.components.AutoPosterGeneratingBadge
 import com.example.ui.components.CinemaStatusBadge
 import com.example.ui.components.CinemaSuccessButton
 import com.example.ui.components.PosterCaptionOverlay
@@ -133,7 +132,6 @@ fun ProcessExportScreen(
     onRegenerateThumbnail: () -> Unit = {},
     onDownloadThumbnail: () -> Unit = {},
     onThumbnailDesignConfigChange: (com.example.model.ThumbnailDesignConfig) -> Unit = {},
-    onGenerateAiPoster: () -> Unit = {},
     onPrepareThumbnailForShare: (String, String, com.example.model.ThumbnailDesignConfig, (File?) -> Unit) -> Unit = { _, _, _, cb -> cb(null) }
 ) {
     val context = LocalContext.current
@@ -520,7 +518,7 @@ fun ProcessExportScreen(
                 }
             }
 
-            // 2. AI TikTok Thumbnail (9:16) with Poster Styles + 3D Character Poster Generator + Candidate Picker
+            // 2. AI TikTok Thumbnail (9:16) with Best Video Scene Picker + Gold Poster Myanmar Caption
             TikTokThumbnailCard(
                 strings = strings,
                 rawBgPath = uiState.thumbnailRawFramePath,
@@ -529,13 +527,11 @@ fun ProcessExportScreen(
                 subtitleFontFamily = uiState.overlayConfig.subtitleConfig.fontFamily,
                 designConfig = uiState.thumbnailDesignConfig,
                 isGenerating = uiState.isGeneratingThumbnail,
-                isGeneratingAiPoster = uiState.isGeneratingAiPoster,
                 isSaving = uiState.isSavingThumbnail,
                 isSaved = uiState.savedThumbnailUri != null,
                 onSelectCandidate = onSelectThumbnailCandidate,
                 onCaptionChange = onThumbnailCaptionChange,
                 onDesignConfigChange = onThumbnailDesignConfigChange,
-                onGenerateAiPoster = onGenerateAiPoster,
                 onRegenerate = onRegenerateThumbnail,
                 onDownload = onDownloadThumbnail,
                 onShareThumbnail = {
@@ -603,27 +599,17 @@ private fun TikTokThumbnailCard(
     subtitleFontFamily: com.example.model.SubtitleFontFamily,
     designConfig: com.example.model.ThumbnailDesignConfig,
     isGenerating: Boolean,
-    isGeneratingAiPoster: Boolean,
     isSaving: Boolean,
     isSaved: Boolean,
     onSelectCandidate: (String) -> Unit,
     onCaptionChange: (String) -> Unit,
     onDesignConfigChange: (com.example.model.ThumbnailDesignConfig) -> Unit,
-    onGenerateAiPoster: () -> Unit,
     onRegenerate: () -> Unit,
     onDownload: () -> Unit,
     onShareThumbnail: () -> Unit = {}
 ) {
     val bgFile = remember(rawBgPath) { rawBgPath.takeIf { it.isNotBlank() }?.let { File(it) } }
     val hasBg = bgFile != null && bgFile.exists()
-    val hasRealVideoFrame = remember(candidatePaths, rawBgPath) {
-        (listOf(rawBgPath) + candidatePaths)
-            .filter { it.isNotBlank() }
-            .any { path ->
-                val f = File(path)
-                f.exists() && !f.name.startsWith("NT_3D_Poster_")
-            }
-    }
     val previewColorFilter = rememberPosterColorFilter(designConfig.posterColorBoost)
 
     CinemaSectionCard(
@@ -714,14 +700,9 @@ private fun TikTokThumbnailCard(
                     fontFamily = subtitleFontFamily,
                     designConfig = designConfig
                 )
-
-                AutoPosterGeneratingBadge(
-                    visible = isGeneratingAiPoster,
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                )
             }
 
-            // Up to 5 Candidate Thumbnail Picker Strip (includes newly generated 3D Poster)
+            // 3–4 Best Video Scene Thumbnail Picker Strip
             if (candidatePaths.size > 1) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -735,12 +716,11 @@ private fun TikTokThumbnailCard(
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
                     ) {
-                        candidatePaths.take(5).forEachIndexed { idx, path ->
+                        candidatePaths.take(4).forEachIndexed { idx, path ->
                             val isSelected = path == rawBgPath
                             val candFile = remember(path) { File(path) }
-                            val isAiPoster = candFile.name.startsWith("NT_3D_Poster_")
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
@@ -757,26 +737,10 @@ private fun TikTokThumbnailCard(
                             ) {
                                 AsyncImage(
                                     model = candFile,
-                                    contentDescription = if (isAiPoster) "3D Poster option" else "Thumbnail option ${idx + 1}",
+                                    contentDescription = "Thumbnail option ${idx + 1}",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
                                 )
-                                if (isAiPoster) {
-                                    Surface(
-                                        color = Color(0xCC3B1D00),
-                                        shape = RoundedCornerShape(4.dp),
-                                        modifier = Modifier
-                                            .align(Alignment.TopStart)
-                                            .padding(3.dp)
-                                    ) {
-                                        Text(
-                                            text = "3D",
-                                            color = Color(0xFFFFD24C),
-                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, fontWeight = FontWeight.ExtraBold),
-                                            modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp)
-                                        )
-                                    }
-                                }
                                 if (isSelected) {
                                     Box(
                                         modifier = Modifier
@@ -800,13 +764,10 @@ private fun TikTokThumbnailCard(
                 }
             }
 
-            // Poster Title Style, Position, Boost/Stacked Toggles, and Character-Faithful 3D Poster Button
+            // Caption Style, Position, Color Boost, and 2–3 Line Stacked Toggles
             ThumbnailPosterStyleControls(
                 designConfig = designConfig,
-                hasReferenceFrame = hasRealVideoFrame,
-                isGeneratingAiPoster = isGeneratingAiPoster,
                 onConfigChange = onDesignConfigChange,
-                onGenerateAiPoster = onGenerateAiPoster,
                 testTagPrefix = "recap_poster"
             )
 
@@ -828,7 +789,7 @@ private fun TikTokThumbnailCard(
                 text = if (isSaved) strings.thumbnailSaved else strings.downloadThumbnail,
                 icon = if (isSaved) Icons.Rounded.CheckCircle else Icons.Rounded.Download,
                 onClick = onDownload,
-                enabled = hasBg && !isGenerating && !isGeneratingAiPoster,
+                enabled = hasBg && !isGenerating,
                 loading = isSaving,
                 height = 50.dp,
                 modifier = Modifier.fillMaxWidth(),

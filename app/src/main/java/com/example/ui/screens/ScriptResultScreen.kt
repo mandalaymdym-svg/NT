@@ -79,7 +79,6 @@ import com.example.ui.components.CinemaIconWell
 import com.example.ui.components.CinemaPrimaryButton
 import com.example.ui.components.CinemaSecondaryButton
 import com.example.ui.components.CinemaSectionCard
-import com.example.ui.components.AutoPosterGeneratingBadge
 import com.example.ui.components.CinemaStatusBadge
 import com.example.ui.components.CinemaSuccessButton
 import com.example.ui.components.PosterCaptionOverlay
@@ -115,7 +114,6 @@ fun ScriptResultScreen(
     onRegenerateThumbnail: () -> Unit,
     onSaveThumbnail: () -> Unit,
     onThumbnailDesignConfigChange: (com.example.model.ThumbnailDesignConfig) -> Unit = {},
-    onGenerateAiPoster: () -> Unit = {},
     onPrepareThumbnailForShare: (String, String, com.example.model.ThumbnailDesignConfig, (File?) -> Unit) -> Unit = { _, _, _, cb -> cb(null) }
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -491,21 +489,16 @@ fun ScriptResultScreen(
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize()
                                         )
-                                        val isAiPoster = File(path).name.startsWith("NT_3D_Poster_")
                                         Surface(
-                                            color = if (isAiPoster) Color(0xCC3B1D00) else Color(0xAA0F172A),
+                                            color = Color(0xAA0F172A),
                                             shape = CircleShape,
                                             modifier = Modifier
                                                 .align(Alignment.TopStart)
                                                 .padding(4.dp)
                                         ) {
                                             Text(
-                                                text = if (isAiPoster) "3D" else "${idx + 1}",
-                                                color = when {
-                                                    isAiPoster -> Color(0xFFFFD24C)
-                                                    isSelected -> NeonCyan
-                                                    else -> Color.White
-                                                },
+                                                text = "${idx + 1}",
+                                                color = if (isSelected) NeonCyan else Color.White,
                                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
                                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                             )
@@ -515,14 +508,6 @@ fun ScriptResultScreen(
                             }
                         }
 
-                        val hasRealVideoFrame = remember(state.thumbnailCandidatePaths, state.thumbnailRawFramePath) {
-                            (listOf(state.thumbnailRawFramePath) + state.thumbnailCandidatePaths)
-                                .filter { it.isNotBlank() }
-                                .any { path ->
-                                    val f = File(path)
-                                    f.exists() && !f.name.startsWith("NT_3D_Poster_")
-                                }
-                        }
                         val previewColorFilter = rememberPosterColorFilter(state.thumbnailDesignConfig.posterColorBoost)
 
                         if (state.thumbnailRawFramePath.isNotBlank() && File(state.thumbnailRawFramePath).exists()) {
@@ -551,20 +536,13 @@ fun ScriptResultScreen(
                                         fontFamily = subtitleFontFamily,
                                         designConfig = state.thumbnailDesignConfig
                                     )
-                                    AutoPosterGeneratingBadge(
-                                        visible = state.isGeneratingAiPoster,
-                                        modifier = Modifier.align(Alignment.BottomCenter)
-                                    )
                                 }
                             }
                         }
 
                         ThumbnailPosterStyleControls(
                             designConfig = state.thumbnailDesignConfig,
-                            hasReferenceFrame = hasRealVideoFrame,
-                            isGeneratingAiPoster = state.isGeneratingAiPoster,
                             onConfigChange = onThumbnailDesignConfigChange,
-                            onGenerateAiPoster = onGenerateAiPoster,
                             testTagPrefix = "promo_poster"
                         )
 
@@ -595,7 +573,7 @@ fun ScriptResultScreen(
                             },
                             icon = if (state.savedThumbnailUri != null) Icons.Rounded.CheckCircle else Icons.Rounded.Download,
                             onClick = onSaveThumbnail,
-                            enabled = state.thumbnailRawFramePath.isNotBlank() && !state.isGeneratingAiPoster,
+                            enabled = state.thumbnailRawFramePath.isNotBlank(),
                             loading = state.isSavingThumbnail,
                             modifier = Modifier.fillMaxWidth(),
                             testTag = "promo_download_thumb_btn"
@@ -622,7 +600,7 @@ fun ScriptResultScreen(
                                     }
                                 }
                             },
-                            enabled = state.thumbnailRawFramePath.isNotBlank() && !state.isGeneratingAiPoster,
+                            enabled = state.thumbnailRawFramePath.isNotBlank(),
                             accentColor = NeonCyan,
                             modifier = Modifier.fillMaxWidth(),
                             testTag = "promo_share_thumb_btn"

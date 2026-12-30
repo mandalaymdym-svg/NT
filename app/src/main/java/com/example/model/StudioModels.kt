@@ -656,8 +656,7 @@ data class ThumbnailDesignConfig(
     val titleStyle: ThumbnailTitleStyle = ThumbnailTitleStyle.GOLD_POSTER,
     val titlePosition: ThumbnailTitlePosition = ThumbnailTitlePosition.TOP,
     val posterColorBoost: Boolean = true,
-    val stackedTitle: Boolean = true,
-    val autoGenerate3DPosterOnRender: Boolean = true
+    val stackedTitle: Boolean = true
 )
 
 data class PromoClipState(
@@ -689,7 +688,6 @@ data class PromoClipState(
     val thumbnailCandidatePaths: List<String> = emptyList(),
     val thumbnailRawFramePath: String = "",
     val isGeneratingThumbnail: Boolean = false,
-    val isGeneratingAiPoster: Boolean = false,
     val isSavingThumbnail: Boolean = false,
     val savedThumbnailUri: String? = null,
     val thumbnailDesignConfig: ThumbnailDesignConfig = ThumbnailDesignConfig(),

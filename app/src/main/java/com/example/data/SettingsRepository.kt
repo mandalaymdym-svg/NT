@@ -476,7 +476,6 @@ class SettingsRepository(
         put("titlePosition", c.titlePosition.name)
         put("posterColorBoost", c.posterColorBoost)
         put("stackedTitle", c.stackedTitle)
-        put("autoGenerate3DPosterOnRender", c.autoGenerate3DPosterOnRender)
     }.toString()
 
     private fun decodeThumbnailDesignConfig(raw: String?): ThumbnailDesignConfig? {
@@ -489,8 +488,7 @@ class SettingsRepository(
                 titlePosition = runCatching { ThumbnailTitlePosition.valueOf(j.optString("titlePosition")) }
                     .getOrDefault(ThumbnailTitlePosition.TOP),
                 posterColorBoost = j.optBoolean("posterColorBoost", true),
-                stackedTitle = j.optBoolean("stackedTitle", true),
-                autoGenerate3DPosterOnRender = j.optBoolean("autoGenerate3DPosterOnRender", true)
+                stackedTitle = j.optBoolean("stackedTitle", true)
             )
         }.getOrNull()
     }

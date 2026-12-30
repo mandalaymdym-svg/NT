@@ -309,10 +309,7 @@ private fun resolveComposePosterPalette(style: ThumbnailTitleStyle): ComposePost
 @Composable
 fun ThumbnailPosterStyleControls(
     designConfig: ThumbnailDesignConfig,
-    hasReferenceFrame: Boolean,
-    isGeneratingAiPoster: Boolean,
     onConfigChange: (ThumbnailDesignConfig) -> Unit,
-    onGenerateAiPoster: () -> Unit,
     modifier: Modifier = Modifier,
     testTagPrefix: String = "poster"
 ) {
@@ -325,9 +322,8 @@ fun ThumbnailPosterStyleControls(
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // 1. Title Style Chips
         Text(
-            text = "Poster စာလုံးဒီဇိုင်း (Title Style)",
+            text = "Thumbnail စာလုံးဒီဇိုင်း (Caption Style)",
             style = MaterialTheme.typography.labelSmall,
             color = SoftBlueText,
             fontWeight = FontWeight.SemiBold
@@ -380,7 +376,6 @@ fun ThumbnailPosterStyleControls(
             }
         }
 
-        // 2. Position + Poster Boost / Stacked toggles
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -483,169 +478,6 @@ fun ThumbnailPosterStyleControls(
                     selectedBorderColor = GoldAccent
                 ),
                 modifier = Modifier.testTag("${testTagPrefix}_toggle_stacked")
-            )
-
-            FilterChip(
-                selected = designConfig.autoGenerate3DPosterOnRender,
-                onClick = {
-                    onConfigChange(designConfig.copy(autoGenerate3DPosterOnRender = !designConfig.autoGenerate3DPosterOnRender))
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = "Auto generate 3D poster after render",
-                        modifier = Modifier.size(16.dp)
-                    )
-                },
-                label = {
-                    Text(
-                        text = "Render ပြီး Auto 3D",
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1
-                    )
-                },
-                colors = FilterChipDefaults.filterChipColors(
-                    containerColor = DeepNavy.copy(alpha = 0.7f),
-                    labelColor = SoftBlueText,
-                    iconColor = SoftBlueText,
-                    selectedContainerColor = GoldAccent.copy(alpha = 0.24f),
-                    selectedLabelColor = GoldAccent,
-                    selectedLeadingIconColor = GoldAccent
-                ),
-                border = FilterChipDefaults.filterChipBorder(
-                    enabled = true,
-                    selected = designConfig.autoGenerate3DPosterOnRender,
-                    borderColor = OutlineCyanGlow.copy(alpha = 0.28f),
-                    selectedBorderColor = GoldAccent
-                ),
-                modifier = Modifier.testTag("${testTagPrefix}_toggle_auto_3d")
-            )
-        }
-
-        // 3. Manual re-generate 3D AI Poster button (auto-runs after Render Video when toggle is ON)
-        Surface(
-            color = Color.Transparent,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(
-                    Brush.horizontalGradient(
-                        if (!isGeneratingAiPoster) {
-                            listOf(Color(0xFF422306), Color(0xFF5C3208), Color(0xFF28190A))
-                        } else {
-                            listOf(Color(0xFF2A2116), Color(0xFF2A2116))
-                        }
-                    )
-                )
-                .border(
-                    width = 1.2.dp,
-                    brush = Brush.horizontalGradient(
-                        listOf(GoldAccent.copy(alpha = 0.85f), FireAccent.copy(alpha = 0.75f), GoldAccent.copy(alpha = 0.85f))
-                    ),
-                    shape = RoundedCornerShape(12.dp)
-                )
-                .clickable(enabled = !isGeneratingAiPoster, onClick = onGenerateAiPoster)
-                .testTag("generate_ai_poster_btn")
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                if (isGeneratingAiPoster) {
-                    CircularProgressIndicator(
-                        color = GoldAccent,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = if (hasReferenceFrame) {
-                            "Video ဇာတ်ကောင်များကို 3D Model ထုတ်နေ..."
-                        } else {
-                            "AI 3D Poster ပုံထုတ်နေ..."
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = GoldAccent,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = "Generate 3D Character Poster",
-                        tint = GoldAccent,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = if (hasReferenceFrame) {
-                            "Video ဇာတ်ကောင်များအတိုင်း 3D Poster ထုတ်"
-                        } else {
-                            "AI 3D Poster ပုံထုတ်"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color(0xFFFFF3C2),
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-
-        Text(
-            text = if (designConfig.autoGenerate3DPosterOnRender) {
-                "Render Video ပြီးတာနဲ့ ရွေးထားတဲ့ Style အတိုင်း Video ဇာတ်ကောင်များကို 3D Poster အလိုအလျောက် တန်းထုတ်ပေးပါမည် (ခလုတ်ထပ်နှိပ်စရာမလိုပါ)။"
-            } else if (hasReferenceFrame) {
-                "Auto 3D ပိတ်ထားပါသည်။ လိုအပ်မှသာ အပေါ်ကခလုတ်ကို နှိပ်ပြီး 3D Poster ထုတ်နိုင်ပါသည်။"
-            } else {
-                "Gemini API Key ရှိပါက Video ဇာတ်ကောင်များကို ပိုမိုတူညီစွာ 3D Model ပြောင်းထုတ်ပေးနိုင်ပါသည်။"
-            },
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, lineHeight = 14.sp),
-            color = SoftBlueText.copy(alpha = 0.85f)
-        )
-    }
-}
-
-/**
- * Translucent status badge overlaid at the bottom of the 9:16 preview while
- * the character-faithful 3D poster is automatically generating right after Render Video.
- */
-@Composable
-fun AutoPosterGeneratingBadge(
-    visible: Boolean,
-    modifier: Modifier = Modifier
-) {
-    if (!visible) return
-    Surface(
-        color = Color(0xD6261402),
-        shape = RoundedCornerShape(999.dp),
-        modifier = modifier
-            .padding(bottom = 10.dp, start = 8.dp, end = 8.dp)
-            .border(1.dp, GoldAccent.copy(alpha = 0.85f), RoundedCornerShape(999.dp))
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            CircularProgressIndicator(
-                color = GoldAccent,
-                strokeWidth = 2.dp,
-                modifier = Modifier.size(12.dp)
-            )
-            Text(
-                text = "3D Poster Auto ထုတ်နေ...",
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
-                color = Color(0xFFFFF3C2),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
             )
         }
     }

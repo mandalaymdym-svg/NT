@@ -1,11 +1,9 @@
 package com.example
 
 import com.example.media.ThumbnailGenerator
-import com.example.model.ContentTone
 import com.example.model.ThumbnailDesignConfig
 import com.example.model.ThumbnailTitlePosition
 import com.example.model.ThumbnailTitleStyle
-import com.example.network.PosterImageGenerator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -20,7 +18,6 @@ class ThumbnailPosterTest {
         assertEquals(ThumbnailTitlePosition.TOP, cfg.titlePosition)
         assertTrue(cfg.posterColorBoost)
         assertTrue(cfg.stackedTitle)
-        assertTrue(cfg.autoGenerate3DPosterOnRender)
     }
 
     @Test
@@ -50,31 +47,5 @@ class ThumbnailPosterTest {
             "Second line must not start with a Myanmar combining mark (0x${firstCharOfSecondLine.toString(16)})",
             firstCharOfSecondLine in 0x102B..0x103E
         )
-    }
-
-    @Test
-    fun referenceStylizationPrompt_preservesVideoCharactersAndForbidsText() {
-        val prompt = PosterImageGenerator.buildReferenceStylizationPrompt(
-            storyContext = "ဒီဇာတ်လမ်းမှာ ဇာတ်ကောင်နှစ်ယောက် ပြိုင်ဆိုင်ကြတယ်",
-            tone = ContentTone.ROMANCE
-        )
-        assertTrue(prompt.contains("EXACT characters", ignoreCase = true))
-        assertTrue(prompt.contains("reference video frame", ignoreCase = true))
-        assertTrue(prompt.contains("3D CGI", ignoreCase = true))
-        assertTrue(prompt.contains("NO text", ignoreCase = true))
-        assertTrue(prompt.contains("NO subtitles", ignoreCase = true))
-        assertTrue(prompt.contains("NO watermarks", ignoreCase = true))
-    }
-
-    @Test
-    fun fallbackPosterPrompt_stripsNonAsciiMyanmarTextAndForbidsText() {
-        val prompt = PosterImageGenerator.buildFallbackPosterPrompt(
-            storyContext = "မြန်မာစာသား Hero rescues friend at night",
-            tone = ContentTone.THRILLER
-        )
-        assertTrue(prompt.contains("Hero rescues friend at night"))
-        assertFalse(prompt.contains("မြန်မာ"))
-        assertTrue(prompt.contains("NO text", ignoreCase = true))
-        assertTrue(prompt.contains("NO watermarks", ignoreCase = true))
     }
 }

@@ -455,10 +455,9 @@ private fun StudioShell(
                     onPostCaptionChange = studioViewModel::updateThumbnailPostCaption,
                     onHashtagsChange = studioViewModel::updateThumbnailHashtagsText,
                     onSelectThumbnailCandidate = studioViewModel::selectThumbnailCandidate,
-                    onRegenerateThumbnail = { studioViewModel.generateTikTokThumbnailAndHashtags(forceRegenerate = true, autoGenerate3DPoster = true) },
+                    onRegenerateThumbnail = { studioViewModel.generateTikTokThumbnailAndHashtags(forceRegenerate = true) },
                     onDownloadThumbnail = studioViewModel::downloadThumbnailToGallery,
                     onThumbnailDesignConfigChange = studioViewModel::updateThumbnailDesignConfig,
-                    onGenerateAiPoster = studioViewModel::generateAiPosterForRecap,
                     onPrepareThumbnailForShare = studioViewModel::prepareCaptionedThumbnailFile
                 )
             }
@@ -513,7 +512,7 @@ private fun StudioShell(
                     onSelectThumbnailCandidate = studioViewModel::selectPromoThumbnailCandidate,
                     onThumbnailCaptionChange = studioViewModel::updatePromoThumbnailCaption,
                     onHashtagsChange = studioViewModel::updatePromoHashtagsText,
-                    onRegenerateThumbnail = { studioViewModel.generatePromoThumbnailAndHashtags(autoGenerate3DPoster = true) },
+                    onRegenerateThumbnail = { studioViewModel.generatePromoThumbnailAndHashtags() },
                     onSaveThumbnail = studioViewModel::savePromoThumbnailToGallery,
                     onViewLastResult = {
                         if (uiState.promoClipState.isRenderingClip) {
@@ -565,10 +564,9 @@ private fun StudioShell(
                     onThumbnailCaptionChange = studioViewModel::updatePromoThumbnailCaption,
                     onPostCaptionChange = studioViewModel::updatePromoPostCaption,
                     onHashtagsChange = studioViewModel::updatePromoHashtagsText,
-                    onRegenerateThumbnail = { studioViewModel.generatePromoThumbnailAndHashtags(autoGenerate3DPoster = true) },
+                    onRegenerateThumbnail = { studioViewModel.generatePromoThumbnailAndHashtags() },
                     onSaveThumbnail = studioViewModel::savePromoThumbnailToGallery,
                     onThumbnailDesignConfigChange = studioViewModel::updatePromoThumbnailDesignConfig,
-                    onGenerateAiPoster = studioViewModel::generateAiPosterForPromo,
                     onPrepareThumbnailForShare = studioViewModel::prepareCaptionedThumbnailFile
                 )
             }
