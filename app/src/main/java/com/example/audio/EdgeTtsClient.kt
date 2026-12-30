@@ -21,7 +21,9 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.roundToInt
@@ -31,9 +33,13 @@ import kotlin.math.roundToInt
  * (`my-MM-NilarNeural` and `my-MM-ThihaNeural`) with zero API key requirement.
  * Audio arrives as 24kHz mono MP3 frames and is decoded to WAV locally for seamless
  * compatibility with the rest of the NT Recap timeline/cleaning pipeline.
+ *
+ * Uses a bounded keep-alive WebSocket pool so sequential dialogue lines reuse open
+ * WSS connections and skip repeated TLS + HTTP Upgrade + `speech.config` handshakes.
  */
 class EdgeTtsClient(
-    private val client: OkHttpClient
+    private val client: OkHttpClient,
+    private val wsFactory: WebSocket.Factory = client
 ) {
     companion object {
         const val TRUSTED_CLIENT_TOKEN = EdgeSecMsGecV2.TRUSTED_CLIENT_TOKEN
@@ -48,7 +54,10 @@ class EdgeTtsClient(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0"
         private const val OUTPUT_FORMAT = "audio-24khz-48kbitrate-mono-mp3"
-        private const val TIMEOUT_MS = 35_000L
+        private const val TIMEOUT_MS = 22_000L
+        private const val MAX_IDLE_SOCKETS = 8
+        private const val IDLE_SOCKET_TTL_MS = 25_000L
+        private const val MAX_REUSES_PER_SOCKET = 12
 
         internal fun generateSecMsGec(
             unixSeconds: Long = EdgeSecMsGecV2.currentAdjustedUnixSeconds()
@@ -113,6 +122,61 @@ class EdgeTtsClient(
         }
     }
 
+    private class ActiveTurn(
+        val audioBuffer: ByteArrayOutputStream = ByteArrayOutputStream(32 * 1024),
+        val finished: AtomicBoolean = AtomicBoolean(false),
+        val onComplete: (ByteArray) -> Unit,
+        val onError: (Throwable) -> Unit
+    )
+
+    private class PooledEdgeSocket(
+        val alive: AtomicBoolean = AtomicBoolean(true),
+        @Volatile var lastUsedMs: Long = System.currentTimeMillis(),
+        @Volatile var reuseCount: Int = 0,
+        val activeTurn: AtomicReference<ActiveTurn?> = AtomicReference(null),
+        @Volatile var webSocket: WebSocket? = null
+    ) {
+        fun closeQuietly() {
+            alive.set(false)
+            activeTurn.set(null)
+            runCatching { webSocket?.close(1000, "idle_evict") }
+        }
+    }
+
+    private val idlePool = ConcurrentLinkedQueue<PooledEdgeSocket>()
+
+    internal fun idleSocketCount(): Int = idlePool.size
+
+    fun closeIdleConnections() {
+        while (true) {
+            val sock = idlePool.poll() ?: break
+            sock.closeQuietly()
+        }
+    }
+
+    private fun pollReusableSocket(): PooledEdgeSocket? {
+        val now = System.currentTimeMillis()
+        while (true) {
+            val sock = idlePool.poll() ?: return null
+            val expired = (now - sock.lastUsedMs) > IDLE_SOCKET_TTL_MS ||
+                sock.reuseCount >= MAX_REUSES_PER_SOCKET
+            if (sock.alive.get() && sock.webSocket != null && !expired) {
+                return sock
+            }
+            sock.closeQuietly()
+        }
+    }
+
+    private fun releaseSocket(sock: PooledEdgeSocket) {
+        if (!sock.alive.get() || sock.reuseCount >= MAX_REUSES_PER_SOCKET || idlePool.size >= MAX_IDLE_SOCKETS) {
+            sock.closeQuietly()
+            return
+        }
+        sock.activeTurn.set(null)
+        sock.lastUsedMs = System.currentTimeMillis()
+        idlePool.offer(sock)
+    }
+
     suspend fun synthesizeToWav(
         text: String,
         preset: EdgeVoicePreset,
@@ -163,25 +227,89 @@ class EdgeTtsClient(
         speakingSpeed: Float,
         allowSkewRetry: Boolean = true
     ): ByteArray {
+        val pooled = pollReusableSocket()
+        if (pooled != null) {
+            try {
+                return streamOnPooledSocket(pooled, text, voiceId, speakingSpeed)
+            } catch (ce: CancellationException) {
+                pooled.closeQuietly()
+                throw ce
+            } catch (_: Exception) {
+                // Server may close idle WSS after turn.end — discard and retry cleanly on a fresh socket.
+                pooled.closeQuietly()
+            }
+        }
+
         return try {
-            streamEdgeMp3BytesOnce(text, voiceId, speakingSpeed)
+            streamOnFreshSocket(text, voiceId, speakingSpeed)
         } catch (e: EdgeHandshakeClockSkewException) {
             val adjusted = EdgeSecMsGecV2.adjustClockSkewFromServerDate(e.serverDateHeader)
             if (allowSkewRetry && adjusted) {
-                streamEdgeMp3BytesOnce(text, voiceId, speakingSpeed)
+                streamOnFreshSocket(text, voiceId, speakingSpeed)
             } else {
                 throw e
             }
         }
     }
 
-    private suspend fun streamEdgeMp3BytesOnce(
+    private fun buildSsmlFrame(text: String, voiceId: String, speakingSpeed: Float): String {
+        val reqId = UUID.randomUUID().toString().replace("-", "")
+        val ts = jsUtcTimestamp()
+        val ssml = buildSsml(text, voiceId, speakingSpeed)
+        return buildString(ssml.length + 128) {
+            append("X-RequestId:").append(reqId).append("\r\n")
+            append("Content-Type:application/ssml+xml\r\n")
+            append("X-Timestamp:").append(ts).append("Z\r\n")
+            append("Path:ssml\r\n\r\n")
+            append(ssml)
+        }
+    }
+
+    private suspend fun streamOnPooledSocket(
+        sock: PooledEdgeSocket,
+        text: String,
+        voiceId: String,
+        speakingSpeed: Float
+    ): ByteArray = suspendCancellableCoroutine { cont ->
+        val ws = sock.webSocket
+        if (ws == null || !sock.alive.get()) {
+            cont.resumeWithException(IllegalStateException("Pooled Edge socket already closed"))
+            return@suspendCancellableCoroutine
+        }
+
+        val turn = ActiveTurn(
+            onComplete = { collected ->
+                sock.reuseCount++
+                releaseSocket(sock)
+                if (cont.isActive) cont.resume(collected)
+            },
+            onError = { err ->
+                sock.closeQuietly()
+                if (cont.isActive) cont.resumeWithException(err)
+            }
+        )
+        sock.activeTurn.set(turn)
+        val sent = runCatching { ws.send(buildSsmlFrame(text, voiceId, speakingSpeed)) }.getOrDefault(false)
+        if (!sent) {
+            sock.closeQuietly()
+            if (cont.isActive) {
+                cont.resumeWithException(IllegalStateException("Pooled Edge socket send failed"))
+            }
+            return@suspendCancellableCoroutine
+        }
+
+        cont.invokeOnCancellation {
+            turn.finished.set(true)
+            sock.closeQuietly()
+        }
+    }
+
+    private suspend fun streamOnFreshSocket(
         text: String,
         voiceId: String,
         speakingSpeed: Float
     ): ByteArray = suspendCancellableCoroutine { cont ->
         val connId = UUID.randomUUID().toString().replace("-", "")
-        val reqId = UUID.randomUUID().toString().replace("-", "")
         val gec = generateSecMsGec()
         val muid = EdgeSecMsGecV2.generateMuid()
         val url = "$WSS_BASE_URL?TrustedClientToken=$TRUSTED_CLIENT_TOKEN" +
@@ -198,11 +326,23 @@ class EdgeTtsClient(
             .header("Cookie", "muid=$muid;")
             .build()
 
-        val audioBuffer = ByteArrayOutputStream(32 * 1024)
-        val finished = AtomicBoolean(false)
+        val sock = PooledEdgeSocket()
+        val initialTurn = ActiveTurn(
+            onComplete = { collected ->
+                sock.reuseCount++
+                releaseSocket(sock)
+                if (cont.isActive) cont.resume(collected)
+            },
+            onError = { err ->
+                sock.closeQuietly()
+                if (cont.isActive) cont.resumeWithException(err)
+            }
+        )
+        sock.activeTurn.set(initialTurn)
 
-        val ws = client.newWebSocket(request, object : WebSocketListener() {
+        val ws = wsFactory.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                sock.webSocket = webSocket
                 val ts = jsUtcTimestamp()
                 val configMsg = buildString {
                     append("X-Timestamp:").append(ts).append("\r\n")
@@ -210,77 +350,69 @@ class EdgeTtsClient(
                     append("Path:speech.config\r\n\r\n")
                     append("""{"context":{"synthesis":{"audio":{"metadataoptions":{"sentenceBoundaryEnabled":"false","wordBoundaryEnabled":"false"},"outputFormat":"$OUTPUT_FORMAT"}}}}""")
                 }
-                val ssml = buildSsml(text, voiceId, speakingSpeed)
-                val ssmlMsg = buildString {
-                    append("X-RequestId:").append(reqId).append("\r\n")
-                    append("Content-Type:application/ssml+xml\r\n")
-                    append("X-Timestamp:").append(ts).append("Z\r\n")
-                    append("Path:ssml\r\n\r\n")
-                    append(ssml)
-                }
+                val ssmlMsg = buildSsmlFrame(text, voiceId, speakingSpeed)
                 webSocket.send(configMsg)
                 webSocket.send(ssmlMsg)
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                val turn = sock.activeTurn.get() ?: return
                 val chunk = extractAudioPayloadFromBinaryFrame(bytes.toByteArray())
                 if (chunk != null && chunk.isNotEmpty()) {
-                    synchronized(audioBuffer) {
-                        audioBuffer.write(chunk)
+                    synchronized(turn.audioBuffer) {
+                        turn.audioBuffer.write(chunk)
                     }
                 }
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                if (text.contains("Path:turn.end")) {
-                    if (finished.compareAndSet(false, true)) {
-                        val collected = synchronized(audioBuffer) { audioBuffer.toByteArray() }
-                        webSocket.close(1000, "done")
-                        if (cont.isActive) {
-                            cont.resume(collected)
-                        }
-                    }
+                if (!text.contains("Path:turn.end")) return
+                val turn = sock.activeTurn.get() ?: return
+                if (turn.finished.compareAndSet(false, true)) {
+                    val collected = synchronized(turn.audioBuffer) { turn.audioBuffer.toByteArray() }
+                    turn.onComplete(collected)
                 }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                if (finished.compareAndSet(false, true)) {
-                    val collected = synchronized(audioBuffer) { audioBuffer.toByteArray() }
-                    if (cont.isActive) {
-                        if (collected.size >= 256) {
-                            cont.resume(collected)
-                        } else {
-                            cont.resumeWithException(
-                                IllegalStateException("Edge TTS closed prematurely ($code $reason)")
-                            )
-                        }
+                sock.alive.set(false)
+                val turn = sock.activeTurn.getAndSet(null) ?: return
+                if (turn.finished.compareAndSet(false, true)) {
+                    val collected = synchronized(turn.audioBuffer) { turn.audioBuffer.toByteArray() }
+                    if (collected.size >= 256) {
+                        turn.onComplete(collected)
+                    } else {
+                        turn.onError(IllegalStateException("Edge TTS closed prematurely ($code $reason)"))
                     }
                 }
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                if (finished.compareAndSet(false, true)) {
+                sock.alive.set(false)
+                val turn = sock.activeTurn.getAndSet(null) ?: return
+                if (turn.finished.compareAndSet(false, true)) {
                     val code = response?.code
                     val codeInfo = code?.let { "HTTP $it " }.orEmpty()
                     val serverDate = response?.header("Date")
-                    if (cont.isActive) {
-                        val err = if (code == 403 && !serverDate.isNullOrBlank()) {
-                            EdgeHandshakeClockSkewException(
-                                "${codeInfo}${t.message ?: "WebSocket rejected"}",
-                                serverDateHeader = serverDate,
-                                cause = t
-                            )
-                        } else {
-                            IllegalStateException("${codeInfo}${t.message ?: "WebSocket error"}", t)
-                        }
-                        cont.resumeWithException(err)
+                    val err = if (code == 403 && !serverDate.isNullOrBlank()) {
+                        EdgeHandshakeClockSkewException(
+                            "${codeInfo}${t.message ?: "WebSocket rejected"}",
+                            serverDateHeader = serverDate,
+                            cause = t
+                        )
+                    } else {
+                        IllegalStateException("${codeInfo}${t.message ?: "WebSocket error"}", t)
                     }
+                    turn.onError(err)
                 }
             }
         })
+        sock.webSocket = ws
 
         cont.invokeOnCancellation {
-            finished.set(true)
+            initialTurn.finished.set(true)
+            sock.alive.set(false)
+            sock.activeTurn.set(null)
             runCatching { ws.cancel() }
         }
     }

@@ -1257,17 +1257,17 @@ class StudioViewModel(
                 } else {
                     val activeVoiceLabel = settings.activeVoiceLabel()
                     val ttsConcurrency = when (settings.voiceEngine) {
-                        com.example.model.VoiceEngine.EDGE_TTS -> 2
-                        com.example.model.VoiceEngine.NARA_MINI_V1 -> 3
+                        com.example.model.VoiceEngine.EDGE_TTS -> 8
+                        com.example.model.VoiceEngine.NARA_MINI_V1 -> 5
                     }
                     markStep(
                         currentStep,
                         PipelineStepStatus.IN_PROGRESS,
-                        "မြန်မာအသံ ($activeVoiceLabel) ထုတ်လုပ်နေသည်..."
+                        "မြန်မာအသံ ($activeVoiceLabel) အမြန်ထုတ်လုပ်နေသည်..."
                     )
                     // Wait only briefly for warm-up if still running, otherwise start synthesizing immediately
                     if (warmUpJob != null && warmUpJob.isActive) {
-                        runCatching { withTimeout(1_500L) { warmUpJob.join() } }
+                        runCatching { withTimeout(800L) { warmUpJob.join() } }
                     }
                     val synthesized = synthesizeSegmentsConcurrently(
                         segments = translatedSegments,
@@ -1296,10 +1296,9 @@ class StudioViewModel(
                         },
                         onSegmentDone = { completedCount, totalCount, measuredMs ->
                             val stepFrac = completedCount.toFloat() / totalCount.toFloat()
-                            updateProgress(
-                                0.58f + stepFrac * 0.22f,
-                                "မြန်မာအသံ ထုတ်လုပ်နေသည် $completedCount/$totalCount (${measuredMs}ms)..."
-                            )
+                            val msg = "မြန်မာအသံ ထုတ်လုပ်နေသည် $completedCount/$totalCount (${measuredMs}ms)"
+                            markStep(currentStep, PipelineStepStatus.IN_PROGRESS, msg)
+                            updateProgress(0.58f + stepFrac * 0.22f, "$msg...")
                         }
                     )
                     voicedSegments.addAll(synthesized)
@@ -3624,6 +3623,47 @@ class StudioViewModel(
     }
 }
 
+/**
+ * Only trigger slow extra LLM-condense + TTS re-synthesis when the voiceover overflows
+ * beyond what local pitch-preserving auto-sync speed (1.28x) can already fit smoothly.
+ */
+internal fun shouldRetryCondensedSynthesis(
+    measuredMs: Long,
+    maxAllowedWindowMs: Long,
+    textLength: Int
+): Boolean {
+    if (textLength <= 8) return false
+    val autoSyncCapMs = (maxAllowedWindowMs.coerceAtLeast(450L) * 1.28f).toLong() + 180L
+    return measuredMs > autoSyncCapMs
+}
+
+private data class PhaseOneResult(
+    val index: Int,
+    val seg: TranscriptSegment,
+    val audioOut: File,
+    val maxAllowedWindowMs: Long,
+    val textToSpeak: String,
+    val providerUsed: String,
+    val voiceIdUsed: String,
+    val detectedLanguage: com.example.model.DetectedLanguage,
+    val measuredMs: Long,
+    val needsCondenseRetry: Boolean
+)
+
+private data class CachedSynthClip(
+    val sourceFile: File,
+    val measuredMs: Long,
+    val providerUsed: String,
+    val voiceIdUsed: String,
+    val detectedLanguage: com.example.model.DetectedLanguage
+)
+
+private fun normalizeTtsCacheKey(text: String, settings: ApiSettings): String {
+    val collapsed = text.trim().replace(Regex("""\s+"""), " ")
+    val speedBucket = ((settings.speakingSpeed.coerceIn(0.80f, 1.25f) * 100f).toInt())
+    return "${settings.voiceEngine.name}|${settings.activeVoiceId()}|$speedBucket|$collapsed"
+}
+
 internal suspend fun synthesizeSegmentsConcurrently(
     segments: List<TranscriptSegment>,
     totalDurationMs: Long,
@@ -3632,38 +3672,46 @@ internal suspend fun synthesizeSegmentsConcurrently(
     settings: ApiSettings,
     huggingFaceToken: String,
     baseUrlOverride: String,
-    maxConcurrency: Int = 3,
+    maxConcurrency: Int = 5,
     measureDurationMs: suspend (String) -> Long,
     condenseSegment: suspend (TranscriptSegment, Double) -> String?,
     onSegmentDone: (completedCount: Int, totalCount: Int, measuredMs: Long) -> Unit = { _, _, _ -> }
 ): List<TranscriptSegment> = coroutineScope {
     if (segments.isEmpty()) return@coroutineScope emptyList()
-    val semaphore = Semaphore(maxConcurrency.coerceIn(1, 6))
+    val semaphore = Semaphore(maxConcurrency.coerceIn(1, 10))
     val doneCounter = AtomicInteger(0)
     val total = segments.size
 
-    segments.mapIndexed { i, seg ->
-        async {
-            semaphore.withPermit {
-                val audioOut = File(workDir, "nara_vo_$i.wav")
-                var textToSpeak = seg.burmeseText.ifBlank { seg.originalText }
+    // Single-flight cache: repeated identical lines share one network TTS call and copy the WAV locally.
+    val synthCache = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<CachedSynthClip>>()
 
-                val existingMs = if (
-                    seg.voiceAudioPath == audioOut.absolutePath &&
-                    audioOut.exists() &&
-                    audioOut.length() > 512L
+    suspend fun synthesizeWithDedupe(
+        textToSpeak: String,
+        audioOut: File
+    ): CachedSynthClip {
+        val cacheKey = normalizeTtsCacheKey(textToSpeak, settings)
+        while (true) {
+            val existingDeferred = synthCache[cacheKey]
+            if (existingDeferred != null) {
+                val cached = existingDeferred.await()
+                if (cached.sourceFile.absolutePath != audioOut.absolutePath &&
+                    cached.sourceFile.exists() &&
+                    cached.sourceFile.length() > 512L
                 ) {
-                    measureDurationMs(audioOut.absolutePath)
-                } else {
-                    0L
+                    cached.sourceFile.copyTo(audioOut, overwrite = true)
+                    return cached.copy(sourceFile = audioOut)
                 }
+                // Cached file disappeared — evict and synthesize fresh.
+                synthCache.remove(cacheKey, existingDeferred)
+                continue
+            }
 
-                var providerUsed = seg.providerUsed.ifBlank { settings.voiceEngine.label }
-                var voiceIdUsed = seg.voiceIdUsed.ifBlank { settings.activeVoiceId() }
-                var detectedLanguage = seg.detectedLanguage
-                var measuredMs = existingMs
+            val mine = kotlinx.coroutines.CompletableDeferred<CachedSynthClip>()
+            val raced = synthCache.putIfAbsent(cacheKey, mine)
+            if (raced != null) continue
 
-                if (measuredMs <= 0L) {
+            return try {
+                val clip = semaphore.withPermit {
                     val outcome = voiceoverRouter.synthesizeSegment(
                         text = textToSpeak,
                         settings = settings,
@@ -3671,37 +3719,140 @@ internal suspend fun synthesizeSegmentsConcurrently(
                         baseUrlOverride = baseUrlOverride,
                         outputAudioFile = audioOut
                     )
-                    providerUsed = outcome.providerUsed
-                    voiceIdUsed = outcome.voiceIdUsed
-                    detectedLanguage = outcome.detectedLanguage
-                    measuredMs = measureDurationMs(audioOut.absolutePath)
-                    if (measuredMs <= 0L) {
+                    val measured = measureDurationMs(audioOut.absolutePath)
+                    if (measured <= 0L) {
                         throw IllegalStateException("အသံဖိုင် Duration တိုင်းတာ၍ မရပါ (${audioOut.name})။")
                     }
+                    CachedSynthClip(
+                        sourceFile = audioOut,
+                        measuredMs = measured,
+                        providerUsed = outcome.providerUsed,
+                        voiceIdUsed = outcome.voiceIdUsed,
+                        detectedLanguage = outcome.detectedLanguage
+                    )
                 }
+                mine.complete(clip)
+                clip
+            } catch (t: Throwable) {
+                synthCache.remove(cacheKey, mine)
+                mine.completeExceptionally(t)
+                throw t
+            }
+        }
+    }
 
-                val originalWindowMs = (seg.endMs - seg.startMs).coerceAtLeast(450L)
-                val nextStart = segments.getOrNull(i + 1)?.startMs ?: totalDurationMs
-                val gapBoundMs = (nextStart - seg.startMs - 35L).coerceAtLeast(450L)
-                val maxAllowedWindowMs = minOf(maxOf(originalWindowMs, minOf(originalWindowMs + 180L, gapBoundMs)), gapBoundMs)
+    // LPT (Longest Processing Time first) scheduling minimizes tail wait when line lengths vary.
+    val scheduledIndices = segments.indices.sortedByDescending { idx ->
+        segments[idx].burmeseText.ifBlank { segments[idx].originalText }.length
+    }
 
-                // Timing loop: condense & re-synthesize once when real spoken duration noticeably overflows (> 150ms),
-                // backing up the original WAV so a worse retry never replaces a cleaner/shorter take.
-                if (measuredMs > maxAllowedWindowMs + 150L && textToSpeak.length > 8) {
-                    val prevText = textToSpeak
-                    val prevMs = measuredMs
-                    val prevProvider = providerUsed
-                    val prevVoiceId = voiceIdUsed
-                    val prevLang = detectedLanguage
+    // Phase 1: Synthesize all segments in full parallel first — zero slow LLM calls block waiting TTS slots.
+    val phaseOneByIndex = scheduledIndices.map { i ->
+        async {
+            val seg = segments[i]
+            val audioOut = File(workDir, "nara_vo_$i.wav")
+            val textToSpeak = seg.burmeseText.ifBlank { seg.originalText }
+
+            val existingMs = if (
+                seg.voiceAudioPath == audioOut.absolutePath &&
+                audioOut.exists() &&
+                audioOut.length() > 512L
+            ) {
+                measureDurationMs(audioOut.absolutePath)
+            } else {
+                0L
+            }
+
+            var providerUsed = seg.providerUsed.ifBlank { settings.voiceEngine.label }
+            var voiceIdUsed = seg.voiceIdUsed.ifBlank { settings.activeVoiceId() }
+            var detectedLanguage = seg.detectedLanguage
+            var measuredMs = existingMs
+
+            if (measuredMs > 0L) {
+                val seedKey = normalizeTtsCacheKey(textToSpeak, settings)
+                val seedDeferred = kotlinx.coroutines.CompletableDeferred(
+                    CachedSynthClip(
+                        sourceFile = audioOut,
+                        measuredMs = measuredMs,
+                        providerUsed = providerUsed,
+                        voiceIdUsed = voiceIdUsed,
+                        detectedLanguage = detectedLanguage
+                    )
+                )
+                synthCache.putIfAbsent(seedKey, seedDeferred)
+            } else {
+                val clip = synthesizeWithDedupe(textToSpeak, audioOut)
+                providerUsed = clip.providerUsed
+                voiceIdUsed = clip.voiceIdUsed
+                detectedLanguage = clip.detectedLanguage
+                measuredMs = clip.measuredMs
+            }
+
+            val originalWindowMs = (seg.endMs - seg.startMs).coerceAtLeast(450L)
+            val nextStart = segments.getOrNull(i + 1)?.startMs ?: totalDurationMs
+            val gapBoundMs = (nextStart - seg.startMs - 35L).coerceAtLeast(450L)
+            val maxAllowedWindowMs = minOf(maxOf(originalWindowMs, minOf(originalWindowMs + 180L, gapBoundMs)), gapBoundMs)
+            val needsRetry = shouldRetryCondensedSynthesis(measuredMs, maxAllowedWindowMs, textToSpeak.length)
+
+            if (!needsRetry) {
+                val completedCount = doneCounter.incrementAndGet()
+                onSegmentDone(completedCount, total, measuredMs)
+            }
+
+            PhaseOneResult(
+                index = i,
+                seg = seg,
+                audioOut = audioOut,
+                maxAllowedWindowMs = maxAllowedWindowMs,
+                textToSpeak = textToSpeak,
+                providerUsed = providerUsed,
+                voiceIdUsed = voiceIdUsed,
+                detectedLanguage = detectedLanguage,
+                measuredMs = measuredMs,
+                needsCondenseRetry = needsRetry
+            )
+        }
+    }.awaitAll().sortedBy { it.index }
+
+    // Phase 2: Only severely overflowing lines (> 1.28x auto-sync + 180ms) condense & re-synthesize in parallel.
+    val retrySemaphore = Semaphore(maxConcurrency.coerceIn(1, 6))
+    phaseOneByIndex.map { item ->
+        if (!item.needsCondenseRetry) {
+            val hasTimingConflict = item.measuredMs > item.maxAllowedWindowMs
+            val conflictMsg = if (hasTimingConflict) {
+                "Timing Conflict: မူရင်း ${item.maxAllowedWindowMs}ms အတွင်း မြန်မာအသံ ${item.measuredMs}ms မဆံ့ပါ"
+            } else null
+            async {
+                item.seg.copy(
+                    burmeseText = item.textToSpeak,
+                    voiceAudioPath = item.audioOut.absolutePath,
+                    measuredAudioDurationMs = item.measuredMs,
+                    hasTimingConflict = hasTimingConflict,
+                    timingConflictReason = conflictMsg,
+                    detectedLanguage = item.detectedLanguage,
+                    providerUsed = item.providerUsed,
+                    voiceIdUsed = item.voiceIdUsed
+                )
+            }
+        } else {
+            async {
+                retrySemaphore.withPermit {
+                    var textToSpeak = item.textToSpeak
+                    var providerUsed = item.providerUsed
+                    var voiceIdUsed = item.voiceIdUsed
+                    var detectedLanguage = item.detectedLanguage
+                    var measuredMs = item.measuredMs
+                    val audioOut = item.audioOut
+
                     val condensed = try {
-                        condenseSegment(seg.copy(burmeseText = textToSpeak), maxAllowedWindowMs / 1000.0)
+                        condenseSegment(item.seg.copy(burmeseText = textToSpeak), item.maxAllowedWindowMs / 1000.0)
                     } catch (ce: CancellationException) {
                         throw ce
                     } catch (_: Exception) {
                         null
                     }
                     if (!condensed.isNullOrBlank() && condensed != textToSpeak && condensed.length <= textToSpeak.length) {
-                        val backupFile = File(workDir, "nara_vo_${i}_bak.wav")
+                        val backupFile = File(workDir, "nara_vo_${item.index}_bak.wav")
                         val backedUp = runCatching {
                             if (audioOut.exists()) {
                                 audioOut.copyTo(backupFile, overwrite = true)
@@ -3717,7 +3868,7 @@ internal suspend fun synthesizeSegmentsConcurrently(
                                 outputAudioFile = audioOut
                             )
                             val retryMs = measureDurationMs(audioOut.absolutePath)
-                            if (retryMs in 1..prevMs) {
+                            if (retryMs in 1..measuredMs) {
                                 textToSpeak = condensed
                                 providerUsed = retryOutcome.providerUsed
                                 voiceIdUsed = retryOutcome.voiceIdUsed
@@ -3725,46 +3876,36 @@ internal suspend fun synthesizeSegmentsConcurrently(
                                 measuredMs = retryMs
                             } else if (backedUp && backupFile.exists()) {
                                 backupFile.copyTo(audioOut, overwrite = true)
-                                textToSpeak = prevText
-                                providerUsed = prevProvider
-                                voiceIdUsed = prevVoiceId
-                                detectedLanguage = prevLang
-                                measuredMs = prevMs
                             }
                         } catch (ce: CancellationException) {
                             if (backedUp && backupFile.exists()) runCatching { backupFile.copyTo(audioOut, overwrite = true) }
                             throw ce
                         } catch (_: Exception) {
                             if (backedUp && backupFile.exists()) runCatching { backupFile.copyTo(audioOut, overwrite = true) }
-                            textToSpeak = prevText
-                            providerUsed = prevProvider
-                            voiceIdUsed = prevVoiceId
-                            detectedLanguage = prevLang
-                            measuredMs = prevMs
                         } finally {
                             runCatching { if (backupFile.exists()) backupFile.delete() }
                         }
                     }
+
+                    val hasTimingConflict = measuredMs > item.maxAllowedWindowMs
+                    val conflictMsg = if (hasTimingConflict) {
+                        "Timing Conflict: မူရင်း ${item.maxAllowedWindowMs}ms အတွင်း မြန်မာအသံ ${measuredMs}ms မဆံ့ပါ"
+                    } else null
+
+                    val completedCount = doneCounter.incrementAndGet()
+                    onSegmentDone(completedCount, total, measuredMs)
+
+                    item.seg.copy(
+                        burmeseText = textToSpeak,
+                        voiceAudioPath = audioOut.absolutePath,
+                        measuredAudioDurationMs = measuredMs,
+                        hasTimingConflict = hasTimingConflict,
+                        timingConflictReason = conflictMsg,
+                        detectedLanguage = detectedLanguage,
+                        providerUsed = providerUsed,
+                        voiceIdUsed = voiceIdUsed
+                    )
                 }
-
-                val hasTimingConflict = measuredMs > maxAllowedWindowMs
-                val conflictMsg = if (hasTimingConflict) {
-                    "Timing Conflict: မူရင်း ${maxAllowedWindowMs}ms အတွင်း မြန်မာအသံ ${measuredMs}ms မဆံ့ပါ"
-                } else null
-
-                val completedCount = doneCounter.incrementAndGet()
-                onSegmentDone(completedCount, total, measuredMs)
-
-                seg.copy(
-                    burmeseText = textToSpeak,
-                    voiceAudioPath = audioOut.absolutePath,
-                    measuredAudioDurationMs = measuredMs,
-                    hasTimingConflict = hasTimingConflict,
-                    timingConflictReason = conflictMsg,
-                    detectedLanguage = detectedLanguage,
-                    providerUsed = providerUsed,
-                    voiceIdUsed = voiceIdUsed
-                )
             }
         }
     }.awaitAll()

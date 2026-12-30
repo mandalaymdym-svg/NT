@@ -40,10 +40,10 @@ import kotlin.math.abs
 class RecapApiClient(
     private val client: OkHttpClient = OkHttpClient.Builder()
         .dispatcher(Dispatcher().apply {
-            maxRequests = 16
-            maxRequestsPerHost = 6
+            maxRequests = 24
+            maxRequestsPerHost = 12
         })
-        .connectionPool(ConnectionPool(8, 2, TimeUnit.MINUTES))
+        .connectionPool(ConnectionPool(16, 3, TimeUnit.MINUTES))
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
@@ -74,12 +74,12 @@ class RecapApiClient(
         const val NARA_PRIMARY_SPACE_URL = "https://ethanaung1-nara-tts.hf.space"
         const val NARA_MIRROR_SPACE_URL = "https://hugging-apps-nara-mini-v1-tts.hf.space"
         private const val NARA_SPACE_COOLDOWN_MS = 60_000L
-        private const val TRANSLATION_CHUNK_SIZE = 18
+        private const val TRANSLATION_CHUNK_SIZE = 24
         private const val CONTEXT_CARRYOVER_COUNT = 4
         private const val UPCOMING_PREVIEW_COUNT = 2
-        private const val TRANSLATION_MAX_CONCURRENCY = 2
+        private const val TRANSLATION_MAX_CONCURRENCY = 3
         private const val GROQ_TRANSLATION_CONCURRENCY = 1
-        private const val GROQ_CHUNK_PACING_MS = 450L
+        private const val GROQ_CHUNK_PACING_MS = 220L
         private const val MAX_RETRY_AFTER_WAIT_MS = 6_000L
 
         // Capturing-group regex (no variable-length lookbehind) for safe execution on Android ICU & JVM
@@ -569,7 +569,7 @@ class RecapApiClient(
 
         var completedJson: JSONObject? = null
         for (attempt in 0 until 120) {
-            delay(if (attempt < 5) 1200L else 2000L)
+            delay(if (attempt < 8) 800L else 1500L)
             val pollReq = Request.Builder()
                 .url(resolveApiUrl("https://api.assemblyai.com/v2/transcript/$transcriptId"))
                 .header("Authorization", key)
@@ -2002,23 +2002,36 @@ class RecapApiClient(
             validateHttpsUrl(baseUrlOverride.trim().ifBlank { NARA_PRIMARY_SPACE_URL })
         }.getOrDefault(NARA_PRIMARY_SPACE_URL)
         val candidates = orderNaraEndpoints(primaryBase)
-        for ((baseUrl, _, _) in candidates) {
-            val ok = runCatching {
-                val reqBuilder = Request.Builder()
-                    .url("$baseUrl/gradio_api/info")
-                    .get()
-                if (huggingFaceToken.isNotBlank()) {
-                    reqBuilder.header("Authorization", "Bearer ${huggingFaceToken.trim()}")
+        coroutineScope {
+            val results = candidates.mapIndexed { idx, (baseUrl, _, _) ->
+                async {
+                    val ok = runCatching {
+                        val reqBuilder = Request.Builder()
+                            .url("$baseUrl/gradio_api/info")
+                            .get()
+                        if (huggingFaceToken.isNotBlank()) {
+                            reqBuilder.header("Authorization", "Bearer ${huggingFaceToken.trim()}")
+                        }
+                        client.newCall(reqBuilder.build()).execute().use { resp ->
+                            resp.isSuccessful && resp.body?.string().orEmpty().contains("generate")
+                        }
+                    }.getOrDefault(false)
+                    if (ok) {
+                        // Only promote primary immediately; mirror stays ready as fallback.
+                        if (idx == 0) {
+                            markNaraSpaceHealthy(baseUrl)
+                        } else {
+                            naraSpaceCooldownUntilMs.remove(baseUrl)
+                        }
+                    } else {
+                        markNaraSpaceFailed(baseUrl)
+                    }
+                    Triple(idx, baseUrl, ok)
                 }
-                client.newCall(reqBuilder.build()).execute().use { resp ->
-                    resp.isSuccessful && resp.body?.string().orEmpty().contains("generate")
-                }
-            }.getOrDefault(false)
-            if (ok) {
-                markNaraSpaceHealthy(baseUrl)
-                return@withContext
-            } else {
-                markNaraSpaceFailed(baseUrl)
+            }.awaitAll()
+            val primaryOk = results.firstOrNull { it.first == 0 }?.third == true
+            if (!primaryOk) {
+                results.firstOrNull { it.third }?.let { markNaraSpaceHealthy(it.second) }
             }
         }
     }
@@ -2170,11 +2183,15 @@ class RecapApiClient(
         }
 
         val sseBody = client.newCall(sseReqBuilder.build()).execute().use { resp ->
-            val raw = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
+                val raw = resp.body?.string().orEmpty()
                 throw IllegalStateException("မြန်မာအသံ Stream HTTP ${resp.code}: ${extractErrorMsg(raw, huggingFaceToken)}")
             }
-            raw
+            val stream = resp.body?.byteStream()
+                ?: throw IllegalStateException("မြန်မာအသံ Stream ဗလာဖြစ်နေပါသည်။")
+            stream.bufferedReader(Charsets.UTF_8).use { reader ->
+                readGradioSseUntilTerminal(reader)
+            }
         }
 
         val audioUrl = validateHttpsUrl(parseGradioSseAudioUrl(sseBody, baseUrl))
@@ -2188,6 +2205,31 @@ class RecapApiClient(
             }
             resp.body?.bytes() ?: throw IllegalStateException("မြန်မာအသံ ဖိုင်ဗလာဖြစ်နေပါသည်။")
         }
+    }
+
+    /**
+     * Reads a Gradio SSE stream incrementally and stops immediately once a terminal
+     * `complete` or `error` event delivers its `data:` payload, avoiding trailing
+     * keep-alive delays after synthesis has already finished.
+     */
+    internal fun readGradioSseUntilTerminal(reader: java.io.BufferedReader): String {
+        val sb = StringBuilder(512)
+        var currentEvent = ""
+        while (true) {
+            val line = reader.readLine() ?: break
+            sb.append(line).append('\n')
+            val trimmed = line.trim()
+            when {
+                trimmed.startsWith("event:") -> currentEvent = trimmed.removePrefix("event:").trim()
+                trimmed.startsWith("data:") -> {
+                    val dataVal = trimmed.removePrefix("data:").trim()
+                    if ((currentEvent == "complete" || currentEvent == "error") && dataVal.isNotEmpty()) {
+                        break
+                    }
+                }
+            }
+        }
+        return sb.toString()
     }
 
     internal fun parseGradioSseAudioUrl(sseBody: String, baseUrl: String): String {

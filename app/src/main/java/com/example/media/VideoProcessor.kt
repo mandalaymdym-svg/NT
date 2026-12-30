@@ -188,6 +188,9 @@ object VideoProcessor {
     suspend fun measureSpeechDurationMs(path: String): Long = withContext(Dispatchers.IO) {
         val file = File(path)
         if (!file.exists() || file.length() == 0L) return@withContext 0L
+        measureWavSpeechDurationMs(file)?.let { fastMs ->
+            if (fastMs > 0L) return@withContext fastMs
+        }
         val sampleRate = 16000
         val wavPcm = decodeWavFileToMonoPcm(file, targetSampleRate = sampleRate)
         if (wavPcm != null && wavPcm.isNotEmpty()) {
@@ -202,6 +205,88 @@ object VideoProcessor {
             }
         }
         measureAudioDurationMs(path)
+    }
+
+    /**
+     * Zero-resample, zero-copy spoken-duration scanner for 16-bit PCM WAV files.
+     * Scans only leading and trailing silence from the ends of the data chunk directly
+     * at the file's native sample rate.
+     */
+    internal fun measureWavSpeechDurationMs(file: File, threshold: Int = SPEECH_TRIM_THRESHOLD): Long? {
+        return runCatching {
+            val bytes = file.readBytes()
+            if (bytes.size < 44) return@runCatching null
+            if (bytes[0] != 'R'.code.toByte() ||
+                bytes[1] != 'I'.code.toByte() ||
+                bytes[2] != 'F'.code.toByte() ||
+                bytes[3] != 'F'.code.toByte() ||
+                bytes[8] != 'W'.code.toByte() ||
+                bytes[9] != 'A'.code.toByte() ||
+                bytes[10] != 'V'.code.toByte() ||
+                bytes[11] != 'E'.code.toByte()
+            ) {
+                return@runCatching null
+            }
+
+            var channels = 1
+            var sampleRate = 0
+            var bitsPerSample = 0
+            var dataOffset = -1
+            var dataSize = 0
+            var pos = 12
+            val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            while (pos + 8 <= bytes.size) {
+                val id0 = bytes[pos]
+                val id1 = bytes[pos + 1]
+                val id2 = bytes[pos + 2]
+                val id3 = bytes[pos + 3]
+                val size = bb.getInt(pos + 4)
+                if (size < 0 || pos + 8 + size > bytes.size) break
+                if (id0 == 'f'.code.toByte() && id1 == 'm'.code.toByte() && id2 == 't'.code.toByte() && id3 == ' '.code.toByte() && size >= 16) {
+                    channels = bb.getShort(pos + 10).toInt().coerceAtLeast(1)
+                    sampleRate = bb.getInt(pos + 12)
+                    bitsPerSample = bb.getShort(pos + 22).toInt()
+                } else if (id0 == 'd'.code.toByte() && id1 == 'a'.code.toByte() && id2 == 't'.code.toByte() && id3 == 'a'.code.toByte()) {
+                    dataOffset = pos + 8
+                    dataSize = size
+                    break
+                }
+                pos += 8 + size + (size and 1)
+            }
+            if (sampleRate <= 0 || bitsPerSample != 16 || dataOffset < 0 || dataSize < channels * 2) {
+                return@runCatching null
+            }
+
+            val frameBytes = channels * 2
+            val frameCount = dataSize / frameBytes
+            if (frameCount <= 0) return@runCatching null
+
+            fun framePeak(frameIdx: Int): Int {
+                val base = dataOffset + frameIdx * frameBytes
+                if (channels == 1) {
+                    return abs(bb.getShort(base).toInt())
+                }
+                var sum = 0
+                for (c in 0 until channels) {
+                    sum += bb.getShort(base + c * 2).toInt()
+                }
+                return abs(sum / channels)
+            }
+
+            var start = 0
+            while (start < frameCount && framePeak(start) < threshold) start++
+            if (start >= frameCount) return@runCatching 0L
+
+            var end = frameCount - 1
+            while (end > start && framePeak(end) < threshold) end--
+
+            val leadingMargin = sampleRate / 45
+            val trailingMargin = sampleRate / 30
+            val safeStart = (start - leadingMargin).coerceAtLeast(0)
+            val safeEnd = (end + trailingMargin).coerceAtMost(frameCount - 1)
+            val trimmedFrames = (safeEnd - safeStart + 1).coerceAtLeast(1)
+            (trimmedFrames.toLong() * 1000L) / sampleRate.toLong()
+        }.getOrNull()
     }
 
     internal fun readWavDurationMs(file: File): Long? {
