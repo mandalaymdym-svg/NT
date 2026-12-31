@@ -95,6 +95,35 @@ object DialogueTimelineCompactor {
         enableSmartTempo = true
     )
 
+    fun buildPlanForMode(
+        videoDurationMs: Long,
+        cues: List<SubtitleCue>,
+        mode: com.example.model.SilenceTrimMode
+    ): CompactedTimelinePlan {
+        if (mode == com.example.model.SilenceTrimMode.OFF) {
+            val maxCueEnd = cues.maxOfOrNull { it.endTimeMs } ?: 0L
+            val safeDuration = max(videoDurationMs.coerceAtLeast(0L), maxCueEnd)
+            val ranges = if (safeDuration > 0L) listOf(KeepTimeRange(0L, safeDuration, 0L)) else emptyList()
+            return CompactedTimelinePlan(
+                ranges = ranges,
+                remappedCues = cues,
+                totalOutputDurationMs = safeDuration,
+                skippedDurationMs = 0L,
+                isCompacted = false,
+                playbackSpeedFactor = 1.0f
+            )
+        }
+        return buildPlan(
+            videoDurationMs = videoDurationMs,
+            cues = cues,
+            prePadMs = mode.prePadMs,
+            postPadMs = mode.postPadMs,
+            mergeGapMs = mode.mergeGapMs,
+            minSkipThresholdMs = mode.minSkipThresholdMs,
+            enableSmartTempo = mode.enableSmartTempo
+        )
+    }
+
     fun computeSmartTempoFactor(sourceDurationMs: Long, dialogueDurationMs: Long): Float {
         if (sourceDurationMs <= 12_000L || dialogueDurationMs <= 4_000L) return 1.0f
         val density = dialogueDurationMs.toFloat() / sourceDurationMs.toFloat()

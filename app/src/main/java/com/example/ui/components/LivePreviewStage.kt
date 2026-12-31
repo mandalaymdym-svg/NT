@@ -141,6 +141,7 @@ fun LivePreviewStage(
     onUploadClick: () -> Unit,
     onBlurDragged: (Float, Float) -> Unit,
     onBlurResized: (Float, Float) -> Unit,
+    onBlur2Dragged: (Float, Float) -> Unit = { _, _ -> },
     @Suppress("UNUSED_PARAMETER") onWatermarkDragged: (Float, Float) -> Unit = { _, _ -> },
     copyrightSafeConfig: CopyrightSafeConfig = CopyrightSafeConfig(),
     modifier: Modifier = Modifier
@@ -438,6 +439,64 @@ fun LivePreviewStage(
                                             )
                                         }
                                     }
+                                }
+                            }
+
+                            // Secondary independent corner/logo blur box
+                            if (blurConfig.secondaryEnabled) {
+                                val isEditingBlur2 = activeToolTab == StudioToolTab.BLUR
+                                val box2W = maxWidth * blurConfig.secondaryWidthFraction
+                                val box2H = maxHeight * blurConfig.secondaryHeightFraction
+                                val offset2X = ((maxWidth * blurConfig.secondaryCenterX) - (box2W / 2f))
+                                    .coerceIn(0.dp, (maxWidth - box2W).coerceAtLeast(0.dp))
+                                val offset2Y = ((maxHeight * blurConfig.secondaryCenterY) - (box2H / 2f))
+                                    .coerceIn(0.dp, (maxHeight - box2H).coerceAtLeast(0.dp))
+                                val latestBlur2X by rememberUpdatedState(blurConfig.secondaryCenterX)
+                                val latestBlur2Y by rememberUpdatedState(blurConfig.secondaryCenterY)
+                                val latestBlur2W by rememberUpdatedState(blurConfig.secondaryWidthFraction)
+                                val latestBlur2H by rememberUpdatedState(blurConfig.secondaryHeightFraction)
+                                val corner2Dp = (minOf(box2W.value, box2H.value) * 0.5f * blurConfig.cornerRadiusFraction).dp
+
+                                Box(
+                                    modifier = Modifier
+                                        .offset(x = offset2X, y = offset2Y)
+                                        .width(box2W)
+                                        .height(box2H)
+                                        .clip(RoundedCornerShape(corner2Dp))
+                                        .testTag("preview_blur_box_2")
+                                        .pointerInput(stageW, stageH, isEditingBlur2) {
+                                            detectDragGestures { change, dragAmount ->
+                                                change.consume()
+                                                val halfW = latestBlur2W / 2f
+                                                val halfH = latestBlur2H / 2f
+                                                val nextX = (latestBlur2X + dragAmount.x / stageW).coerceIn(halfW, 1f - halfW)
+                                                val nextY = (latestBlur2Y + dragAmount.y / stageH).coerceIn(halfH, 1f - halfH)
+                                                onBlur2Dragged(nextX, nextY)
+                                            }
+                                        }
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .then(
+                                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                                    Modifier.blur((8f + blurConfig.frostIntensity * 14f).dp)
+                                                } else Modifier
+                                            )
+                                            .background(
+                                                Brush.radialGradient(
+                                                    colors = listOf(
+                                                        DarkBlueSurface.copy(alpha = (0.40f + blurConfig.opacity * 0.52f).coerceIn(0.28f, 0.92f)),
+                                                        DeepNavy.copy(alpha = (0.30f + blurConfig.opacity * 0.45f).coerceIn(0.20f, 0.86f))
+                                                    )
+                                                )
+                                            )
+                                            .border(
+                                                width = if (isEditingBlur2) 1.5.dp else 0.7.dp,
+                                                color = if (isEditingBlur2) NeonCyan else SoftBlueText.copy(alpha = 0.35f),
+                                                shape = RoundedCornerShape(corner2Dp)
+                                            )
+                                    )
                                 }
                             }
 

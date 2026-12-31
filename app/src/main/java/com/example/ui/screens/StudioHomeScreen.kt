@@ -160,7 +160,18 @@ fun StudioHomeScreen(
     onCancelBatchQueue: () -> Unit = {},
     onRemoveBatchItem: (String) -> Unit = {},
     onClearCompletedBatch: () -> Unit = {},
-    onOpenCompletedBatchItem: (com.example.model.BatchQueueItem) -> Unit = {}
+    onOpenCompletedBatchItem: (com.example.model.BatchQueueItem) -> Unit = {},
+    onUpdateProStudio: ((com.example.model.ProStudioConfig) -> com.example.model.ProStudioConfig) -> Unit = {},
+    onProBgmPicked: (Uri) -> Unit = {},
+    onClearProBgm: () -> Unit = {},
+    onAddPronunciationRule: (String, String) -> Unit = { _, _ -> },
+    onTogglePronunciationRule: (String) -> Unit = {},
+    onRemovePronunciationRule: (String) -> Unit = {},
+    onLoadStarterPronunciationRules: () -> Unit = {},
+    onIntroClipPicked: (Uri) -> Unit = {},
+    onClearIntroClip: () -> Unit = {},
+    onOutroClipPicked: (Uri) -> Unit = {},
+    onClearOutroClip: () -> Unit = {}
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
 
@@ -175,6 +186,18 @@ fun StudioHomeScreen(
     val logoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
         onResult = { uri -> uri?.let(onLogoPicked) }
+    )
+    val bgmAudioPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+        onResult = { uri -> uri?.let(onProBgmPicked) }
+    )
+    val introVideoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+        onResult = { uri -> uri?.let(onIntroClipPicked) }
+    )
+    val outroVideoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+        onResult = { uri -> uri?.let(onOutroClipPicked) }
     )
     val notifPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -323,6 +346,7 @@ fun StudioHomeScreen(
                 onUploadClick = launchVideoPick,
                 onBlurDragged = { cx, cy -> onUpdateBlur { it.copy(centerX = cx, centerY = cy) } },
                 onBlurResized = { w, h -> onUpdateBlur { it.copy(widthFraction = w, heightFraction = h) } },
+                onBlur2Dragged = { cx, cy -> onUpdateBlur { it.copy(secondaryCenterX = cx, secondaryCenterY = cy) } },
                 copyrightSafeConfig = uiState.overlayConfig.copyrightSafeConfig
             )
 
@@ -457,6 +481,26 @@ fun StudioHomeScreen(
                     onTestVoice = onTestVoiceEngine,
                     onRetryAlternateEngine = onRetryAlternateVoiceEngine,
                     onStopVoiceTest = onStopVoiceTest
+                )
+
+                // Pro Studio Tools (BGM & Auto-Ducking, Silence Trim, Auto-SFX, Pronunciation Dictionary, Intro/Outro)
+                com.example.ui.components.ProStudioKitCard(
+                    config = uiState.proStudioConfig,
+                    onUpdateConfig = onUpdateProStudio,
+                    onPickBgmAudio = { bgmAudioPicker.launch(arrayOf("audio/*")) },
+                    onClearBgmAudio = onClearProBgm,
+                    onAddPronunciationRule = onAddPronunciationRule,
+                    onTogglePronunciationRule = onTogglePronunciationRule,
+                    onRemovePronunciationRule = onRemovePronunciationRule,
+                    onLoadStarterRules = onLoadStarterPronunciationRules,
+                    onPickIntroClip = {
+                        introVideoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                    },
+                    onClearIntroClip = onClearIntroClip,
+                    onPickOutroClip = {
+                        outroVideoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                    },
+                    onClearOutroClip = onClearOutroClip
                 )
 
                 // Batch Queue (Process multiple videos back-to-back)
@@ -1047,6 +1091,89 @@ private fun BlurControlsPanel(
             onMinus = { onUpdate { it.copy(cornerRadiusFraction = (it.cornerRadiusFraction - 0.05f).coerceIn(0f, 0.50f)) } },
             onPlus = { onUpdate { it.copy(cornerRadiusFraction = (it.cornerRadiusFraction + 0.05f).coerceIn(0f, 0.50f)) } }
         )
+
+        HorizontalDivider(color = OutlineCyanSubtle, modifier = Modifier.padding(vertical = 2.dp))
+
+        // Section 3: Secondary independent corner/logo blur box
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "ထောင့်စွန်း Logo Blur (၂ ခုမြောက်)",
+                style = MaterialTheme.typography.labelLarge,
+                color = NeonCyan,
+                fontWeight = FontWeight.Bold
+            )
+            MiniToggleChip(
+                label = if (config.secondaryEnabled) "ဖွင့်ထား" else "ပိတ်ထား",
+                checked = config.secondaryEnabled,
+                modifier = Modifier.testTag("blur2_box_toggle"),
+                onCheckedChange = { on -> onUpdate { it.copy(secondaryEnabled = on) } }
+            )
+        }
+        if (config.secondaryEnabled) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                listOf(
+                    Triple("ဘယ်အပေါ်", 0.14f, 0.12f),
+                    Triple("ညာအပေါ်", 0.86f, 0.12f),
+                    Triple("ဘယ်အောက်", 0.14f, 0.88f),
+                    Triple("ညာအောက်", 0.86f, 0.88f)
+                ).forEach { (label, cx, cy) ->
+                    MiniToggleChip(
+                        label = label,
+                        checked = kotlin.math.abs(config.secondaryCenterX - cx) < 0.08f &&
+                            kotlin.math.abs(config.secondaryCenterY - cy) < 0.08f,
+                        onCheckedChange = {
+                            onUpdate { it.copy(secondaryCenterX = cx, secondaryCenterY = cy) }
+                        }
+                    )
+                }
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                CompactStepper(
+                    label = "Logo အကျယ်",
+                    valueText = "${(config.secondaryWidthFraction * 100).roundToInt()}%",
+                    onMinus = {
+                        onUpdate {
+                            val w = (it.secondaryWidthFraction - 0.04f).coerceIn(0.08f, 0.65f)
+                            it.copy(secondaryWidthFraction = w, secondaryCenterX = it.secondaryCenterX.coerceIn(w / 2f, 1f - w / 2f))
+                        }
+                    },
+                    onPlus = {
+                        onUpdate {
+                            val w = (it.secondaryWidthFraction + 0.04f).coerceIn(0.08f, 0.65f)
+                            it.copy(secondaryWidthFraction = w, secondaryCenterX = it.secondaryCenterX.coerceIn(w / 2f, 1f - w / 2f))
+                        }
+                    },
+                    tag = "blur2_width_stepper",
+                    modifier = Modifier.weight(1f)
+                )
+                CompactStepper(
+                    label = "Logo အမြင့်",
+                    valueText = "${(config.secondaryHeightFraction * 100).roundToInt()}%",
+                    onMinus = {
+                        onUpdate {
+                            val h = (it.secondaryHeightFraction - 0.02f).coerceIn(0.04f, 0.35f)
+                            it.copy(secondaryHeightFraction = h, secondaryCenterY = it.secondaryCenterY.coerceIn(h / 2f, 1f - h / 2f))
+                        }
+                    },
+                    onPlus = {
+                        onUpdate {
+                            val h = (it.secondaryHeightFraction + 0.02f).coerceIn(0.04f, 0.35f)
+                            it.copy(secondaryHeightFraction = h, secondaryCenterY = it.secondaryCenterY.coerceIn(h / 2f, 1f - h / 2f))
+                        }
+                    },
+                    tag = "blur2_height_stepper",
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
     }
 }
 

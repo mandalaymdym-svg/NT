@@ -455,7 +455,18 @@ private fun StudioShell(
                     onOpenCompletedBatchItem = { item ->
                         studioViewModel.openCompletedBatchItem(item)
                         navController.navigate(ROUTE_PROCESSING) { launchSingleTop = true }
-                    }
+                    },
+                    onUpdateProStudio = studioViewModel::updateProStudioConfig,
+                    onProBgmPicked = studioViewModel::setProBgmAudioUri,
+                    onClearProBgm = studioViewModel::clearProBgmAudio,
+                    onAddPronunciationRule = studioViewModel::addPronunciationRule,
+                    onTogglePronunciationRule = studioViewModel::togglePronunciationRule,
+                    onRemovePronunciationRule = studioViewModel::removePronunciationRule,
+                    onLoadStarterPronunciationRules = studioViewModel::loadStarterPronunciationRules,
+                    onIntroClipPicked = studioViewModel::setIntroClipUri,
+                    onClearIntroClip = studioViewModel::clearIntroClip,
+                    onOutroClipPicked = studioViewModel::setOutroClipUri,
+                    onClearOutroClip = studioViewModel::clearOutroClip
                 )
             }
 

@@ -328,7 +328,12 @@ data class BlurOverlayConfig(
     val topMaskHeightFraction: Float = DEFAULT_EDGE_MASK_HEIGHT,
     val bottomMaskEnabled: Boolean = false,
     val bottomMaskHeightFraction: Float = DEFAULT_EDGE_MASK_HEIGHT,
-    val edgeMaskSolidBlack: Boolean = true
+    val edgeMaskSolidBlack: Boolean = true,
+    val secondaryEnabled: Boolean = false,
+    val secondaryCenterX: Float = 0.86f,
+    val secondaryCenterY: Float = 0.12f,
+    val secondaryWidthFraction: Float = 0.22f,
+    val secondaryHeightFraction: Float = 0.10f
 ) {
     val hasAnyEdgeMask: Boolean
         get() = topMaskEnabled || bottomMaskEnabled
@@ -486,6 +491,11 @@ data class StylePreset(
                         put("botMaskOn", blur.bottomMaskEnabled)
                         put("botMaskH", blur.clampedBottomMaskHeight().toDouble())
                         put("edgeSolid", blur.edgeMaskSolidBlack)
+                        put("secOn", blur.secondaryEnabled)
+                        put("secCx", blur.secondaryCenterX.toDouble())
+                        put("secCy", blur.secondaryCenterY.toDouble())
+                        put("secW", blur.secondaryWidthFraction.toDouble())
+                        put("secH", blur.secondaryHeightFraction.toDouble())
                     })
                     put("wm", org.json.JSONObject().apply {
                         put("text", wm.text)
@@ -567,7 +577,12 @@ data class StylePreset(
                                 bottomMaskHeightFraction = BlurOverlayConfig.clampEdgeMaskHeight(
                                     b.optDouble("botMaskH", BlurOverlayConfig.DEFAULT_EDGE_MASK_HEIGHT.toDouble()).toFloat()
                                 ),
-                                edgeMaskSolidBlack = b.optBoolean("edgeSolid", true)
+                                edgeMaskSolidBlack = b.optBoolean("edgeSolid", true),
+                                secondaryEnabled = b.optBoolean("secOn", false),
+                                secondaryCenterX = b.optDouble("secCx", 0.86).toFloat().coerceIn(0.05f, 0.95f),
+                                secondaryCenterY = b.optDouble("secCy", 0.12).toFloat().coerceIn(0.05f, 0.95f),
+                                secondaryWidthFraction = b.optDouble("secW", 0.22).toFloat().coerceIn(0.08f, 0.80f),
+                                secondaryHeightFraction = b.optDouble("secH", 0.10).toFloat().coerceIn(0.04f, 0.40f)
                             )
                         } else BlurOverlayConfig()
                         val wm = if (w != null) {

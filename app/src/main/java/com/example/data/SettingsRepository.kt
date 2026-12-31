@@ -108,6 +108,7 @@ class SettingsRepository(
     private val keyWatermarkConfigJson = scopedStringKey("watermark_config_json")
     private val keyThumbnailDesignConfigJson = scopedStringKey("thumbnail_design_config_json")
     private val keyCloudflareWorkerUrl = scopedStringKey("cloudflare_worker_url")
+    private val keyProStudioConfigJson = scopedStringKey("pro_studio_config_json")
 
     // Per-device + per-UID user credentials ONLY — zero developer or shared API keys are ever read or embedded.
     val apiSettingsFlow: Flow<ApiSettings> = context.studioDataStore.data.map { prefs ->
@@ -211,6 +212,9 @@ class SettingsRepository(
     val savedAudioMixFlow: Flow<Float?> = context.studioDataStore.data.map { it[keyOriginalAudioMix] }
     val savedThumbnailDesignConfigFlow: Flow<ThumbnailDesignConfig> = context.studioDataStore.data.map { prefs ->
         decodeThumbnailDesignConfig(prefs[keyThumbnailDesignConfigJson]) ?: ThumbnailDesignConfig()
+    }
+    val savedProStudioConfigFlow: Flow<com.example.model.ProStudioConfig> = context.studioDataStore.data.map { prefs ->
+        decodeProStudioConfig(prefs[keyProStudioConfigJson]) ?: com.example.model.ProStudioConfig()
     }
 
     /**
@@ -448,6 +452,12 @@ class SettingsRepository(
         }
     }
 
+    suspend fun saveProStudioConfig(config: com.example.model.ProStudioConfig) {
+        context.studioDataStore.edit { prefs ->
+            prefs[keyProStudioConfigJson] = encodeProStudioConfig(config)
+        }
+    }
+
     suspend fun saveVideoOutputOptions(
         aspectRatio: VideoAspectRatioOption,
         quality: VideoQualityOption
@@ -565,6 +575,11 @@ class SettingsRepository(
         put("botMaskOn", b.bottomMaskEnabled)
         put("botMaskH", b.clampedBottomMaskHeight().toDouble())
         put("edgeSolid", b.edgeMaskSolidBlack)
+        put("secOn", b.secondaryEnabled)
+        put("secCx", b.secondaryCenterX.toDouble())
+        put("secCy", b.secondaryCenterY.toDouble())
+        put("secW", b.secondaryWidthFraction.toDouble())
+        put("secH", b.secondaryHeightFraction.toDouble())
     }.toString()
 
     private fun decodeBlurConfig(raw: String?): BlurOverlayConfig? {
@@ -588,7 +603,84 @@ class SettingsRepository(
                 bottomMaskHeightFraction = BlurOverlayConfig.clampEdgeMaskHeight(
                     b.optDouble("botMaskH", BlurOverlayConfig.DEFAULT_EDGE_MASK_HEIGHT.toDouble()).toFloat()
                 ),
-                edgeMaskSolidBlack = b.optBoolean("edgeSolid", true)
+                edgeMaskSolidBlack = b.optBoolean("edgeSolid", true),
+                secondaryEnabled = b.optBoolean("secOn", false),
+                secondaryCenterX = b.optDouble("secCx", 0.86).toFloat().coerceIn(0.05f, 0.95f),
+                secondaryCenterY = b.optDouble("secCy", 0.12).toFloat().coerceIn(0.05f, 0.95f),
+                secondaryWidthFraction = b.optDouble("secW", 0.22).toFloat().coerceIn(0.08f, 0.80f),
+                secondaryHeightFraction = b.optDouble("secH", 0.10).toFloat().coerceIn(0.04f, 0.40f)
+            )
+        }.getOrNull()
+    }
+
+    private fun encodeProStudioConfig(c: com.example.model.ProStudioConfig): String = JSONObject().apply {
+        put("bgmMood", c.bgmMood.name)
+        put("bgmCustomPath", c.bgmCustomPath)
+        put("bgmCustomName", c.bgmCustomName)
+        put("bgmVolume", c.clampedBgmVolume().toDouble())
+        put("bgmAutoDucking", c.bgmAutoDucking)
+        put("pronEnabled", c.pronunciationEnabled)
+        val rulesArr = org.json.JSONArray()
+        c.pronunciationRules.forEach { r ->
+            rulesArr.put(JSONObject().apply {
+                put("id", r.id)
+                put("match", r.match)
+                put("replacement", r.replacement)
+                put("enabled", r.enabled)
+            })
+        }
+        put("pronRules", rulesArr)
+        put("silenceTrimMode", c.silenceTrimMode.name)
+        put("introEnabled", c.introEnabled)
+        put("introClipPath", c.introClipPath)
+        put("introClipName", c.introClipName)
+        put("outroEnabled", c.outroEnabled)
+        put("outroClipPath", c.outroClipPath)
+        put("outroClipName", c.outroClipName)
+        put("autoSfxEnabled", c.autoSfxEnabled)
+        put("sfxVolume", c.clampedSfxVolume().toDouble())
+    }.toString()
+
+    private fun decodeProStudioConfig(raw: String?): com.example.model.ProStudioConfig? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching {
+            val o = JSONObject(raw)
+            val rulesArr = o.optJSONArray("pronRules")
+            val rules = buildList {
+                if (rulesArr != null) {
+                    for (i in 0 until rulesArr.length()) {
+                        val r = rulesArr.optJSONObject(i) ?: continue
+                        val m = r.optString("match").trim()
+                        val rep = r.optString("replacement").trim()
+                        if (m.isBlank() || rep.isBlank()) continue
+                        add(
+                            com.example.model.PronunciationRule(
+                                id = r.optString("id").ifBlank { "rule_$i" },
+                                match = m,
+                                replacement = rep,
+                                enabled = r.optBoolean("enabled", true)
+                            )
+                        )
+                    }
+                }
+            }
+            com.example.model.ProStudioConfig(
+                bgmMood = com.example.model.BgmMood.fromName(o.optString("bgmMood")),
+                bgmCustomPath = o.optString("bgmCustomPath", ""),
+                bgmCustomName = o.optString("bgmCustomName", ""),
+                bgmVolume = o.optDouble("bgmVolume", 0.22).toFloat().coerceIn(0f, 1f),
+                bgmAutoDucking = o.optBoolean("bgmAutoDucking", true),
+                pronunciationEnabled = o.optBoolean("pronEnabled", true),
+                pronunciationRules = rules,
+                silenceTrimMode = com.example.model.SilenceTrimMode.fromName(o.optString("silenceTrimMode")),
+                introEnabled = o.optBoolean("introEnabled", false),
+                introClipPath = o.optString("introClipPath", ""),
+                introClipName = o.optString("introClipName", ""),
+                outroEnabled = o.optBoolean("outroEnabled", false),
+                outroClipPath = o.optString("outroClipPath", ""),
+                outroClipName = o.optString("outroClipName", ""),
+                autoSfxEnabled = o.optBoolean("autoSfxEnabled", false),
+                sfxVolume = o.optDouble("sfxVolume", 0.35).toFloat().coerceIn(0f, 1f)
             )
         }.getOrNull()
     }

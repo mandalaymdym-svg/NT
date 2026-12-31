@@ -104,7 +104,8 @@ data class StudioUiState(
     val isSplittingEpisodes: Boolean = false,
     val episodeParts: List<com.example.model.EpisodePartResult> = emptyList(),
     val batchQueueItems: List<com.example.model.BatchQueueItem> = emptyList(),
-    val isBatchRunning: Boolean = false
+    val isBatchRunning: Boolean = false,
+    val proStudioConfig: com.example.model.ProStudioConfig = com.example.model.ProStudioConfig()
 )
 
 data class VoiceTestState(
@@ -145,6 +146,7 @@ class StudioViewModel(
     private var draftSaveJob: Job? = null
     private var voiceTestJob: Job? = null
     private var batchQueueJob: Job? = null
+    private var proStudioPersistJob: Job? = null
     private var voiceTestPlayer: android.media.MediaPlayer? = null
     private var lastPersistedJob: RecapJobEntity? = null
 
@@ -183,6 +185,24 @@ class StudioViewModel(
             val savedDraft = runCatching { settingsRepo.scriptDraftFlow.first() }.getOrNull()
             val savedThumbDesign = runCatching { settingsRepo.savedThumbnailDesignConfigFlow.first() }
                 .getOrDefault(com.example.model.ThumbnailDesignConfig())
+            val rawProStudio = runCatching { settingsRepo.savedProStudioConfigFlow.first() }
+                .getOrDefault(com.example.model.ProStudioConfig())
+            val validProBgm = rawProStudio.bgmCustomPath.takeIf { it.isNotBlank() && File(it).exists() }.orEmpty()
+            val validIntro = rawProStudio.introClipPath.takeIf { it.isNotBlank() && File(it).exists() }.orEmpty()
+            val validOutro = rawProStudio.outroClipPath.takeIf { it.isNotBlank() && File(it).exists() }.orEmpty()
+            val savedProStudio = rawProStudio.copy(
+                bgmCustomPath = validProBgm,
+                bgmCustomName = if (validProBgm.isNotBlank()) rawProStudio.bgmCustomName else "",
+                bgmMood = if (rawProStudio.bgmMood == com.example.model.BgmMood.CUSTOM_FILE && validProBgm.isBlank()) {
+                    com.example.model.BgmMood.OFF
+                } else rawProStudio.bgmMood,
+                introClipPath = validIntro,
+                introClipName = if (validIntro.isNotBlank()) rawProStudio.introClipName else "",
+                introEnabled = rawProStudio.introEnabled && validIntro.isNotBlank(),
+                outroClipPath = validOutro,
+                outroClipName = if (validOutro.isNotBlank()) rawProStudio.outroClipName else "",
+                outroEnabled = rawProStudio.outroEnabled && validOutro.isNotBlank()
+            )
 
             _uiState.update { state ->
                 val restoredPromo = (if (savedDraft != null) {
@@ -225,7 +245,8 @@ class StudioViewModel(
                         qualityOption = currentCfg.videoQuality
                     ),
                     thumbnailDesignConfig = savedThumbDesign,
-                    promoClipState = restoredPromo
+                    promoClipState = restoredPromo,
+                    proStudioConfig = savedProStudio
                 )
             }
 
@@ -591,6 +612,194 @@ class StudioViewModel(
             kotlinx.coroutines.delay(180L)
             settingsRepo.saveBlurConfig(toPersist)
         }
+    }
+
+    fun updateProStudioConfig(transform: (com.example.model.ProStudioConfig) -> com.example.model.ProStudioConfig) {
+        var latest: com.example.model.ProStudioConfig? = null
+        _uiState.update { state ->
+            val updated = transform(state.proStudioConfig)
+            latest = updated
+            state.copy(proStudioConfig = updated)
+        }
+        val toPersist = latest ?: return
+        proStudioPersistJob?.cancel()
+        proStudioPersistJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            kotlinx.coroutines.delay(180L)
+            settingsRepo.saveProStudioConfig(toPersist)
+        }
+    }
+
+    fun addPronunciationRule(match: String, replacement: String) {
+        val m = match.trim()
+        val r = replacement.trim()
+        if (m.isEmpty() || r.isEmpty()) return
+        updateProStudioConfig { cfg ->
+            val filtered = cfg.pronunciationRules.filterNot { it.match.equals(m, ignoreCase = true) }
+            cfg.copy(
+                pronunciationEnabled = true,
+                pronunciationRules = filtered + com.example.model.PronunciationRule(
+                    id = "pr_${System.currentTimeMillis()}",
+                    match = m,
+                    replacement = r,
+                    enabled = true
+                )
+            )
+        }
+    }
+
+    fun togglePronunciationRule(id: String) {
+        updateProStudioConfig { cfg ->
+            cfg.copy(
+                pronunciationRules = cfg.pronunciationRules.map { rule ->
+                    if (rule.id == id) rule.copy(enabled = !rule.enabled) else rule
+                }
+            )
+        }
+    }
+
+    fun removePronunciationRule(id: String) {
+        updateProStudioConfig { cfg ->
+            cfg.copy(pronunciationRules = cfg.pronunciationRules.filterNot { it.id == id })
+        }
+    }
+
+    fun loadStarterPronunciationRules() {
+        val starters = com.example.audio.PronunciationDictionaryEngine.starterRules()
+        updateProStudioConfig { cfg ->
+            val existingKeys = cfg.pronunciationRules.map { it.match.lowercase() }.toSet()
+            val toAdd = starters.filterNot { it.match.lowercase() in existingKeys }
+            cfg.copy(
+                pronunciationEnabled = true,
+                pronunciationRules = cfg.pronunciationRules + toAdd
+            )
+        }
+    }
+
+    fun setProBgmAudioUri(uri: android.net.Uri) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val copied = copyUriToPrivateFile(uri, "pro_bgm", "custom_bgm.mp3")
+            if (copied != null) {
+                val displayName = resolveUriDisplayName(uri) ?: copied.name
+                updateProStudioConfig {
+                    it.copy(
+                        bgmMood = com.example.model.BgmMood.CUSTOM_FILE,
+                        bgmCustomPath = copied.absolutePath,
+                        bgmCustomName = displayName
+                    )
+                }
+                _uiState.update { it.copy(userNotice = "BGM ရွေးချယ်ပြီးပါပြီ: $displayName") }
+            } else {
+                _uiState.update { it.copy(userNotice = "BGM ဖိုင်ကို ဖတ်၍ မရပါ") }
+            }
+        }
+    }
+
+    fun clearProBgmAudio() {
+        updateProStudioConfig {
+            it.copy(
+                bgmMood = if (it.bgmMood == com.example.model.BgmMood.CUSTOM_FILE) com.example.model.BgmMood.OFF else it.bgmMood,
+                bgmCustomPath = "",
+                bgmCustomName = ""
+            )
+        }
+    }
+
+    fun setIntroClipUri(uri: android.net.Uri) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val copied = copyUriToPrivateFile(uri, "bumpers", "channel_intro.mp4")
+            if (copied != null) {
+                val displayName = resolveUriDisplayName(uri) ?: copied.name
+                updateProStudioConfig {
+                    it.copy(
+                        introEnabled = true,
+                        introClipPath = copied.absolutePath,
+                        introClipName = displayName
+                    )
+                }
+                _uiState.update { it.copy(userNotice = "Intro Clip ထည့်ပြီးပါပြီ: $displayName") }
+            } else {
+                _uiState.update { it.copy(userNotice = "Intro Video ကို ဖတ်၍ မရပါ") }
+            }
+        }
+    }
+
+    fun clearIntroClip() {
+        updateProStudioConfig { it.copy(introEnabled = false, introClipPath = "", introClipName = "") }
+    }
+
+    fun setOutroClipUri(uri: android.net.Uri) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val copied = copyUriToPrivateFile(uri, "bumpers", "channel_outro.mp4")
+            if (copied != null) {
+                val displayName = resolveUriDisplayName(uri) ?: copied.name
+                updateProStudioConfig {
+                    it.copy(
+                        outroEnabled = true,
+                        outroClipPath = copied.absolutePath,
+                        outroClipName = displayName
+                    )
+                }
+                _uiState.update { it.copy(userNotice = "Outro Clip ထည့်ပြီးပါပြီ: $displayName") }
+            } else {
+                _uiState.update { it.copy(userNotice = "Outro Video ကို ဖတ်၍ မရပါ") }
+            }
+        }
+    }
+
+    fun clearOutroClip() {
+        updateProStudioConfig { it.copy(outroEnabled = false, outroClipPath = "", outroClipName = "") }
+    }
+
+    private fun copyUriToPrivateFile(uri: android.net.Uri, subDir: String, fileName: String): File? = runCatching {
+        val dir = File(context.filesDir, subDir).apply { mkdirs() }
+        val dest = File(dir, fileName)
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            dest.outputStream().use { output -> input.copyTo(output) }
+        } ?: return null
+        dest.takeIf { it.exists() && it.length() > 0L }
+    }.getOrNull()
+
+    private fun resolveUriDisplayName(uri: android.net.Uri): String? = runCatching {
+        context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull()
+
+    private fun applyProAudioPostProcess(
+        baseCompactedPcm: ShortArray,
+        cues: List<com.example.model.SubtitleCue>,
+        proConfig: com.example.model.ProStudioConfig
+    ): ShortArray {
+        var pcm = baseCompactedPcm
+        if (proConfig.autoSfxEnabled && proConfig.clampedSfxVolume() > 0.005f) {
+            pcm = com.example.audio.AutoSfxEngine.mixAutoSfx(
+                voicePcm = pcm,
+                cues = cues,
+                sfxVolume = proConfig.clampedSfxVolume(),
+                sampleRate = 44100
+            )
+        }
+        if (proConfig.isBgmActive) {
+            val bgmPcm = if (proConfig.bgmMood == com.example.model.BgmMood.CUSTOM_FILE) {
+                com.example.media.PromoClipRenderer.decodeCustomBgmPcm(
+                    context = context,
+                    bgmPath = proConfig.bgmCustomPath,
+                    targetSampleRate = 44100
+                )
+            } else {
+                com.example.audio.ProceduralBgmGenerator.generateLoop(proConfig.bgmMood, sampleRate = 44100)
+            }
+            if (bgmPcm != null && bgmPcm.isNotEmpty()) {
+                pcm = com.example.audio.AutoDuckingMixer.mixWithBgmAndDucking(
+                    voicePcm = pcm,
+                    rawBgmPcm = bgmPcm,
+                    bgmVolume = proConfig.clampedBgmVolume(),
+                    autoDuckingEnabled = proConfig.bgmAutoDucking,
+                    sampleRate = 44100
+                )
+            }
+        }
+        return pcm
     }
 
     fun updateCopyrightSafeConfig(transform: (com.example.model.CopyrightSafeConfig) -> com.example.model.CopyrightSafeConfig) {
@@ -1305,7 +1514,9 @@ class StudioViewModel(
                             val msg = "မြန်မာအသံ ထုတ်လုပ်နေသည် $completedCount/$totalCount (${measuredMs}ms)"
                             markStep(currentStep, PipelineStepStatus.IN_PROGRESS, msg)
                             updateProgress(0.58f + stepFrac * 0.22f, "$msg...")
-                        }
+                        },
+                        pronunciationRules = _uiState.value.proStudioConfig.pronunciationRules,
+                        pronunciationEnabled = _uiState.value.proStudioConfig.pronunciationEnabled
                     )
                     voicedSegments.addAll(synthesized)
                     jobEntity = jobEntity.copy(
@@ -1390,8 +1601,15 @@ class StudioViewModel(
                     overlaySnap.aspectRatioOption,
                     overlaySnap.qualityOption
                 )
-                val timelinePlan = DialogueTimelineCompactor.buildSnappyPlan(meta.durationMs, generatedCues)
+                val proSnap = _uiState.value.proStudioConfig
+                val timelinePlan = DialogueTimelineCompactor.buildPlanForMode(
+                    meta.durationMs,
+                    generatedCues,
+                    proSnap.silenceTrimMode
+                )
                 val renderCues = if (timelinePlan.isCompacted) timelinePlan.remappedCues else generatedCues
+                val compactedBasePcm = DialogueTimelineCompactor.compactPcm(voicePcm, 44100, timelinePlan)
+                val processedAudioPcm = applyProAudioPostProcess(compactedBasePcm, renderCues, proSnap)
 
                 com.example.service.RenderForegroundService.startOrUpdate(
                     context = context,
@@ -1405,7 +1623,7 @@ class StudioViewModel(
                         context = context,
                         videoMeta = meta,
                         subtitleCues = generatedCues,
-                        timelinePcm = voicePcm,
+                        timelinePcm = processedAudioPcm,
                         subtitleConfig = overlaySnap.subtitleConfig,
                         blurConfig = overlaySnap.blurConfig,
                         watermarkConfig = overlaySnap.watermarkConfig,
@@ -1413,6 +1631,7 @@ class StudioViewModel(
                         qualityOption = overlaySnap.qualityOption,
                         outMp4File = outMp4File,
                         compactedPlan = timelinePlan,
+                        preCompactedAudio = true,
                         copyrightSafeConfig = overlaySnap.copyrightSafeConfig
                     ) { stage, prog, msg ->
                         val mappedProg = (0.87f + prog.coerceIn(0f, 1f) * 0.08f).coerceIn(0.87f, 0.95f)
@@ -1424,6 +1643,19 @@ class StudioViewModel(
                         )
                         markStep(currentStep, PipelineStepStatus.IN_PROGRESS, "${stage.label}: $msg")
                         updateProgress(mappedProg, "${stage.label} (${(prog * 100).toInt()}%)")
+                    }
+                    if (proSnap.activeIntroPath != null || proSnap.activeOutroPath != null) {
+                        com.example.media.VideoConcatenator.applyIntroAndOutroIfConfigured(
+                            context = context,
+                            introPath = proSnap.activeIntroPath,
+                            outroPath = proSnap.activeOutroPath,
+                            mainMp4File = outMp4File,
+                            aspectRatioOption = overlaySnap.aspectRatioOption,
+                            qualityOption = overlaySnap.qualityOption
+                        ) { status ->
+                            markStep(currentStep, PipelineStepStatus.IN_PROGRESS, status)
+                            updateProgress(0.955f, status)
+                        }
                     }
                 }
 
@@ -1762,8 +1994,15 @@ class StudioViewModel(
                     overlaySnap.qualityOption
                 )
 
-                val timelinePlan = DialogueTimelineCompactor.buildSnappyPlan(meta.durationMs, subtitleCues)
+                val proSnap = _uiState.value.proStudioConfig
+                val timelinePlan = DialogueTimelineCompactor.buildPlanForMode(
+                    meta.durationMs,
+                    subtitleCues,
+                    proSnap.silenceTrimMode
+                )
                 val renderCues = if (timelinePlan.isCompacted) timelinePlan.remappedCues else subtitleCues
+                val compactedBasePcm = DialogueTimelineCompactor.compactPcm(voicePcm, 44100, timelinePlan)
+                val processedAudioPcm = applyProAudioPostProcess(compactedBasePcm, renderCues, proSnap)
 
                 com.example.service.RenderForegroundService.startOrUpdate(
                     context = context,
@@ -1777,7 +2016,7 @@ class StudioViewModel(
                         context = context,
                         videoMeta = meta,
                         subtitleCues = subtitleCues,
-                        timelinePcm = voicePcm,
+                        timelinePcm = processedAudioPcm,
                         subtitleConfig = overlaySnap.subtitleConfig,
                         blurConfig = overlaySnap.blurConfig,
                         watermarkConfig = overlaySnap.watermarkConfig,
@@ -1785,6 +2024,7 @@ class StudioViewModel(
                         qualityOption = overlaySnap.qualityOption,
                         outMp4File = outMp4File,
                         compactedPlan = timelinePlan,
+                        preCompactedAudio = true,
                         copyrightSafeConfig = overlaySnap.copyrightSafeConfig
                     ) { stage, prog, msg ->
                         com.example.service.RenderForegroundService.startOrUpdate(
@@ -1799,6 +2039,20 @@ class StudioViewModel(
                                 renderProgress = prog.coerceIn(0f, 0.99f),
                                 renderHeadline = msg
                             )
+                        }
+                    }
+                    if (proSnap.activeIntroPath != null || proSnap.activeOutroPath != null) {
+                        com.example.media.VideoConcatenator.applyIntroAndOutroIfConfigured(
+                            context = context,
+                            introPath = proSnap.activeIntroPath,
+                            outroPath = proSnap.activeOutroPath,
+                            mainMp4File = outMp4File,
+                            aspectRatioOption = overlaySnap.aspectRatioOption,
+                            qualityOption = overlaySnap.qualityOption
+                        ) { status ->
+                            _uiState.update {
+                                it.copy(renderProgress = 0.95f, renderHeadline = status)
+                            }
                         }
                     }
                 }
@@ -4061,7 +4315,9 @@ internal suspend fun synthesizeSegmentsConcurrently(
     maxConcurrency: Int = 5,
     measureDurationMs: suspend (String) -> Long,
     condenseSegment: suspend (TranscriptSegment, Double) -> String?,
-    onSegmentDone: (completedCount: Int, totalCount: Int, measuredMs: Long) -> Unit = { _, _, _ -> }
+    onSegmentDone: (completedCount: Int, totalCount: Int, measuredMs: Long) -> Unit = { _, _, _ -> },
+    pronunciationRules: List<com.example.model.PronunciationRule> = emptyList(),
+    pronunciationEnabled: Boolean = true
 ): List<TranscriptSegment> = coroutineScope {
     if (segments.isEmpty()) return@coroutineScope emptyList()
     val semaphore = Semaphore(maxConcurrency.coerceIn(1, 10))
@@ -4077,7 +4333,12 @@ internal suspend fun synthesizeSegmentsConcurrently(
         audioOut: File,
         speakerVoiceId: String
     ): CachedSynthClip {
-        val cacheKey = normalizeTtsCacheKey(textToSpeak, settings, speakerVoiceId)
+        val spokenText = com.example.audio.PronunciationDictionaryEngine.applyRules(
+            text = textToSpeak,
+            rules = pronunciationRules,
+            enabled = pronunciationEnabled
+        )
+        val cacheKey = normalizeTtsCacheKey(spokenText, settings, speakerVoiceId)
         while (true) {
             val existingDeferred = synthCache[cacheKey]
             if (existingDeferred != null) {
@@ -4101,7 +4362,7 @@ internal suspend fun synthesizeSegmentsConcurrently(
             return try {
                 val clip = semaphore.withPermit {
                     val outcome = voiceoverRouter.synthesizeSegment(
-                        text = textToSpeak,
+                        text = spokenText,
                         settings = settings,
                         huggingFaceToken = huggingFaceToken,
                         baseUrlOverride = baseUrlOverride,
@@ -4255,8 +4516,13 @@ internal suspend fun synthesizeSegmentsConcurrently(
                                 speakerVoiceMap,
                                 settings
                             )
-                            val retryOutcome = voiceoverRouter.synthesizeSegment(
+                            val spokenCondensed = com.example.audio.PronunciationDictionaryEngine.applyRules(
                                 text = condensed,
+                                rules = pronunciationRules,
+                                enabled = pronunciationEnabled
+                            )
+                            val retryOutcome = voiceoverRouter.synthesizeSegment(
+                                text = spokenCondensed,
                                 settings = settings,
                                 huggingFaceToken = huggingFaceToken,
                                 baseUrlOverride = baseUrlOverride,
