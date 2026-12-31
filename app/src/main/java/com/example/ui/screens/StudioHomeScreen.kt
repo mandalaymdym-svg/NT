@@ -51,7 +51,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,11 +58,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -153,25 +148,7 @@ fun StudioHomeScreen(
     onSelectEdgeVoicePreset: (EdgeVoicePreset) -> Unit = {},
     onTestVoiceEngine: () -> Unit = {},
     onRetryAlternateVoiceEngine: () -> Unit = onTestVoiceEngine,
-    onStopVoiceTest: () -> Unit = {},
-    onToggleMultiSpeaker: (Boolean) -> Unit = {},
-    onAddBatchVideos: (List<Uri>) -> Unit = {},
-    onStartBatchQueue: () -> Unit = {},
-    onCancelBatchQueue: () -> Unit = {},
-    onRemoveBatchItem: (String) -> Unit = {},
-    onClearCompletedBatch: () -> Unit = {},
-    onOpenCompletedBatchItem: (com.example.model.BatchQueueItem) -> Unit = {},
-    onUpdateProStudio: ((com.example.model.ProStudioConfig) -> com.example.model.ProStudioConfig) -> Unit = {},
-    onProBgmPicked: (Uri) -> Unit = {},
-    onClearProBgm: () -> Unit = {},
-    onAddPronunciationRule: (String, String) -> Unit = { _, _ -> },
-    onTogglePronunciationRule: (String) -> Unit = {},
-    onRemovePronunciationRule: (String) -> Unit = {},
-    onLoadStarterPronunciationRules: () -> Unit = {},
-    onIntroClipPicked: (Uri) -> Unit = {},
-    onClearIntroClip: () -> Unit = {},
-    onOutroClipPicked: (Uri) -> Unit = {},
-    onClearOutroClip: () -> Unit = {}
+    onStopVoiceTest: () -> Unit = {}
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
 
@@ -179,25 +156,9 @@ fun StudioHomeScreen(
         contract = ActivityResultContracts.PickVisualMedia(),
         onResult = { uri -> uri?.let(onVideoPicked) }
     )
-    val batchVideoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 10),
-        onResult = { uris -> if (uris.isNotEmpty()) onAddBatchVideos(uris) }
-    )
     val logoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
         onResult = { uri -> uri?.let(onLogoPicked) }
-    )
-    val bgmAudioPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-        onResult = { uri -> uri?.let(onProBgmPicked) }
-    )
-    val introVideoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia(),
-        onResult = { uri -> uri?.let(onIntroClipPicked) }
-    )
-    val outroVideoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia(),
-        onResult = { uri -> uri?.let(onOutroClipPicked) }
     )
     val notifPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -346,7 +307,6 @@ fun StudioHomeScreen(
                 onUploadClick = launchVideoPick,
                 onBlurDragged = { cx, cy -> onUpdateBlur { it.copy(centerX = cx, centerY = cy) } },
                 onBlurResized = { w, h -> onUpdateBlur { it.copy(widthFraction = w, heightFraction = h) } },
-                onBlur2Dragged = { cx, cy -> onUpdateBlur { it.copy(secondaryCenterX = cx, secondaryCenterY = cy) } },
                 copyrightSafeConfig = uiState.overlayConfig.copyrightSafeConfig
             )
 
@@ -477,46 +437,9 @@ fun StudioHomeScreen(
                     onSelectVoiceEngine = onSelectVoiceEngine,
                     onSelectNaraPreset = onSelectNaraVoicePreset,
                     onSelectEdgePreset = onSelectEdgeVoicePreset,
-                    onToggleMultiSpeaker = onToggleMultiSpeaker,
                     onTestVoice = onTestVoiceEngine,
                     onRetryAlternateEngine = onRetryAlternateVoiceEngine,
                     onStopVoiceTest = onStopVoiceTest
-                )
-
-                // Pro Studio Tools (BGM & Auto-Ducking, Silence Trim, Auto-SFX, Pronunciation Dictionary, Intro/Outro)
-                com.example.ui.components.ProStudioKitCard(
-                    config = uiState.proStudioConfig,
-                    onUpdateConfig = onUpdateProStudio,
-                    onPickBgmAudio = { bgmAudioPicker.launch(arrayOf("audio/*")) },
-                    onClearBgmAudio = onClearProBgm,
-                    onAddPronunciationRule = onAddPronunciationRule,
-                    onTogglePronunciationRule = onTogglePronunciationRule,
-                    onRemovePronunciationRule = onRemovePronunciationRule,
-                    onLoadStarterRules = onLoadStarterPronunciationRules,
-                    onPickIntroClip = {
-                        introVideoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-                    },
-                    onClearIntroClip = onClearIntroClip,
-                    onPickOutroClip = {
-                        outroVideoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-                    },
-                    onClearOutroClip = onClearOutroClip
-                )
-
-                // Batch Queue (Process multiple videos back-to-back)
-                com.example.ui.components.BatchQueuePanel(
-                    items = uiState.batchQueueItems,
-                    isRunning = uiState.isBatchRunning,
-                    onAddVideosClick = {
-                        batchVideoPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                        )
-                    },
-                    onStartBatch = onStartBatchQueue,
-                    onCancelBatch = onCancelBatchQueue,
-                    onRemoveItem = onRemoveBatchItem,
-                    onClearCompleted = onClearCompletedBatch,
-                    onOpenCompleted = onOpenCompletedBatchItem
                 )
             }
         }
@@ -771,7 +694,6 @@ private fun SubtitleControlsPanel(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BlurControlsPanel(
     config: BlurOverlayConfig,
@@ -781,209 +703,6 @@ private fun BlurControlsPanel(
         modifier = Modifier.padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Section 1: Top & Bottom Channel Logo / Watermark Cover
-        Text(
-            text = "အပေါ်/အောက် Logo & Watermark ဖုံးရန်",
-            style = MaterialTheme.typography.labelLarge,
-            color = NeonCyan,
-            fontWeight = FontWeight.Bold
-        )
-        Text(
-            text = "မူရင်း Video ရဲ့ အပေါ်ထိပ်နဲ့ အောက်ဆုံးက သူများ Logo/Watermark ကို လုံးဝဖုံးပေးပါမယ် (NT Recap စာတန်းနဲ့ Logo က အပေါ်ကနေ ဆက်ပေါ်နေပါမယ်)",
-            style = MaterialTheme.typography.labelSmall,
-            color = SoftBlueText
-        )
-
-        // Cover style + quick presets
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            MiniToggleChip(
-                label = "အမဲရောင်ပိတ်",
-                checked = config.edgeMaskSolidBlack,
-                onCheckedChange = { onUpdate { it.copy(edgeMaskSolidBlack = true) } },
-                modifier = Modifier.testTag("edge_mask_style_solid")
-            )
-            MiniToggleChip(
-                label = "Blur ဖြင့်ဖုံး",
-                checked = !config.edgeMaskSolidBlack,
-                onCheckedChange = { onUpdate { it.copy(edgeMaskSolidBlack = false) } },
-                modifier = Modifier.testTag("edge_mask_style_blur")
-            )
-            MiniToggleChip(
-                label = "နှစ်ဖက် 10%",
-                checked = config.topMaskEnabled &&
-                    config.bottomMaskEnabled &&
-                    (config.clampedTopMaskHeight() * 100).roundToInt() == 10 &&
-                    (config.clampedBottomMaskHeight() * 100).roundToInt() == 10,
-                onCheckedChange = {
-                    onUpdate {
-                        it.copy(
-                            topMaskEnabled = true,
-                            topMaskHeightFraction = 0.10f,
-                            bottomMaskEnabled = true,
-                            bottomMaskHeightFraction = 0.10f
-                        )
-                    }
-                },
-                modifier = Modifier.testTag("edge_mask_preset_10")
-            )
-            MiniToggleChip(
-                label = "နှစ်ဖက် 14%",
-                checked = config.topMaskEnabled &&
-                    config.bottomMaskEnabled &&
-                    (config.clampedTopMaskHeight() * 100).roundToInt() == 14 &&
-                    (config.clampedBottomMaskHeight() * 100).roundToInt() == 14,
-                onCheckedChange = {
-                    onUpdate {
-                        it.copy(
-                            topMaskEnabled = true,
-                            topMaskHeightFraction = 0.14f,
-                            bottomMaskEnabled = true,
-                            bottomMaskHeightFraction = 0.14f
-                        )
-                    }
-                },
-                modifier = Modifier.testTag("edge_mask_preset_14")
-            )
-            MiniToggleChip(
-                label = "အကုန်ပိတ်",
-                checked = !config.hasAnyEdgeMask,
-                onCheckedChange = {
-                    onUpdate { it.copy(topMaskEnabled = false, bottomMaskEnabled = false) }
-                },
-                modifier = Modifier.testTag("edge_mask_preset_off")
-            )
-        }
-
-        // Top Edge Cover Control
-        Surface(
-            color = DarkBlueCard,
-            shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(
-                1.dp,
-                if (config.topMaskEnabled) NeonCyan.copy(alpha = 0.8f) else OutlineCyanGlow.copy(alpha = 0.5f)
-            ),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (config.topMaskEnabled) {
-                            "အပေါ်ထိပ် ဖုံး • ${(config.clampedTopMaskHeight() * 100).roundToInt()}%"
-                        } else {
-                            "အပေါ်ထိပ် ဖုံး"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (config.topMaskEnabled) NeonCyan else TextWhite,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Switch(
-                        checked = config.topMaskEnabled,
-                        onCheckedChange = { on -> onUpdate { it.copy(topMaskEnabled = on) } },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = ElectricBlue,
-                            uncheckedTrackColor = DarkBlueHighest
-                        ),
-                        modifier = Modifier.testTag("top_edge_mask_switch")
-                    )
-                }
-                if (config.topMaskEnabled) {
-                    Slider(
-                        value = config.clampedTopMaskHeight(),
-                        onValueChange = { v ->
-                            onUpdate { it.copy(topMaskHeightFraction = BlurOverlayConfig.clampEdgeMaskHeight(v)) }
-                        },
-                        valueRange = BlurOverlayConfig.EDGE_MASK_MIN_HEIGHT..BlurOverlayConfig.EDGE_MASK_MAX_HEIGHT,
-                        colors = SliderDefaults.colors(
-                            thumbColor = NeonCyan,
-                            activeTrackColor = ElectricBlue,
-                            inactiveTrackColor = DarkBlueHighest
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("top_edge_mask_slider")
-                    )
-                }
-            }
-        }
-
-        // Bottom Edge Cover Control
-        Surface(
-            color = DarkBlueCard,
-            shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(
-                1.dp,
-                if (config.bottomMaskEnabled) NeonCyan.copy(alpha = 0.8f) else OutlineCyanGlow.copy(alpha = 0.5f)
-            ),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (config.bottomMaskEnabled) {
-                            "အောက်ဆုံး ဖုံး • ${(config.clampedBottomMaskHeight() * 100).roundToInt()}%"
-                        } else {
-                            "အောက်ဆုံး ဖုံး"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (config.bottomMaskEnabled) NeonCyan else TextWhite,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Switch(
-                        checked = config.bottomMaskEnabled,
-                        onCheckedChange = { on -> onUpdate { it.copy(bottomMaskEnabled = on) } },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = ElectricBlue,
-                            uncheckedTrackColor = DarkBlueHighest
-                        ),
-                        modifier = Modifier.testTag("bottom_edge_mask_switch")
-                    )
-                }
-                if (config.bottomMaskEnabled) {
-                    Slider(
-                        value = config.clampedBottomMaskHeight(),
-                        onValueChange = { v ->
-                            onUpdate { it.copy(bottomMaskHeightFraction = BlurOverlayConfig.clampEdgeMaskHeight(v)) }
-                        },
-                        valueRange = BlurOverlayConfig.EDGE_MASK_MIN_HEIGHT..BlurOverlayConfig.EDGE_MASK_MAX_HEIGHT,
-                        colors = SliderDefaults.colors(
-                            thumbColor = NeonCyan,
-                            activeTrackColor = ElectricBlue,
-                            inactiveTrackColor = DarkBlueHighest
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("bottom_edge_mask_slider")
-                    )
-                }
-            }
-        }
-
-        HorizontalDivider(
-            color = OutlineCyanSubtle,
-            modifier = Modifier.padding(vertical = 2.dp)
-        )
-
-        // Section 2: Existing free-form subtitle blur rectangle
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1091,89 +810,6 @@ private fun BlurControlsPanel(
             onMinus = { onUpdate { it.copy(cornerRadiusFraction = (it.cornerRadiusFraction - 0.05f).coerceIn(0f, 0.50f)) } },
             onPlus = { onUpdate { it.copy(cornerRadiusFraction = (it.cornerRadiusFraction + 0.05f).coerceIn(0f, 0.50f)) } }
         )
-
-        HorizontalDivider(color = OutlineCyanSubtle, modifier = Modifier.padding(vertical = 2.dp))
-
-        // Section 3: Secondary independent corner/logo blur box
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "ထောင့်စွန်း Logo Blur (၂ ခုမြောက်)",
-                style = MaterialTheme.typography.labelLarge,
-                color = NeonCyan,
-                fontWeight = FontWeight.Bold
-            )
-            MiniToggleChip(
-                label = if (config.secondaryEnabled) "ဖွင့်ထား" else "ပိတ်ထား",
-                checked = config.secondaryEnabled,
-                modifier = Modifier.testTag("blur2_box_toggle"),
-                onCheckedChange = { on -> onUpdate { it.copy(secondaryEnabled = on) } }
-            )
-        }
-        if (config.secondaryEnabled) {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                listOf(
-                    Triple("ဘယ်အပေါ်", 0.14f, 0.12f),
-                    Triple("ညာအပေါ်", 0.86f, 0.12f),
-                    Triple("ဘယ်အောက်", 0.14f, 0.88f),
-                    Triple("ညာအောက်", 0.86f, 0.88f)
-                ).forEach { (label, cx, cy) ->
-                    MiniToggleChip(
-                        label = label,
-                        checked = kotlin.math.abs(config.secondaryCenterX - cx) < 0.08f &&
-                            kotlin.math.abs(config.secondaryCenterY - cy) < 0.08f,
-                        onCheckedChange = {
-                            onUpdate { it.copy(secondaryCenterX = cx, secondaryCenterY = cy) }
-                        }
-                    )
-                }
-            }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                CompactStepper(
-                    label = "Logo အကျယ်",
-                    valueText = "${(config.secondaryWidthFraction * 100).roundToInt()}%",
-                    onMinus = {
-                        onUpdate {
-                            val w = (it.secondaryWidthFraction - 0.04f).coerceIn(0.08f, 0.65f)
-                            it.copy(secondaryWidthFraction = w, secondaryCenterX = it.secondaryCenterX.coerceIn(w / 2f, 1f - w / 2f))
-                        }
-                    },
-                    onPlus = {
-                        onUpdate {
-                            val w = (it.secondaryWidthFraction + 0.04f).coerceIn(0.08f, 0.65f)
-                            it.copy(secondaryWidthFraction = w, secondaryCenterX = it.secondaryCenterX.coerceIn(w / 2f, 1f - w / 2f))
-                        }
-                    },
-                    tag = "blur2_width_stepper",
-                    modifier = Modifier.weight(1f)
-                )
-                CompactStepper(
-                    label = "Logo အမြင့်",
-                    valueText = "${(config.secondaryHeightFraction * 100).roundToInt()}%",
-                    onMinus = {
-                        onUpdate {
-                            val h = (it.secondaryHeightFraction - 0.02f).coerceIn(0.04f, 0.35f)
-                            it.copy(secondaryHeightFraction = h, secondaryCenterY = it.secondaryCenterY.coerceIn(h / 2f, 1f - h / 2f))
-                        }
-                    },
-                    onPlus = {
-                        onUpdate {
-                            val h = (it.secondaryHeightFraction + 0.02f).coerceIn(0.04f, 0.35f)
-                            it.copy(secondaryHeightFraction = h, secondaryCenterY = it.secondaryCenterY.coerceIn(h / 2f, 1f - h / 2f))
-                        }
-                    },
-                    tag = "blur2_height_stepper",
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
     }
 }
 

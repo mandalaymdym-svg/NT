@@ -141,7 +141,6 @@ fun LivePreviewStage(
     onUploadClick: () -> Unit,
     onBlurDragged: (Float, Float) -> Unit,
     onBlurResized: (Float, Float) -> Unit,
-    onBlur2Dragged: (Float, Float) -> Unit = { _, _ -> },
     @Suppress("UNUSED_PARAMETER") onWatermarkDragged: (Float, Float) -> Unit = { _, _ -> },
     copyrightSafeConfig: CopyrightSafeConfig = CopyrightSafeConfig(),
     modifier: Modifier = Modifier
@@ -442,154 +441,6 @@ fun LivePreviewStage(
                                 }
                             }
 
-                            // Secondary independent corner/logo blur box
-                            if (blurConfig.secondaryEnabled) {
-                                val isEditingBlur2 = activeToolTab == StudioToolTab.BLUR
-                                val box2W = maxWidth * blurConfig.secondaryWidthFraction
-                                val box2H = maxHeight * blurConfig.secondaryHeightFraction
-                                val offset2X = ((maxWidth * blurConfig.secondaryCenterX) - (box2W / 2f))
-                                    .coerceIn(0.dp, (maxWidth - box2W).coerceAtLeast(0.dp))
-                                val offset2Y = ((maxHeight * blurConfig.secondaryCenterY) - (box2H / 2f))
-                                    .coerceIn(0.dp, (maxHeight - box2H).coerceAtLeast(0.dp))
-                                val latestBlur2X by rememberUpdatedState(blurConfig.secondaryCenterX)
-                                val latestBlur2Y by rememberUpdatedState(blurConfig.secondaryCenterY)
-                                val latestBlur2W by rememberUpdatedState(blurConfig.secondaryWidthFraction)
-                                val latestBlur2H by rememberUpdatedState(blurConfig.secondaryHeightFraction)
-                                val corner2Dp = (minOf(box2W.value, box2H.value) * 0.5f * blurConfig.cornerRadiusFraction).dp
-
-                                Box(
-                                    modifier = Modifier
-                                        .offset(x = offset2X, y = offset2Y)
-                                        .width(box2W)
-                                        .height(box2H)
-                                        .clip(RoundedCornerShape(corner2Dp))
-                                        .testTag("preview_blur_box_2")
-                                        .pointerInput(stageW, stageH, isEditingBlur2) {
-                                            detectDragGestures { change, dragAmount ->
-                                                change.consume()
-                                                val halfW = latestBlur2W / 2f
-                                                val halfH = latestBlur2H / 2f
-                                                val nextX = (latestBlur2X + dragAmount.x / stageW).coerceIn(halfW, 1f - halfW)
-                                                val nextY = (latestBlur2Y + dragAmount.y / stageH).coerceIn(halfH, 1f - halfH)
-                                                onBlur2Dragged(nextX, nextY)
-                                            }
-                                        }
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .then(
-                                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                                    Modifier.blur((8f + blurConfig.frostIntensity * 14f).dp)
-                                                } else Modifier
-                                            )
-                                            .background(
-                                                Brush.radialGradient(
-                                                    colors = listOf(
-                                                        DarkBlueSurface.copy(alpha = (0.40f + blurConfig.opacity * 0.52f).coerceIn(0.28f, 0.92f)),
-                                                        DeepNavy.copy(alpha = (0.30f + blurConfig.opacity * 0.45f).coerceIn(0.20f, 0.86f))
-                                                    )
-                                                )
-                                            )
-                                            .border(
-                                                width = if (isEditingBlur2) 1.5.dp else 0.7.dp,
-                                                color = if (isEditingBlur2) NeonCyan else SoftBlueText.copy(alpha = 0.35f),
-                                                shape = RoundedCornerShape(corner2Dp)
-                                            )
-                                    )
-                                }
-                            }
-
-                            // Top & Bottom edge cover masks for hiding third-party channel logos & watermarks
-                            val isEditingEdgeMask = activeToolTab == StudioToolTab.BLUR
-                            if (blurConfig.topMaskEnabled) {
-                                val topBarH = maxHeight * blurConfig.clampedTopMaskHeight()
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopCenter)
-                                        .fillMaxWidth()
-                                        .height(topBarH)
-                                        .testTag("preview_top_edge_mask")
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .then(
-                                                if (!blurConfig.edgeMaskSolidBlack && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                                    Modifier.blur((8f + blurConfig.frostIntensity * 14f).dp)
-                                                } else Modifier
-                                            )
-                                            .background(
-                                                if (blurConfig.edgeMaskSolidBlack) {
-                                                    Brush.verticalGradient(
-                                                        colors = listOf(Color.Black, Color.Black)
-                                                    )
-                                                } else {
-                                                    Brush.verticalGradient(
-                                                        colors = listOf(
-                                                            Color(0xFF050A17).copy(alpha = (0.72f + blurConfig.opacity * 0.24f).coerceIn(0.65f, 0.96f)),
-                                                            Color(0xFF050A17).copy(alpha = (0.62f + blurConfig.opacity * 0.26f).coerceIn(0.55f, 0.92f))
-                                                        )
-                                                    )
-                                                }
-                                            )
-                                    )
-                                    if (isEditingEdgeMask) {
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.BottomCenter)
-                                                .fillMaxWidth()
-                                                .height(1.5.dp)
-                                                .background(NeonCyan.copy(alpha = 0.85f))
-                                        )
-                                    }
-                                }
-                            }
-
-                            if (blurConfig.bottomMaskEnabled) {
-                                val botBarH = maxHeight * blurConfig.clampedBottomMaskHeight()
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .fillMaxWidth()
-                                        .height(botBarH)
-                                        .testTag("preview_bottom_edge_mask")
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .then(
-                                                if (!blurConfig.edgeMaskSolidBlack && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                                    Modifier.blur((8f + blurConfig.frostIntensity * 14f).dp)
-                                                } else Modifier
-                                            )
-                                            .background(
-                                                if (blurConfig.edgeMaskSolidBlack) {
-                                                    Brush.verticalGradient(
-                                                        colors = listOf(Color.Black, Color.Black)
-                                                    )
-                                                } else {
-                                                    Brush.verticalGradient(
-                                                        colors = listOf(
-                                                            Color(0xFF050A17).copy(alpha = (0.62f + blurConfig.opacity * 0.26f).coerceIn(0.55f, 0.92f)),
-                                                            Color(0xFF050A17).copy(alpha = (0.72f + blurConfig.opacity * 0.24f).coerceIn(0.65f, 0.96f))
-                                                        )
-                                                    )
-                                                }
-                                            )
-                                    )
-                                    if (isEditingEdgeMask) {
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.TopCenter)
-                                                .fillMaxWidth()
-                                                .height(1.5.dp)
-                                                .background(NeonCyan.copy(alpha = 0.85f))
-                                        )
-                                    }
-                                }
-                            }
-
                             // Helper mapping 9-grid enum to Compose Alignment inside the active video ratio container
                             fun toBoxAlignment(pos: OverlayGridPosition): Alignment = when (pos) {
                                 OverlayGridPosition.TOP_LEFT -> Alignment.TopStart
@@ -607,9 +458,11 @@ fun LivePreviewStage(
 
                             // Circular Logo Watermark Preview (strictly fitted inside active Video Ratio)
                             if (watermarkConfig.logoEnabled && watermarkConfig.logoImagePath.isNotBlank()) {
-                                val logoFile = remember(watermarkConfig.logoImagePath) { File(watermarkConfig.logoImagePath) }
+                                val logoFile = remember(watermarkConfig.logoImagePath) {
+                                    File(watermarkConfig.logoImagePath).takeIf { it.exists() }
+                                }
                                 val logoDp = (stageShortSideDp * watermarkConfig.logoSizeFraction.coerceIn(0.06f, 0.24f)).coerceIn(20.dp, 68.dp)
-                                if (logoFile.exists()) {
+                                if (logoFile != null) {
                                     Box(
                                         modifier = Modifier
                                             .align(toBoxAlignment(watermarkConfig.logoGridPosition))

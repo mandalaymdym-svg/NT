@@ -159,58 +159,6 @@ object LanguageAndVoiceRouter {
 }
 
 /**
- * Maps diarized speaker labels (e.g., "Speaker A", "Speaker B", "SPEAKER_01")
- * consistently to distinct character voices on the active TTS engine.
- */
-object SpeakerVoiceMapper {
-
-    fun normalizeSpeakerKey(raw: String?): String {
-        val cleaned = raw?.trim()?.uppercase()?.replace(Regex("""\s+"""), "_").orEmpty()
-        return cleaned.ifBlank { "DEFAULT" }
-    }
-
-    fun buildSpeakerVoiceMap(
-        segments: List<TranscriptSegment>,
-        settings: ApiSettings
-    ): Map<String, String> {
-        if (!settings.multiSpeakerVoiceEnabled) return emptyMap()
-        val palette = when (settings.voiceEngine) {
-            VoiceEngine.EDGE_TTS -> {
-                val first = settings.edgeVoicePreset.voiceId
-                val second = settings.resolvedSecondaryVoiceId()
-                listOf(first, second).distinct()
-            }
-            VoiceEngine.NARA_MINI_V1 -> {
-                val first = settings.naraVoicePreset.voiceId
-                val second = settings.resolvedSecondaryVoiceId()
-                val rest = NaraVoicePreset.entries.map { it.voiceId }.filter { it != first && it != second }
-                (listOf(first, second) + rest).distinct()
-            }
-        }
-        val assigned = LinkedHashMap<String, String>()
-        for (seg in segments) {
-            val rawLabel = seg.speakerLabel?.trim().orEmpty()
-            if (rawLabel.isEmpty()) continue
-            val key = normalizeSpeakerKey(rawLabel)
-            if (key !in assigned) {
-                assigned[key] = palette[assigned.size % palette.size]
-            }
-        }
-        return assigned
-    }
-
-    fun voiceIdForSegment(
-        seg: TranscriptSegment,
-        speakerVoiceMap: Map<String, String>,
-        settings: ApiSettings
-    ): String {
-        if (!settings.multiSpeakerVoiceEnabled) return settings.activeVoiceId()
-        val key = normalizeSpeakerKey(seg.speakerLabel)
-        return speakerVoiceMap[key] ?: settings.activeVoiceId()
-    }
-}
-
-/**
  * Dispatches Burmese/English TTS strictly using the user's selected engine.
  * Never silently switches engines on failure — surfaces the failure reason so
  * the user can inspect it and tap Retry to switch to the alternate engine.
@@ -223,8 +171,7 @@ class VoiceoverRouter(
         settings: ApiSettings,
         huggingFaceToken: String = settings.huggingFaceToken,
         baseUrlOverride: String = "",
-        outputAudioFile: File,
-        speakerVoiceIdOverride: String? = null
+        outputAudioFile: File
     ): SynthesizedSegmentOutcome {
         val cleanText = text.trim()
         if (cleanText.isEmpty()) {
@@ -233,17 +180,12 @@ class VoiceoverRouter(
 
         val speed = settings.speakingSpeed.coerceIn(0.80f, 1.25f)
         val lang = LanguageAndVoiceRouter.detectLanguage(cleanText)
-        val engine = settings.voiceEngine
 
-        return when (engine) {
+        return when (settings.voiceEngine) {
             VoiceEngine.NARA_MINI_V1 -> {
-                val preset = if (!speakerVoiceIdOverride.isNullOrBlank()) {
-                    NaraVoicePreset.fromVoiceId(speakerVoiceIdOverride)
-                } else {
-                    settings.naraVoicePreset
-                }
+                val preset = settings.naraVoicePreset
                 val voiceId = gateway.synthesizeWithNaraMiniV1(
-                    text = text.trim(),
+                    text = cleanText,
                     gender = preset.gender,
                     speakingSpeed = speed,
                     huggingFaceToken = huggingFaceToken,
@@ -258,13 +200,9 @@ class VoiceoverRouter(
                 )
             }
             VoiceEngine.EDGE_TTS -> {
-                val preset = if (!speakerVoiceIdOverride.isNullOrBlank()) {
-                    EdgeVoicePreset.fromVoiceId(speakerVoiceIdOverride)
-                } else {
-                    settings.edgeVoicePreset
-                }
+                val preset = settings.edgeVoicePreset
                 val voiceId = gateway.synthesizeWithEdgeTts(
-                    text = text.trim(),
+                    text = cleanText,
                     preset = preset,
                     speakingSpeed = speed,
                     outputAudioFile = outputAudioFile

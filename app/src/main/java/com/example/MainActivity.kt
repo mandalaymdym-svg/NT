@@ -434,39 +434,7 @@ private fun StudioShell(
                     onSelectEdgeVoicePreset = studioViewModel::updateEdgeVoicePreset,
                     onTestVoiceEngine = { studioViewModel.testVoiceEngineSample() },
                     onRetryAlternateVoiceEngine = studioViewModel::retryVoiceTestWithAlternateEngine,
-                    onStopVoiceTest = studioViewModel::stopVoiceTestPlayback,
-                    onToggleMultiSpeaker = { enabled -> studioViewModel.updateMultiSpeakerVoice(enabled) },
-                    onAddBatchVideos = studioViewModel::addVideosToBatchQueue,
-                    onStartBatchQueue = {
-                        val error = if (uiState.batchQueueItems.isEmpty()) {
-                            "ဗီဒီယိုများ ဦးစွာ ထည့်ပေးပါ"
-                        } else if (!apiSettings.hasAllRequiredKeys()) {
-                            "Settings ထဲတွင် Gemini သို့မဟုတ် Groq API Key ထည့်ပေးပါ"
-                        } else null
-                        if (error != null) {
-                            scope.launch { snackbarHostState.showSnackbar(error) }
-                        } else {
-                            studioViewModel.startBatchQueue()
-                        }
-                    },
-                    onCancelBatchQueue = studioViewModel::cancelBatchQueue,
-                    onRemoveBatchItem = studioViewModel::removeFromBatchQueue,
-                    onClearCompletedBatch = studioViewModel::clearCompletedBatchQueue,
-                    onOpenCompletedBatchItem = { item ->
-                        studioViewModel.openCompletedBatchItem(item)
-                        navController.navigate(ROUTE_PROCESSING) { launchSingleTop = true }
-                    },
-                    onUpdateProStudio = studioViewModel::updateProStudioConfig,
-                    onProBgmPicked = studioViewModel::setProBgmAudioUri,
-                    onClearProBgm = studioViewModel::clearProBgmAudio,
-                    onAddPronunciationRule = studioViewModel::addPronunciationRule,
-                    onTogglePronunciationRule = studioViewModel::togglePronunciationRule,
-                    onRemovePronunciationRule = studioViewModel::removePronunciationRule,
-                    onLoadStarterPronunciationRules = studioViewModel::loadStarterPronunciationRules,
-                    onIntroClipPicked = studioViewModel::setIntroClipUri,
-                    onClearIntroClip = studioViewModel::clearIntroClip,
-                    onOutroClipPicked = studioViewModel::setOutroClipUri,
-                    onClearOutroClip = studioViewModel::clearOutroClip
+                    onStopVoiceTest = studioViewModel::stopVoiceTestPlayback
                 )
             }
 
@@ -490,11 +458,7 @@ private fun StudioShell(
                     onRegenerateThumbnail = { studioViewModel.generateTikTokThumbnailAndHashtags(forceRegenerate = true) },
                     onDownloadThumbnail = studioViewModel::downloadThumbnailToGallery,
                     onThumbnailDesignConfigChange = studioViewModel::updateThumbnailDesignConfig,
-                    onPrepareThumbnailForShare = studioViewModel::prepareCaptionedThumbnailFile,
-                    onSaveVideoAndThumbnailKit = studioViewModel::saveVideoAndThumbnailKitToGallery,
-                    onSelectEpisodeSplitMode = studioViewModel::selectEpisodeSplitMode,
-                    onSplitEpisodes = studioViewModel::splitCurrentVideoIntoEpisodes,
-                    onSaveEpisodePart = studioViewModel::saveEpisodePartToGallery
+                    onPrepareThumbnailForShare = studioViewModel::prepareCaptionedThumbnailFile
                 )
             }
 

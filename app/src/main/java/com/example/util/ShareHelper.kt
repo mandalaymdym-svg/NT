@@ -5,25 +5,18 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import androidx.core.content.FileProvider
 import java.io.File
 
 /**
  * Direct share helper using FileProvider so rendered MP4 videos and 9:16 thumbnails
- * can be shared immediately to TikTok, Facebook, YouTube Shorts, Instagram Reels,
- * Telegram, or the system share sheet without broad storage permissions.
- *
- * Automatically copies post caption + hashtags to the clipboard before launching
- * so creators only need to tap Paste in the destination app.
+ * can be shared directly to TikTok, Facebook, Telegram, or the system share sheet.
  */
 object ShareHelper {
     const val PKG_TIKTOK_GLOBAL = "com.zhiliaoapp.musically"
     const val PKG_TIKTOK_ASIA = "com.ss.android.ugc.trill"
     const val PKG_FACEBOOK = "com.facebook.katana"
     const val PKG_TELEGRAM = "org.telegram.messenger"
-    const val PKG_YOUTUBE = "com.google.android.youtube"
-    const val PKG_INSTAGRAM = "com.instagram.android"
 
     fun copyCaptionToClipboard(context: Context, caption: String, label: String = "NT Recap Caption"): Boolean {
         val trimmed = caption.trim()
@@ -74,51 +67,6 @@ object ShareHelper {
                 }
             }
             context.startActivity(launchIntent)
-            true
-        }.getOrDefault(false)
-    }
-
-    /**
-     * Shares both the rendered MP4 video and 9:16 poster thumbnail together in one sheet,
-     * while copying the full caption + hashtags to the clipboard automatically.
-     */
-    fun shareVideoAndThumbnailKit(
-        context: Context,
-        videoFile: File,
-        thumbnailFile: File?,
-        caption: String = "",
-        chooserTitle: String = "Video + Thumbnail Share လုပ်ရန်"
-    ): Boolean {
-        if (!videoFile.exists() || videoFile.length() <= 0L) return false
-        val validThumb = thumbnailFile?.takeIf { it.exists() && it.length() > 0L }
-            ?: return shareMediaFile(context, videoFile, "video/mp4", caption, chooserTitle)
-
-        if (caption.isNotBlank()) {
-            copyCaptionToClipboard(context, caption)
-        }
-        return runCatching {
-            val authority = "${context.packageName}.fileprovider"
-            val videoUri = FileProvider.getUriForFile(context, authority, videoFile)
-            val thumbUri = FileProvider.getUriForFile(context, authority, validThumb)
-            val uris = arrayListOf<Uri>(videoUri, thumbUri)
-            val clip = ClipData.newRawUri("shared_kit", videoUri).apply {
-                addItem(ClipData.Item(thumbUri))
-            }
-            val sendIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-                type = "*/*"
-                putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("video/mp4", "image/jpeg"))
-                if (caption.isNotBlank()) {
-                    putExtra(Intent.EXTRA_TEXT, caption.trim())
-                }
-                clipData = clip
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            val chooser = Intent.createChooser(sendIntent, chooserTitle).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(chooser)
             true
         }.getOrDefault(false)
     }
