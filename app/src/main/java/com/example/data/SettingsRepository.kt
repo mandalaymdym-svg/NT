@@ -79,6 +79,8 @@ class SettingsRepository(
     private val keyVoiceEngine = scopedStringKey("voice_engine")
     private val keyNaraVoicePreset = scopedStringKey("nara_voice_preset")
     private val keyEdgeVoicePreset = scopedStringKey("edge_voice_preset")
+    private val keyMultiSpeakerEnabled = scopedBoolKey("multi_speaker_enabled")
+    private val keySecondaryVoiceId = scopedStringKey("secondary_voice_id")
     private val keyVoiceGender = scopedStringKey("voice_gender")
     private val keySpeakingSpeed = scopedFloatKey("speaking_speed")
     private val keyVoiceVolume = scopedFloatKey("voice_volume")
@@ -161,7 +163,9 @@ class SettingsRepository(
             contentTone = com.example.model.ContentTone.fromName(prefs[keyContentTone]),
             cloudflareWorkerUrl = prefs[keyCloudflareWorkerUrl]
                 ?.takeIf { it.isNotBlank() }
-                ?: com.example.model.DEFAULT_CLOUDFLARE_WORKER_URL
+                ?: com.example.model.DEFAULT_CLOUDFLARE_WORKER_URL,
+            multiSpeakerVoiceEnabled = prefs[keyMultiSpeakerEnabled] ?: false,
+            secondaryVoiceId = prefs[keySecondaryVoiceId].orEmpty()
         )
     }
 
@@ -304,6 +308,13 @@ class SettingsRepository(
         context.studioDataStore.edit { prefs ->
             prefs[keyNaraVoicePreset] = preset.voiceId
             prefs[keyVoiceGender] = preset.gender.name
+        }
+    }
+
+    suspend fun saveMultiSpeakerVoice(enabled: Boolean, secondaryVoiceId: String) {
+        context.studioDataStore.edit { prefs ->
+            prefs[keyMultiSpeakerEnabled] = enabled
+            prefs[keySecondaryVoiceId] = secondaryVoiceId
         }
     }
 
@@ -549,6 +560,11 @@ class SettingsRepository(
         put("opacity", b.opacity.toDouble())
         put("frost", b.frostIntensity.toDouble())
         put("corner", b.cornerRadiusFraction.toDouble())
+        put("topMaskOn", b.topMaskEnabled)
+        put("topMaskH", b.clampedTopMaskHeight().toDouble())
+        put("botMaskOn", b.bottomMaskEnabled)
+        put("botMaskH", b.clampedBottomMaskHeight().toDouble())
+        put("edgeSolid", b.edgeMaskSolidBlack)
     }.toString()
 
     private fun decodeBlurConfig(raw: String?): BlurOverlayConfig? {
@@ -563,7 +579,16 @@ class SettingsRepository(
                 heightFraction = b.optDouble("h", 0.11).toFloat().coerceIn(0.03f, 0.50f),
                 opacity = b.optDouble("opacity", 0.55).toFloat().coerceIn(0f, 1f),
                 frostIntensity = b.optDouble("frost", 0.70).toFloat().coerceIn(0f, 1f),
-                cornerRadiusFraction = b.optDouble("corner", 0.25).toFloat().coerceIn(0f, 0.5f)
+                cornerRadiusFraction = b.optDouble("corner", 0.25).toFloat().coerceIn(0f, 0.5f),
+                topMaskEnabled = b.optBoolean("topMaskOn", false),
+                topMaskHeightFraction = BlurOverlayConfig.clampEdgeMaskHeight(
+                    b.optDouble("topMaskH", BlurOverlayConfig.DEFAULT_EDGE_MASK_HEIGHT.toDouble()).toFloat()
+                ),
+                bottomMaskEnabled = b.optBoolean("botMaskOn", false),
+                bottomMaskHeightFraction = BlurOverlayConfig.clampEdgeMaskHeight(
+                    b.optDouble("botMaskH", BlurOverlayConfig.DEFAULT_EDGE_MASK_HEIGHT.toDouble()).toFloat()
+                ),
+                edgeMaskSolidBlack = b.optBoolean("edgeSolid", true)
             )
         }.getOrNull()
     }

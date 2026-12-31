@@ -99,7 +99,12 @@ data class StudioUiState(
     val userNotice: String? = null,
     val failedVoiceEngine: com.example.model.VoiceEngine? = null,
     val nextRetryVoiceEngine: com.example.model.VoiceEngine? = null,
-    val voiceTestState: VoiceTestState = VoiceTestState()
+    val voiceTestState: VoiceTestState = VoiceTestState(),
+    val episodeSplitMode: com.example.model.EpisodeSplitMode = com.example.model.EpisodeSplitMode.OFF,
+    val isSplittingEpisodes: Boolean = false,
+    val episodeParts: List<com.example.model.EpisodePartResult> = emptyList(),
+    val batchQueueItems: List<com.example.model.BatchQueueItem> = emptyList(),
+    val isBatchRunning: Boolean = false
 )
 
 data class VoiceTestState(
@@ -139,6 +144,7 @@ class StudioViewModel(
     private var thumbnailJob: Job? = null
     private var draftSaveJob: Job? = null
     private var voiceTestJob: Job? = null
+    private var batchQueueJob: Job? = null
     private var voiceTestPlayer: android.media.MediaPlayer? = null
     private var lastPersistedJob: RecapJobEntity? = null
 
@@ -2297,6 +2303,382 @@ class StudioViewModel(
         }
     }
 
+    fun updateMultiSpeakerVoice(enabled: Boolean, secondaryVoiceId: String = _apiSettings.value.secondaryVoiceId) {
+        _apiSettings.update {
+            it.copy(
+                multiSpeakerVoiceEnabled = enabled,
+                secondaryVoiceId = secondaryVoiceId
+            )
+        }
+        viewModelScope.launch {
+            runCatching { settingsRepo.saveMultiSpeakerVoice(enabled, secondaryVoiceId) }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Feature 4: Auto Episode Splitter (Part 1 / Part 2 / Part 3)
+    // -------------------------------------------------------------------------
+    fun selectEpisodeSplitMode(mode: com.example.model.EpisodeSplitMode) {
+        _uiState.update { st ->
+            st.copy(
+                episodeSplitMode = mode,
+                episodeParts = if (mode == com.example.model.EpisodeSplitMode.OFF) emptyList() else st.episodeParts
+            )
+        }
+    }
+
+    fun splitCurrentVideoIntoEpisodes() {
+        val state = _uiState.value
+        val result = state.exportResult ?: return
+        val mode = state.episodeSplitMode
+        if (mode == com.example.model.EpisodeSplitMode.OFF || state.isSplittingEpisodes) return
+        val mp4File = File(result.outputVideoPath)
+        if (!mp4File.exists() || mp4File.length() < 2048L) {
+            _uiState.update { it.copy(userNotice = "Render Video ဖိုင် မတွေ့ရှိပါ။") }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSplittingEpisodes = true, userNotice = "အပိုင်းများ ခွဲထုတ်နေသည်...") }
+            val outDir = File(context.cacheDir, "episode_parts_${System.currentTimeMillis()}")
+            // Prepare captioned poster cover once so every Part badge stamps cleanly on top
+            val captionedCover = if (state.thumbnailRawFramePath.isNotBlank() && File(state.thumbnailRawFramePath).exists()) {
+                runCatching {
+                    val tempCover = File(outDir, "base_cover.jpg")
+                    outDir.mkdirs()
+                    val src = File(state.thumbnailRawFramePath)
+                    val rendered = com.example.media.ThumbnailGenerator.renderFinalThumbnailWithCaption(
+                        context = context,
+                        rawBgFile = src,
+                        caption = state.thumbnailCaption,
+                        fontFamily = state.overlayConfig.subtitleConfig.fontFamily,
+                        outFile = tempCover,
+                        designConfig = state.thumbnailDesignConfig
+                    )
+                    if (rendered.exists()) rendered else src
+                }.getOrNull()
+            } else null
+
+            val baseCap = state.thumbnailPostCaption.ifBlank { state.thumbnailCaption }.trim()
+            val fullCaption = buildString {
+                if (baseCap.isNotBlank()) append(baseCap)
+                if (state.thumbnailHashtagsText.isNotBlank()) {
+                    if (isNotEmpty()) append("\n\n")
+                    append(state.thumbnailHashtagsText.trim())
+                }
+            }
+
+            val parts = runCatching {
+                com.example.media.EpisodeSplitter.splitVideoIntoEpisodes(
+                    sourceVideoFile = mp4File,
+                    totalDurationMs = result.durationMs,
+                    mode = mode,
+                    outputDir = outDir,
+                    baseThumbnailFile = captionedCover,
+                    baseCaption = fullCaption
+                )
+            }.getOrDefault(emptyList())
+
+            _uiState.update {
+                it.copy(
+                    isSplittingEpisodes = false,
+                    episodeParts = parts,
+                    userNotice = if (parts.isNotEmpty()) {
+                        "အပိုင်း ${parts.size} ပိုင်း ခွဲထုတ်ပြီးပါပြီ"
+                    } else {
+                        "အပိုင်းခွဲထုတ်မှု မအောင်မြင်ပါ"
+                    }
+                )
+            }
+        }
+    }
+
+    fun saveEpisodePartToGallery(part: com.example.model.EpisodePartResult) {
+        val videoFile = File(part.videoPath)
+        if (!videoFile.exists()) return
+        viewModelScope.launch {
+            runCatching {
+                val name = "NT_Recap_Part${part.partNumber}_of_${part.totalParts}_${System.currentTimeMillis()}.mp4"
+                VideoProcessor.saveVideoToGallery(context, videoFile, name)
+            }.onSuccess { uri ->
+                _uiState.update { st ->
+                    st.copy(
+                        episodeParts = st.episodeParts.map {
+                            if (it.partNumber == part.partNumber) it.copy(savedGalleryUri = uri) else it
+                        },
+                        userNotice = "Part ${part.partNumber} ကို Gallery ထဲ သိမ်းပြီးပါပြီ"
+                    )
+                }
+            }.onFailure {
+                _uiState.update { it.copy(userNotice = "Part ${part.partNumber} သိမ်းဆည်းမှု မအောင်မြင်ပါ") }
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Feature 6: Save Video + Thumbnail Creator Kit together in one tap
+    // -------------------------------------------------------------------------
+    fun saveVideoAndThumbnailKitToGallery() {
+        val state = _uiState.value
+        val result = state.exportResult ?: return
+        val mp4File = File(result.outputVideoPath)
+        if (!mp4File.exists() || !result.isValidated) {
+            _uiState.update { it.copy(userNotice = "Final MP4 ကို ဦးစွာ Render လုပ်ပေးပါ။") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingVideo = true, isSavingThumbnail = true) }
+            val stamp = System.currentTimeMillis()
+            val savedVideoUri = runCatching {
+                VideoProcessor.saveVideoToGallery(context, mp4File, "NT_Recap_Kit_${stamp}.mp4")
+            }.getOrNull()
+
+            var savedThumbUri: String? = null
+            if (state.thumbnailRawFramePath.isNotBlank() && File(state.thumbnailRawFramePath).exists()) {
+                runCatching {
+                    val outCover = File(context.cacheDir, "kit_thumb_${stamp}.jpg")
+                    val rendered = com.example.media.ThumbnailGenerator.renderFinalThumbnailWithCaption(
+                        context = context,
+                        rawBgFile = File(state.thumbnailRawFramePath),
+                        caption = state.thumbnailCaption,
+                        fontFamily = state.overlayConfig.subtitleConfig.fontFamily,
+                        outFile = outCover,
+                        designConfig = state.thumbnailDesignConfig
+                    )
+                    if (rendered.exists()) {
+                        savedThumbUri = com.example.media.ThumbnailGenerator.saveThumbnailToGallery(
+                            context,
+                            rendered,
+                            "NT_Recap_Cover_${stamp}.jpg"
+                        )
+                    }
+                }
+            }
+
+            _uiState.update {
+                it.copy(
+                    isSavingVideo = false,
+                    isSavingThumbnail = false,
+                    exportResult = savedVideoUri?.let { u -> it.exportResult?.copy(savedVideoUri = u) } ?: it.exportResult,
+                    savedThumbnailUri = savedThumbUri ?: it.savedThumbnailUri,
+                    userNotice = when {
+                        savedVideoUri != null && savedThumbUri != null -> "MP4 နဲ့ Thumbnail နှစ်ခုလုံး Gallery ထဲ သိမ်းပြီးပါပြီ"
+                        savedVideoUri != null -> "MP4 သိမ်းပြီးပါပြီ (Thumbnail မရှိသေးပါ)"
+                        else -> "သိမ်းဆည်းမှု မအောင်မြင်ပါ"
+                    }
+                )
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Feature 7: Sequential Batch Queue (တန်းစီထုတ်လုပ်ခြင်း)
+    // -------------------------------------------------------------------------
+    fun addVideosToBatchQueue(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val newItems = uris.mapNotNull { uri ->
+                val meta = runCatching { VideoProcessor.inspectVideo(context, uri) }.getOrNull()
+                if (meta != null) {
+                    com.example.model.BatchQueueItem(
+                        id = UUID.randomUUID().toString().take(8),
+                        videoUri = uri.toString(),
+                        displayName = meta.displayName,
+                        durationMs = meta.durationMs,
+                        fileSizeBytes = meta.fileSizeBytes
+                    )
+                } else {
+                    com.example.model.BatchQueueItem(
+                        id = UUID.randomUUID().toString().take(8),
+                        videoUri = uri.toString(),
+                        displayName = uri.lastPathSegment?.substringAfterLast('/') ?: "Video",
+                        status = com.example.model.BatchItemStatus.QUEUED
+                    )
+                }
+            }
+            _uiState.update { st ->
+                val existingUris = st.batchQueueItems.map { it.videoUri }.toSet()
+                val deduped = newItems.filter { it.videoUri !in existingUris }
+                st.copy(
+                    batchQueueItems = st.batchQueueItems + deduped,
+                    userNotice = if (deduped.isNotEmpty()) "Batch Queue ထဲ ဗီဒီယို ${deduped.size} ခု ထည့်ပြီးပါပြီ" else null
+                )
+            }
+        }
+    }
+
+    fun removeFromBatchQueue(itemId: String) {
+        _uiState.update { st ->
+            st.copy(batchQueueItems = st.batchQueueItems.filterNot { it.id == itemId })
+        }
+    }
+
+    fun clearCompletedBatchQueue() {
+        _uiState.update { st ->
+            st.copy(
+                batchQueueItems = st.batchQueueItems.filter {
+                    it.status == com.example.model.BatchItemStatus.QUEUED ||
+                        it.status == com.example.model.BatchItemStatus.PROCESSING
+                }
+            )
+        }
+    }
+
+    fun cancelBatchQueue() {
+        batchQueueJob?.cancel()
+        batchQueueJob = null
+        cancelPipeline()
+        _uiState.update { st ->
+            st.copy(
+                isBatchRunning = false,
+                batchQueueItems = st.batchQueueItems.map {
+                    if (it.status == com.example.model.BatchItemStatus.PROCESSING) {
+                        it.copy(status = com.example.model.BatchItemStatus.QUEUED, progress = 0f, statusText = "ရပ်တန့်ထားသည်")
+                    } else it
+                },
+                userNotice = "Batch Queue ကို ရပ်တန့်လိုက်ပါပြီ"
+            )
+        }
+    }
+
+    fun startBatchQueue() {
+        if (_uiState.value.isBatchRunning) return
+        val hasQueued = _uiState.value.batchQueueItems.any { it.status == com.example.model.BatchItemStatus.QUEUED }
+        if (!hasQueued) return
+
+        batchQueueJob = viewModelScope.launch {
+            _uiState.update { it.copy(isBatchRunning = true) }
+            val totalAtStart = _uiState.value.batchQueueItems.count { it.status == com.example.model.BatchItemStatus.QUEUED }
+            var completedCount = 0
+            var failedCount = 0
+
+            while (true) {
+                val nextItem = _uiState.value.batchQueueItems.firstOrNull {
+                    it.status == com.example.model.BatchItemStatus.QUEUED
+                } ?: break
+
+                val idxNum = completedCount + failedCount + 1
+                _uiState.update { st ->
+                    st.copy(
+                        batchQueueItems = st.batchQueueItems.map {
+                            if (it.id == nextItem.id) {
+                                it.copy(
+                                    status = com.example.model.BatchItemStatus.PROCESSING,
+                                    progress = 0.02f,
+                                    statusText = "Batch $idxNum/$totalAtStart စတင်နေသည်..."
+                                )
+                            } else it
+                        }
+                    )
+                }
+
+                val meta = runCatching {
+                    VideoProcessor.inspectVideo(context, Uri.parse(nextItem.videoUri))
+                }.getOrNull()
+
+                if (meta == null) {
+                    failedCount++
+                    _uiState.update { st ->
+                        st.copy(
+                            batchQueueItems = st.batchQueueItems.map {
+                                if (it.id == nextItem.id) {
+                                    it.copy(
+                                        status = com.example.model.BatchItemStatus.FAILED,
+                                        statusText = "ဗီဒီယို ဖွင့်၍မရပါ",
+                                        errorMessage = "Video metadata unreadable"
+                                    )
+                                } else it
+                            }
+                        )
+                    }
+                    continue
+                }
+
+                _uiState.update { it.copy(videoMeta = meta, exportResult = null, episodeParts = emptyList()) }
+                runRecapPipelineInternal(meta = meta, resumeEntity = null)
+                val jobRef = pipelineJob
+                // Mirror live progress into the active batch item while this video renders.
+                val progressMirror = launch {
+                    while (jobRef != null && jobRef.isActive) {
+                        val snap = _uiState.value
+                        _uiState.update { st ->
+                            st.copy(
+                                batchQueueItems = st.batchQueueItems.map {
+                                    if (it.id == nextItem.id) {
+                                        it.copy(
+                                            progress = snap.overallProgress.coerceIn(0f, 1f),
+                                            statusText = snap.statusHeadline.take(36)
+                                        )
+                                    } else it
+                                }
+                            )
+                        }
+                        kotlinx.coroutines.delay(500L)
+                    }
+                }
+                jobRef?.join()
+                progressMirror.cancel()
+
+                val finishedResult = _uiState.value.exportResult
+                val succeeded = finishedResult != null && finishedResult.outputVideoPath.isNotBlank() && finishedResult.isValidated
+                if (succeeded) {
+                    completedCount++
+                    _uiState.update { st ->
+                        st.copy(
+                            batchQueueItems = st.batchQueueItems.map {
+                                if (it.id == nextItem.id) {
+                                    it.copy(
+                                        status = com.example.model.BatchItemStatus.COMPLETED,
+                                        progress = 1f,
+                                        statusText = "အပြီးသတ် ထုတ်လုပ်ပြီးပါပြီ",
+                                        outputVideoPath = finishedResult?.outputVideoPath,
+                                        jobId = lastPersistedJob?.jobId
+                                    )
+                                } else it
+                            }
+                        )
+                    }
+                } else {
+                    failedCount++
+                    val err = _uiState.value.pipelineError ?: _uiState.value.renderError ?: "မအောင်မြင်ပါ"
+                    _uiState.update { st ->
+                        st.copy(
+                            batchQueueItems = st.batchQueueItems.map {
+                                if (it.id == nextItem.id) {
+                                    it.copy(
+                                        status = com.example.model.BatchItemStatus.FAILED,
+                                        statusText = err.take(40),
+                                        errorMessage = err
+                                    )
+                                } else it
+                            }
+                        )
+                    }
+                }
+            }
+
+            _uiState.update {
+                it.copy(
+                    isBatchRunning = false,
+                    userNotice = "Batch ပြီးစီးပါပြီ: အောင်မြင် $completedCount ခု / မအောင်မြင် $failedCount ခု"
+                )
+            }
+            com.example.service.RenderForegroundService.stop(
+                context = context,
+                completionTitle = "Batch Queue ပြီးစီးပါပြီ",
+                completionDetail = "အောင်မြင် $completedCount ခု • မအောင်မြင် $failedCount ခု"
+            )
+        }
+    }
+
+    fun openCompletedBatchItem(item: com.example.model.BatchQueueItem) {
+        val jobId = item.jobId ?: return
+        val matched = _allProjects.value.firstOrNull { it.jobId == jobId }
+        if (matched != null) {
+            openProject(matched)
+        }
+    }
+
     fun stopVoiceTestPlayback() {
         runCatching {
             voiceTestPlayer?.stop()
@@ -3658,10 +4040,14 @@ private data class CachedSynthClip(
     val detectedLanguage: com.example.model.DetectedLanguage
 )
 
-private fun normalizeTtsCacheKey(text: String, settings: ApiSettings): String {
+private fun normalizeTtsCacheKey(
+    text: String,
+    settings: ApiSettings,
+    voiceIdOverride: String = settings.activeVoiceId()
+): String {
     val collapsed = text.trim().replace(Regex("""\s+"""), " ")
     val speedBucket = ((settings.speakingSpeed.coerceIn(0.80f, 1.25f) * 100f).toInt())
-    return "${settings.voiceEngine.name}|${settings.activeVoiceId()}|$speedBucket|$collapsed"
+    return "${settings.voiceEngine.name}|$voiceIdOverride|$speedBucket|$collapsed"
 }
 
 internal suspend fun synthesizeSegmentsConcurrently(
@@ -3681,15 +4067,17 @@ internal suspend fun synthesizeSegmentsConcurrently(
     val semaphore = Semaphore(maxConcurrency.coerceIn(1, 10))
     val doneCounter = AtomicInteger(0)
     val total = segments.size
+    val speakerVoiceMap = com.example.audio.SpeakerVoiceMapper.buildSpeakerVoiceMap(segments, settings)
 
-    // Single-flight cache: repeated identical lines share one network TTS call and copy the WAV locally.
+    // Single-flight cache: repeated identical lines with the SAME speaker voice share one network TTS call.
     val synthCache = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<CachedSynthClip>>()
 
     suspend fun synthesizeWithDedupe(
         textToSpeak: String,
-        audioOut: File
+        audioOut: File,
+        speakerVoiceId: String
     ): CachedSynthClip {
-        val cacheKey = normalizeTtsCacheKey(textToSpeak, settings)
+        val cacheKey = normalizeTtsCacheKey(textToSpeak, settings, speakerVoiceId)
         while (true) {
             val existingDeferred = synthCache[cacheKey]
             if (existingDeferred != null) {
@@ -3717,7 +4105,8 @@ internal suspend fun synthesizeSegmentsConcurrently(
                         settings = settings,
                         huggingFaceToken = huggingFaceToken,
                         baseUrlOverride = baseUrlOverride,
-                        outputAudioFile = audioOut
+                        outputAudioFile = audioOut,
+                        speakerVoiceIdOverride = speakerVoiceId.takeIf { settings.multiSpeakerVoiceEnabled }
                     )
                     val measured = measureDurationMs(audioOut.absolutePath)
                     if (measured <= 0L) {
@@ -3763,13 +4152,14 @@ internal suspend fun synthesizeSegmentsConcurrently(
                 0L
             }
 
+            val targetVoiceId = com.example.audio.SpeakerVoiceMapper.voiceIdForSegment(seg, speakerVoiceMap, settings)
             var providerUsed = seg.providerUsed.ifBlank { settings.voiceEngine.label }
-            var voiceIdUsed = seg.voiceIdUsed.ifBlank { settings.activeVoiceId() }
+            var voiceIdUsed = seg.voiceIdUsed.ifBlank { targetVoiceId }
             var detectedLanguage = seg.detectedLanguage
             var measuredMs = existingMs
 
             if (measuredMs > 0L) {
-                val seedKey = normalizeTtsCacheKey(textToSpeak, settings)
+                val seedKey = normalizeTtsCacheKey(textToSpeak, settings, targetVoiceId)
                 val seedDeferred = kotlinx.coroutines.CompletableDeferred(
                     CachedSynthClip(
                         sourceFile = audioOut,
@@ -3781,7 +4171,7 @@ internal suspend fun synthesizeSegmentsConcurrently(
                 )
                 synthCache.putIfAbsent(seedKey, seedDeferred)
             } else {
-                val clip = synthesizeWithDedupe(textToSpeak, audioOut)
+                val clip = synthesizeWithDedupe(textToSpeak, audioOut, targetVoiceId)
                 providerUsed = clip.providerUsed
                 voiceIdUsed = clip.voiceIdUsed
                 detectedLanguage = clip.detectedLanguage
@@ -3860,12 +4250,18 @@ internal suspend fun synthesizeSegmentsConcurrently(
                             } else false
                         }.getOrDefault(false)
                         try {
+                            val retryVoiceId = com.example.audio.SpeakerVoiceMapper.voiceIdForSegment(
+                                item.seg,
+                                speakerVoiceMap,
+                                settings
+                            )
                             val retryOutcome = voiceoverRouter.synthesizeSegment(
                                 text = condensed,
                                 settings = settings,
                                 huggingFaceToken = huggingFaceToken,
                                 baseUrlOverride = baseUrlOverride,
-                                outputAudioFile = audioOut
+                                outputAudioFile = audioOut,
+                                speakerVoiceIdOverride = retryVoiceId.takeIf { settings.multiSpeakerVoiceEnabled }
                             )
                             val retryMs = measureDurationMs(audioOut.absolutePath)
                             if (retryMs in 1..measuredMs) {

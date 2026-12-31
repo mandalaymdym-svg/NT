@@ -17,6 +17,8 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -31,6 +33,7 @@ import com.example.model.EdgeVoicePreset
 import com.example.model.NaraVoicePreset
 import com.example.model.VoiceEngine
 import com.example.ui.theme.DarkBlueSurface
+import com.example.ui.theme.DeepNavy
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ElectricBlueContainer
 import com.example.ui.theme.EmeraldSuccess
@@ -49,6 +52,7 @@ fun VoiceEngineTestCard(
     onSelectVoiceEngine: (VoiceEngine) -> Unit,
     onSelectNaraPreset: (NaraVoicePreset) -> Unit,
     onSelectEdgePreset: (EdgeVoicePreset) -> Unit,
+    onToggleMultiSpeaker: (Boolean) -> Unit = {},
     onTestVoice: () -> Unit,
     onRetryAlternateEngine: () -> Unit = onTestVoice,
     onStopVoiceTest: () -> Unit,
@@ -177,6 +181,62 @@ fun VoiceEngineTestCard(
                             )
                         }
                     }
+                }
+            }
+
+            // Multi-Speaker Voice Mapping Toggle (Speaker 1 vs Speaker 2)
+            val secondaryVoiceLabel = when (selectedEngine) {
+                VoiceEngine.EDGE_TTS -> EdgeVoicePreset.fromVoiceId(apiSettings.resolvedSecondaryVoiceId()).displayName
+                VoiceEngine.NARA_MINI_V1 -> NaraVoicePreset.fromVoiceId(apiSettings.resolvedSecondaryVoiceId()).displayName
+            }
+            val primaryVoiceLabel = when (selectedEngine) {
+                VoiceEngine.EDGE_TTS -> apiSettings.edgeVoicePreset.displayName
+                VoiceEngine.NARA_MINI_V1 -> apiSettings.naraVoicePreset.displayName
+            }
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = ElectricBlueContainer.copy(alpha = if (apiSettings.multiSpeakerVoiceEnabled) 0.45f else 0.18f),
+                border = BorderStroke(
+                    0.8.dp,
+                    if (apiSettings.multiSpeakerVoiceEnabled) NeonCyan.copy(alpha = 0.65f) else OutlineCyanSubtle
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "ဇာတ်ကောင်အလိုက် အသံခွဲထုတ်မည်",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextWhite,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (apiSettings.multiSpeakerVoiceEnabled) {
+                                "Speaker 1: $primaryVoiceLabel • Speaker 2: $secondaryVoiceLabel"
+                            } else {
+                                "စကားပြောသူတိုင်းကို အသံတစ်မျိုးတည်း သုံးမည်"
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = if (apiSettings.multiSpeakerVoiceEnabled) NeonCyan else SoftBlueText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Switch(
+                        checked = apiSettings.multiSpeakerVoiceEnabled,
+                        onCheckedChange = onToggleMultiSpeaker,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = DeepNavy,
+                            checkedTrackColor = NeonCyan
+                        ),
+                        modifier = Modifier.testTag("multi_speaker_toggle")
+                    )
                 }
             }
 

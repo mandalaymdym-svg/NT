@@ -59,7 +59,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -149,13 +153,24 @@ fun StudioHomeScreen(
     onSelectEdgeVoicePreset: (EdgeVoicePreset) -> Unit = {},
     onTestVoiceEngine: () -> Unit = {},
     onRetryAlternateVoiceEngine: () -> Unit = onTestVoiceEngine,
-    onStopVoiceTest: () -> Unit = {}
+    onStopVoiceTest: () -> Unit = {},
+    onToggleMultiSpeaker: (Boolean) -> Unit = {},
+    onAddBatchVideos: (List<Uri>) -> Unit = {},
+    onStartBatchQueue: () -> Unit = {},
+    onCancelBatchQueue: () -> Unit = {},
+    onRemoveBatchItem: (String) -> Unit = {},
+    onClearCompletedBatch: () -> Unit = {},
+    onOpenCompletedBatchItem: (com.example.model.BatchQueueItem) -> Unit = {}
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
 
     val videoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
         onResult = { uri -> uri?.let(onVideoPicked) }
+    )
+    val batchVideoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 10),
+        onResult = { uris -> if (uris.isNotEmpty()) onAddBatchVideos(uris) }
     )
     val logoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -438,9 +453,26 @@ fun StudioHomeScreen(
                     onSelectVoiceEngine = onSelectVoiceEngine,
                     onSelectNaraPreset = onSelectNaraVoicePreset,
                     onSelectEdgePreset = onSelectEdgeVoicePreset,
+                    onToggleMultiSpeaker = onToggleMultiSpeaker,
                     onTestVoice = onTestVoiceEngine,
                     onRetryAlternateEngine = onRetryAlternateVoiceEngine,
                     onStopVoiceTest = onStopVoiceTest
+                )
+
+                // Batch Queue (Process multiple videos back-to-back)
+                com.example.ui.components.BatchQueuePanel(
+                    items = uiState.batchQueueItems,
+                    isRunning = uiState.isBatchRunning,
+                    onAddVideosClick = {
+                        batchVideoPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                        )
+                    },
+                    onStartBatch = onStartBatchQueue,
+                    onCancelBatch = onCancelBatchQueue,
+                    onRemoveItem = onRemoveBatchItem,
+                    onClearCompleted = onClearCompletedBatch,
+                    onOpenCompleted = onOpenCompletedBatchItem
                 )
             }
         }
@@ -695,6 +727,7 @@ private fun SubtitleControlsPanel(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BlurControlsPanel(
     config: BlurOverlayConfig,
@@ -702,8 +735,211 @@ private fun BlurControlsPanel(
 ) {
     Column(
         modifier = Modifier.padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        // Section 1: Top & Bottom Channel Logo / Watermark Cover
+        Text(
+            text = "အပေါ်/အောက် Logo & Watermark ဖုံးရန်",
+            style = MaterialTheme.typography.labelLarge,
+            color = NeonCyan,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = "မူရင်း Video ရဲ့ အပေါ်ထိပ်နဲ့ အောက်ဆုံးက သူများ Logo/Watermark ကို လုံးဝဖုံးပေးပါမယ် (NT Recap စာတန်းနဲ့ Logo က အပေါ်ကနေ ဆက်ပေါ်နေပါမယ်)",
+            style = MaterialTheme.typography.labelSmall,
+            color = SoftBlueText
+        )
+
+        // Cover style + quick presets
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            MiniToggleChip(
+                label = "အမဲရောင်ပိတ်",
+                checked = config.edgeMaskSolidBlack,
+                onCheckedChange = { onUpdate { it.copy(edgeMaskSolidBlack = true) } },
+                modifier = Modifier.testTag("edge_mask_style_solid")
+            )
+            MiniToggleChip(
+                label = "Blur ဖြင့်ဖုံး",
+                checked = !config.edgeMaskSolidBlack,
+                onCheckedChange = { onUpdate { it.copy(edgeMaskSolidBlack = false) } },
+                modifier = Modifier.testTag("edge_mask_style_blur")
+            )
+            MiniToggleChip(
+                label = "နှစ်ဖက် 10%",
+                checked = config.topMaskEnabled &&
+                    config.bottomMaskEnabled &&
+                    (config.clampedTopMaskHeight() * 100).roundToInt() == 10 &&
+                    (config.clampedBottomMaskHeight() * 100).roundToInt() == 10,
+                onCheckedChange = {
+                    onUpdate {
+                        it.copy(
+                            topMaskEnabled = true,
+                            topMaskHeightFraction = 0.10f,
+                            bottomMaskEnabled = true,
+                            bottomMaskHeightFraction = 0.10f
+                        )
+                    }
+                },
+                modifier = Modifier.testTag("edge_mask_preset_10")
+            )
+            MiniToggleChip(
+                label = "နှစ်ဖက် 14%",
+                checked = config.topMaskEnabled &&
+                    config.bottomMaskEnabled &&
+                    (config.clampedTopMaskHeight() * 100).roundToInt() == 14 &&
+                    (config.clampedBottomMaskHeight() * 100).roundToInt() == 14,
+                onCheckedChange = {
+                    onUpdate {
+                        it.copy(
+                            topMaskEnabled = true,
+                            topMaskHeightFraction = 0.14f,
+                            bottomMaskEnabled = true,
+                            bottomMaskHeightFraction = 0.14f
+                        )
+                    }
+                },
+                modifier = Modifier.testTag("edge_mask_preset_14")
+            )
+            MiniToggleChip(
+                label = "အကုန်ပိတ်",
+                checked = !config.hasAnyEdgeMask,
+                onCheckedChange = {
+                    onUpdate { it.copy(topMaskEnabled = false, bottomMaskEnabled = false) }
+                },
+                modifier = Modifier.testTag("edge_mask_preset_off")
+            )
+        }
+
+        // Top Edge Cover Control
+        Surface(
+            color = DarkBlueCard,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(
+                1.dp,
+                if (config.topMaskEnabled) NeonCyan.copy(alpha = 0.8f) else OutlineCyanGlow.copy(alpha = 0.5f)
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (config.topMaskEnabled) {
+                            "အပေါ်ထိပ် ဖုံး • ${(config.clampedTopMaskHeight() * 100).roundToInt()}%"
+                        } else {
+                            "အပေါ်ထိပ် ဖုံး"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (config.topMaskEnabled) NeonCyan else TextWhite,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Switch(
+                        checked = config.topMaskEnabled,
+                        onCheckedChange = { on -> onUpdate { it.copy(topMaskEnabled = on) } },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = ElectricBlue,
+                            uncheckedTrackColor = DarkBlueHighest
+                        ),
+                        modifier = Modifier.testTag("top_edge_mask_switch")
+                    )
+                }
+                if (config.topMaskEnabled) {
+                    Slider(
+                        value = config.clampedTopMaskHeight(),
+                        onValueChange = { v ->
+                            onUpdate { it.copy(topMaskHeightFraction = BlurOverlayConfig.clampEdgeMaskHeight(v)) }
+                        },
+                        valueRange = BlurOverlayConfig.EDGE_MASK_MIN_HEIGHT..BlurOverlayConfig.EDGE_MASK_MAX_HEIGHT,
+                        colors = SliderDefaults.colors(
+                            thumbColor = NeonCyan,
+                            activeTrackColor = ElectricBlue,
+                            inactiveTrackColor = DarkBlueHighest
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("top_edge_mask_slider")
+                    )
+                }
+            }
+        }
+
+        // Bottom Edge Cover Control
+        Surface(
+            color = DarkBlueCard,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(
+                1.dp,
+                if (config.bottomMaskEnabled) NeonCyan.copy(alpha = 0.8f) else OutlineCyanGlow.copy(alpha = 0.5f)
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (config.bottomMaskEnabled) {
+                            "အောက်ဆုံး ဖုံး • ${(config.clampedBottomMaskHeight() * 100).roundToInt()}%"
+                        } else {
+                            "အောက်ဆုံး ဖုံး"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (config.bottomMaskEnabled) NeonCyan else TextWhite,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Switch(
+                        checked = config.bottomMaskEnabled,
+                        onCheckedChange = { on -> onUpdate { it.copy(bottomMaskEnabled = on) } },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = ElectricBlue,
+                            uncheckedTrackColor = DarkBlueHighest
+                        ),
+                        modifier = Modifier.testTag("bottom_edge_mask_switch")
+                    )
+                }
+                if (config.bottomMaskEnabled) {
+                    Slider(
+                        value = config.clampedBottomMaskHeight(),
+                        onValueChange = { v ->
+                            onUpdate { it.copy(bottomMaskHeightFraction = BlurOverlayConfig.clampEdgeMaskHeight(v)) }
+                        },
+                        valueRange = BlurOverlayConfig.EDGE_MASK_MIN_HEIGHT..BlurOverlayConfig.EDGE_MASK_MAX_HEIGHT,
+                        colors = SliderDefaults.colors(
+                            thumbColor = NeonCyan,
+                            activeTrackColor = ElectricBlue,
+                            inactiveTrackColor = DarkBlueHighest
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("bottom_edge_mask_slider")
+                    )
+                }
+            }
+        }
+
+        HorizontalDivider(
+            color = OutlineCyanSubtle,
+            modifier = Modifier.padding(vertical = 2.dp)
+        )
+
+        // Section 2: Existing free-form subtitle blur rectangle
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -718,7 +954,8 @@ private fun BlurControlsPanel(
             MiniToggleChip(
                 label = if (config.enabled) "ဖွင့်ထား" else "ပိတ်ထား",
                 checked = config.enabled,
-                onCheckedChange = { on -> onUpdate { it.copy(enabled = on) } }
+                onCheckedChange = { on -> onUpdate { it.copy(enabled = on) } },
+                modifier = Modifier.testTag("blur_box_toggle")
             )
         }
 
@@ -1325,11 +1562,12 @@ private fun Grid9PositionPicker(
 private fun MiniToggleChip(
     label: String,
     checked: Boolean,
+    modifier: Modifier = Modifier,
     onCheckedChange: (Boolean) -> Unit
 ) {
     val pillShape = RoundedCornerShape(10.dp)
     Box(
-        modifier = Modifier
+        modifier = modifier
             .minimumInteractiveComponentSize()
             .clickable { onCheckedChange(!checked) },
         contentAlignment = Alignment.Center

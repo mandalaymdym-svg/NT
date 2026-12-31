@@ -441,6 +441,96 @@ fun LivePreviewStage(
                                 }
                             }
 
+                            // Top & Bottom edge cover masks for hiding third-party channel logos & watermarks
+                            val isEditingEdgeMask = activeToolTab == StudioToolTab.BLUR
+                            if (blurConfig.topMaskEnabled) {
+                                val topBarH = maxHeight * blurConfig.clampedTopMaskHeight()
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .fillMaxWidth()
+                                        .height(topBarH)
+                                        .testTag("preview_top_edge_mask")
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .then(
+                                                if (!blurConfig.edgeMaskSolidBlack && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                                    Modifier.blur((8f + blurConfig.frostIntensity * 14f).dp)
+                                                } else Modifier
+                                            )
+                                            .background(
+                                                if (blurConfig.edgeMaskSolidBlack) {
+                                                    Brush.verticalGradient(
+                                                        colors = listOf(Color.Black, Color.Black)
+                                                    )
+                                                } else {
+                                                    Brush.verticalGradient(
+                                                        colors = listOf(
+                                                            Color(0xFF050A17).copy(alpha = (0.72f + blurConfig.opacity * 0.24f).coerceIn(0.65f, 0.96f)),
+                                                            Color(0xFF050A17).copy(alpha = (0.62f + blurConfig.opacity * 0.26f).coerceIn(0.55f, 0.92f))
+                                                        )
+                                                    )
+                                                }
+                                            )
+                                    )
+                                    if (isEditingEdgeMask) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomCenter)
+                                                .fillMaxWidth()
+                                                .height(1.5.dp)
+                                                .background(NeonCyan.copy(alpha = 0.85f))
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (blurConfig.bottomMaskEnabled) {
+                                val botBarH = maxHeight * blurConfig.clampedBottomMaskHeight()
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .height(botBarH)
+                                        .testTag("preview_bottom_edge_mask")
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .then(
+                                                if (!blurConfig.edgeMaskSolidBlack && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                                    Modifier.blur((8f + blurConfig.frostIntensity * 14f).dp)
+                                                } else Modifier
+                                            )
+                                            .background(
+                                                if (blurConfig.edgeMaskSolidBlack) {
+                                                    Brush.verticalGradient(
+                                                        colors = listOf(Color.Black, Color.Black)
+                                                    )
+                                                } else {
+                                                    Brush.verticalGradient(
+                                                        colors = listOf(
+                                                            Color(0xFF050A17).copy(alpha = (0.62f + blurConfig.opacity * 0.26f).coerceIn(0.55f, 0.92f)),
+                                                            Color(0xFF050A17).copy(alpha = (0.72f + blurConfig.opacity * 0.24f).coerceIn(0.65f, 0.96f))
+                                                        )
+                                                    )
+                                                }
+                                            )
+                                    )
+                                    if (isEditingEdgeMask) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopCenter)
+                                                .fillMaxWidth()
+                                                .height(1.5.dp)
+                                                .background(NeonCyan.copy(alpha = 0.85f))
+                                        )
+                                    }
+                                }
+                            }
+
                             // Helper mapping 9-grid enum to Compose Alignment inside the active video ratio container
                             fun toBoxAlignment(pos: OverlayGridPosition): Alignment = when (pos) {
                                 OverlayGridPosition.TOP_LEFT -> Alignment.TopStart

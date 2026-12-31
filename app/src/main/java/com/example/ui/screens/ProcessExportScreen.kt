@@ -132,7 +132,11 @@ fun ProcessExportScreen(
     onRegenerateThumbnail: () -> Unit = {},
     onDownloadThumbnail: () -> Unit = {},
     onThumbnailDesignConfigChange: (com.example.model.ThumbnailDesignConfig) -> Unit = {},
-    onPrepareThumbnailForShare: (String, String, com.example.model.ThumbnailDesignConfig, (File?) -> Unit) -> Unit = { _, _, _, cb -> cb(null) }
+    onPrepareThumbnailForShare: (String, String, com.example.model.ThumbnailDesignConfig, (File?) -> Unit) -> Unit = { _, _, _, cb -> cb(null) },
+    onSaveVideoAndThumbnailKit: () -> Unit = {},
+    onSelectEpisodeSplitMode: (com.example.model.EpisodeSplitMode) -> Unit = {},
+    onSplitEpisodes: () -> Unit = {},
+    onSaveEpisodePart: (com.example.model.EpisodePartResult) -> Unit = {}
 ) {
     val context = LocalContext.current
     val strings = AppStrings.of(appLanguage)
@@ -515,8 +519,117 @@ fun ProcessExportScreen(
                             testTag = "export_share_telegram_btn"
                         )
                     }
+
+                    // Second Row: YouTube Shorts, Instagram Reels, Share Kit (Video+Cover), Save Kit
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        CinemaSecondaryButton(
+                            text = "YT Shorts",
+                            accentColor = SoftBlueText,
+                            horizontalPadding = 6.dp,
+                            onClick = {
+                                com.example.util.ShareHelper.shareMediaFile(
+                                    context = context,
+                                    file = mp4File,
+                                    mimeType = "video/mp4",
+                                    caption = shareCaption,
+                                    chooserTitle = "YouTube Shorts သို့ Share",
+                                    preferredPackages = listOf(com.example.util.ShareHelper.PKG_YOUTUBE)
+                                )
+                            },
+                            modifier = Modifier.weight(1f),
+                            testTag = "export_share_youtube_btn"
+                        )
+                        CinemaSecondaryButton(
+                            text = "IG Reels",
+                            accentColor = SoftBlueText,
+                            horizontalPadding = 6.dp,
+                            onClick = {
+                                com.example.util.ShareHelper.shareMediaFile(
+                                    context = context,
+                                    file = mp4File,
+                                    mimeType = "video/mp4",
+                                    caption = shareCaption,
+                                    chooserTitle = "Instagram Reels သို့ Share",
+                                    preferredPackages = listOf(com.example.util.ShareHelper.PKG_INSTAGRAM)
+                                )
+                            },
+                            modifier = Modifier.weight(1f),
+                            testTag = "export_share_instagram_btn"
+                        )
+                        CinemaSecondaryButton(
+                            text = "Share Kit",
+                            icon = Icons.Rounded.Share,
+                            accentColor = NeonCyan,
+                            horizontalPadding = 6.dp,
+                            onClick = {
+                                onPrepareThumbnailForShare(
+                                    uiState.thumbnailRawFramePath,
+                                    uiState.thumbnailCaption,
+                                    uiState.thumbnailDesignConfig
+                                ) { coverFile ->
+                                    com.example.util.ShareHelper.shareVideoAndThumbnailKit(
+                                        context = context,
+                                        videoFile = mp4File,
+                                        thumbnailFile = coverFile,
+                                        caption = shareCaption
+                                    )
+                                }
+                            },
+                            modifier = Modifier.weight(1.1f),
+                            testTag = "export_share_kit_btn"
+                        )
+                    }
+
+                    CinemaSecondaryButton(
+                        text = "MP4 + Thumbnail နှစ်ခုလုံး Save မည်",
+                        icon = Icons.Rounded.Download,
+                        accentColor = EmeraldSuccess,
+                        onClick = onSaveVideoAndThumbnailKit,
+                        enabled = !uiState.isSavingVideo && !uiState.isSavingThumbnail,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "export_save_kit_btn"
+                    )
+                    Text(
+                        text = "Share နှိပ်လိုက်ရင် Caption + Hashtags ကို အလိုအလျောက် Copy ကူးပေးပါသည်",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = SoftBlueText,
+                        textAlign = TextAlign.Center
+                    )
                 }
             }
+
+            // 1B. Auto Episode Series Splitter (Part 1, Part 2, Part 3)
+            com.example.ui.components.EpisodeSplitterCard(
+                videoDurationMs = result.durationMs,
+                selectedMode = uiState.episodeSplitMode,
+                isSplitting = uiState.isSplittingEpisodes,
+                parts = uiState.episodeParts,
+                onSelectMode = onSelectEpisodeSplitMode,
+                onSplitNow = onSplitEpisodes,
+                onSavePart = onSaveEpisodePart,
+                onSharePart = { part, toTikTok ->
+                    val partFile = File(part.videoPath)
+                    if (partFile.exists()) {
+                        val packages = if (toTikTok) {
+                            listOf(
+                                com.example.util.ShareHelper.PKG_TIKTOK_GLOBAL,
+                                com.example.util.ShareHelper.PKG_TIKTOK_ASIA
+                            )
+                        } else emptyList()
+                        com.example.util.ShareHelper.shareMediaFile(
+                            context = context,
+                            file = partFile,
+                            mimeType = "video/mp4",
+                            caption = part.caption,
+                            chooserTitle = "Part ${part.partNumber} Share လုပ်ရန်",
+                            preferredPackages = packages
+                        )
+                    }
+                }
+            )
 
             // 2. AI TikTok Thumbnail (9:16) with Best Video Scene Picker + Gold Poster Myanmar Caption
             TikTokThumbnailCard(

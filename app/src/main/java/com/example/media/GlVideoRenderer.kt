@@ -1312,6 +1312,9 @@ private class YuvRecapGlProgram {
     private val uMirrorFlip: Int
     private val uZoomFactor: Int
     private val uColorShift: Int
+    private val uTopMaskHeight: Int
+    private val uBottomMaskHeight: Int
+    private val uEdgeMaskSolid: Int
 
     init {
         val vs = """
@@ -1344,6 +1347,9 @@ private class YuvRecapGlProgram {
             uniform float uMirrorFlip;
             uniform float uZoomFactor;
             uniform float uColorShift;
+            uniform float uTopMaskHeight;
+            uniform float uBottomMaskHeight;
+            uniform float uEdgeMaskSolid;
 
             vec2 mapDisplayToRawUv(vec2 uiUv, float tAspect, float sAspect, float rot) {
                 vec2 dispUv = uiUv;
@@ -1462,6 +1468,39 @@ private class YuvRecapGlProgram {
                     }
                 }
 
+                // Top & bottom edge mask to hide third-party channel logos & watermarks (drawn beneath NT Recap overlay)
+                if (uTopMaskHeight > 0.001 || uBottomMaskHeight > 0.001) {
+                    float topAmt = 0.0;
+                    float botAmt = 0.0;
+                    if (uTopMaskHeight > 0.001) {
+                        topAmt = 1.0 - smoothstep(uTopMaskHeight - 0.006, uTopMaskHeight + 0.002, uiUv.y);
+                    }
+                    if (uBottomMaskHeight > 0.001) {
+                        float botEdge = 1.0 - uBottomMaskHeight;
+                        botAmt = smoothstep(botEdge - 0.002, botEdge + 0.006, uiUv.y);
+                    }
+                    float edgeMask = max(topAmt, botAmt);
+                    if (edgeMask > 0.004) {
+                        if (uEdgeMaskSolid > 0.5) {
+                            baseColor = mix(baseColor, vec3(0.0, 0.0, 0.0), edgeMask);
+                        } else {
+                            float eStepX = mix(0.010, 0.028, uFrostIntensity);
+                            float eStepY = eStepX * uTargetAspect;
+                            vec3 eBlurSum = vec3(0.0);
+                            for (int ix = -1; ix <= 1; ix++) {
+                                for (int iy = -1; iy <= 1; iy++) {
+                                    vec2 eOffUi = clamp(uiUv + vec2(float(ix) * eStepX, float(iy) * eStepY), 0.0, 1.0);
+                                    vec2 eRaw = mapDisplayToRawUv(eOffUi, uTargetAspect, uSrcAspect, uRotation);
+                                    eBlurSum += sampleVideoRgb(eRaw);
+                                }
+                            }
+                            vec3 eBlurred = eBlurSum / 9.0;
+                            vec3 eFrosted = mix(eBlurred, vec3(0.02, 0.04, 0.09), 0.44 + 0.36 * uBlurOpacity);
+                            baseColor = mix(baseColor, eFrosted, edgeMask * 0.96);
+                        }
+                    }
+                }
+
                 vec4 ov = texture2D(uOverlayTex, uiUv);
                 vec3 composited = baseColor * (1.0 - ov.a) + ov.rgb;
                 gl_FragColor = vec4(clamp(composited, 0.0, 1.0), 1.0);
@@ -1501,6 +1540,9 @@ private class YuvRecapGlProgram {
         uMirrorFlip = GLES20.glGetUniformLocation(programId, "uMirrorFlip")
         uZoomFactor = GLES20.glGetUniformLocation(programId, "uZoomFactor")
         uColorShift = GLES20.glGetUniformLocation(programId, "uColorShift")
+        uTopMaskHeight = GLES20.glGetUniformLocation(programId, "uTopMaskHeight")
+        uBottomMaskHeight = GLES20.glGetUniformLocation(programId, "uBottomMaskHeight")
+        uEdgeMaskSolid = GLES20.glGetUniformLocation(programId, "uEdgeMaskSolid")
     }
 
     fun drawFrame(
@@ -1545,6 +1587,9 @@ private class YuvRecapGlProgram {
         GLES20.glUniform1f(uMirrorFlip, if (copyrightSafeConfig.activeMirrorFlip) 1f else 0f)
         GLES20.glUniform1f(uZoomFactor, copyrightSafeConfig.activeZoomFactor)
         GLES20.glUniform1f(uColorShift, if (copyrightSafeConfig.activeColorShift) 1f else 0f)
+        GLES20.glUniform1f(uTopMaskHeight, blurConfig.effectiveShaderTopMaskHeight())
+        GLES20.glUniform1f(uBottomMaskHeight, blurConfig.effectiveShaderBottomMaskHeight())
+        GLES20.glUniform1f(uEdgeMaskSolid, if (blurConfig.edgeMaskSolidBlack) 1f else 0f)
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, yTexId)

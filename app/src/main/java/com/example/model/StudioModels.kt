@@ -238,7 +238,9 @@ data class ApiSettings(
     val videoQuality: VideoQualityOption = VideoQualityOption.FHD_1080P,
     val appLanguage: AppLanguage = AppLanguage.MYANMAR,
     val contentTone: ContentTone = ContentTone.STANDARD,
-    val cloudflareWorkerUrl: String = DEFAULT_CLOUDFLARE_WORKER_URL
+    val cloudflareWorkerUrl: String = DEFAULT_CLOUDFLARE_WORKER_URL,
+    val multiSpeakerVoiceEnabled: Boolean = false,
+    val secondaryVoiceId: String = ""
 ) {
     fun activeVoiceLabel(): String = when (voiceEngine) {
         VoiceEngine.NARA_MINI_V1 -> naraVoicePreset.displayName
@@ -248,6 +250,28 @@ data class ApiSettings(
     fun activeVoiceId(): String = when (voiceEngine) {
         VoiceEngine.NARA_MINI_V1 -> naraVoicePreset.voiceId
         VoiceEngine.EDGE_TTS -> edgeVoicePreset.voiceId
+    }
+
+    fun resolvedSecondaryVoiceId(): String {
+        val explicit = secondaryVoiceId.trim()
+        return when (voiceEngine) {
+            VoiceEngine.EDGE_TTS -> {
+                if (explicit.isNotBlank() && EdgeVoicePreset.entries.any { it.voiceId.equals(explicit, ignoreCase = true) }) {
+                    val preset = EdgeVoicePreset.fromVoiceId(explicit)
+                    if (preset != edgeVoicePreset) return preset.voiceId
+                }
+                val opp = if (edgeVoicePreset.gender == VoiceGender.FEMALE) VoiceGender.MALE else VoiceGender.FEMALE
+                EdgeVoicePreset.forGender(opp).voiceId
+            }
+            VoiceEngine.NARA_MINI_V1 -> {
+                if (explicit.isNotBlank() && NaraVoicePreset.entries.any { it.voiceId.equals(explicit, ignoreCase = true) }) {
+                    val preset = NaraVoicePreset.fromVoiceId(explicit)
+                    if (preset != naraVoicePreset) return preset.voiceId
+                }
+                val opp = if (naraVoicePreset.gender == VoiceGender.FEMALE) VoiceGender.MALE else VoiceGender.FEMALE
+                NaraVoicePreset.forGender(opp).voiceId
+            }
+        }
     }
 
     fun activeGroqKey(): String = groqKey1.trim().ifBlank { groqKey2.trim() }
@@ -299,8 +323,37 @@ data class BlurOverlayConfig(
     val heightFraction: Float = 0.11f,
     val opacity: Float = 0.55f,
     val frostIntensity: Float = 0.70f,
-    val cornerRadiusFraction: Float = 0.25f
-)
+    val cornerRadiusFraction: Float = 0.25f,
+    val topMaskEnabled: Boolean = false,
+    val topMaskHeightFraction: Float = DEFAULT_EDGE_MASK_HEIGHT,
+    val bottomMaskEnabled: Boolean = false,
+    val bottomMaskHeightFraction: Float = DEFAULT_EDGE_MASK_HEIGHT,
+    val edgeMaskSolidBlack: Boolean = true
+) {
+    val hasAnyEdgeMask: Boolean
+        get() = topMaskEnabled || bottomMaskEnabled
+
+    fun clampedTopMaskHeight(): Float =
+        topMaskHeightFraction.coerceIn(EDGE_MASK_MIN_HEIGHT, EDGE_MASK_MAX_HEIGHT)
+
+    fun clampedBottomMaskHeight(): Float =
+        bottomMaskHeightFraction.coerceIn(EDGE_MASK_MIN_HEIGHT, EDGE_MASK_MAX_HEIGHT)
+
+    fun effectiveShaderTopMaskHeight(): Float =
+        if (topMaskEnabled) clampedTopMaskHeight() else 0f
+
+    fun effectiveShaderBottomMaskHeight(): Float =
+        if (bottomMaskEnabled) clampedBottomMaskHeight() else 0f
+
+    companion object {
+        const val EDGE_MASK_MIN_HEIGHT = 0.04f
+        const val EDGE_MASK_MAX_HEIGHT = 0.28f
+        const val DEFAULT_EDGE_MASK_HEIGHT = 0.12f
+
+        fun clampEdgeMaskHeight(value: Float): Float =
+            value.coerceIn(EDGE_MASK_MIN_HEIGHT, EDGE_MASK_MAX_HEIGHT)
+    }
+}
 
 data class WatermarkConfig(
     val text: String = APP_BRAND_NAME,
@@ -334,7 +387,7 @@ data class StudioOverlayConfig(
 
 enum class StudioToolTab(val title: String, val subtitle: String) {
     SUBTITLE("စာတန်းပုံစံ", "Font, အရောင်နှင့် နေရာ"),
-    BLUR("စာတန်း Blur", "မူရင်းစာတန်း ဖုံးအုပ်ရန်"),
+    BLUR("စာတန်း Blur", "စာတန်း / Logo ဖုံး"),
     VIDEO_OUTPUT("Video အပြင်အဆင်", "Aspect Ratio & 720p/1080p"),
     WATERMARK("Watermark", "စာသားနှင့် တည်နေရာ")
 }
@@ -427,6 +480,12 @@ data class StylePreset(
                         put("h", blur.heightFraction.toDouble())
                         put("opacity", blur.opacity.toDouble())
                         put("frost", blur.frostIntensity.toDouble())
+                        put("corner", blur.cornerRadiusFraction.toDouble())
+                        put("topMaskOn", blur.topMaskEnabled)
+                        put("topMaskH", blur.clampedTopMaskHeight().toDouble())
+                        put("botMaskOn", blur.bottomMaskEnabled)
+                        put("botMaskH", blur.clampedBottomMaskHeight().toDouble())
+                        put("edgeSolid", blur.edgeMaskSolidBlack)
                     })
                     put("wm", org.json.JSONObject().apply {
                         put("text", wm.text)
@@ -498,7 +557,17 @@ data class StylePreset(
                                 widthFraction = b.optDouble("w", 0.88).toFloat(),
                                 heightFraction = b.optDouble("h", 0.11).toFloat(),
                                 opacity = b.optDouble("opacity", 0.55).toFloat(),
-                                frostIntensity = b.optDouble("frost", 0.70).toFloat()
+                                frostIntensity = b.optDouble("frost", 0.70).toFloat(),
+                                cornerRadiusFraction = b.optDouble("corner", 0.25).toFloat().coerceIn(0f, 0.5f),
+                                topMaskEnabled = b.optBoolean("topMaskOn", false),
+                                topMaskHeightFraction = BlurOverlayConfig.clampEdgeMaskHeight(
+                                    b.optDouble("topMaskH", BlurOverlayConfig.DEFAULT_EDGE_MASK_HEIGHT.toDouble()).toFloat()
+                                ),
+                                bottomMaskEnabled = b.optBoolean("botMaskOn", false),
+                                bottomMaskHeightFraction = BlurOverlayConfig.clampEdgeMaskHeight(
+                                    b.optDouble("botMaskH", BlurOverlayConfig.DEFAULT_EDGE_MASK_HEIGHT.toDouble()).toFloat()
+                                ),
+                                edgeMaskSolidBlack = b.optBoolean("edgeSolid", true)
                             )
                         } else BlurOverlayConfig()
                         val wm = if (w != null) {
